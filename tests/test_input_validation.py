@@ -1,0 +1,708 @@
+"""Bounded input and recovery diagnostics for the Phase 6 audit.
+
+An expected failure marks a confirmed defect and describes the desired
+behavior. Its observed output is not part of the scientific baseline.
+"""
+
+import gc
+import importlib.util
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
+import weakref
+from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO, StringIO, UnsupportedOperation
+from pathlib import Path
+from random import Random
+from threading import Event
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from werkzeug.datastructures import FileStorage
+
+from benchmarks.concurrency_cases import prepared_cache
+from benchmarks.metrics import process_metrics
+from benchmarks.run import NATIVE_THREADS
+from .regression.environment import FIXTURES, ROOT, SSDDR, load_manifest, reference_astronomy
+
+HISTORICAL = FIXTURES / "fits_files/cepa_58341422_AVR.fits"
+RAW_ARCHIVE = FIXTURES / "archives/g32p74_20260226.tar.bz2"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def astronomy():
+    with reference_astronomy(load_manifest()):
+        yield
+
+
+def make_archive(path, members):
+    with tarfile.open(path, "w:bz2") as archive:
+        for name, body in members:
+            if isinstance(body, tarfile.TarInfo):
+                archive.addfile(body)
+            else:
+                member = tarfile.TarInfo(name)
+                member.size = len(body)
+                archive.addfile(member, BytesIO(body))
+    return path
+
+
+def extract(path, destination):
+    from ncu_salsa_rt4 import ScanSet
+
+    return [Path(name) for name in ScanSet.__new__(ScanSet)._ScanSet__unpack_archive(
+        str(path), str(destination)
+    )]
+
+
+def test_archive_extracts_nested_regular_files_in_archive_order(tmp_path):
+    symlink = tarfile.TarInfo("symlink")
+    symlink.type, symlink.linkname = tarfile.SYMTYPE, "nested/second"
+    hardlink = tarfile.TarInfo("hardlink")
+    hardlink.type, hardlink.linkname = tarfile.LNKTYPE, "nested/second"
+    directory = tarfile.TarInfo("unused-directory")
+    directory.type = tarfile.DIRTYPE
+    fifo = tarfile.TarInfo("fifo")
+    fifo.type = tarfile.FIFOTYPE
+    archive = make_archive(tmp_path / "input.tar.bz2", [
+        ("nested/second", b"second"), ("first", b"first"),
+        *((member.name, member) for member in (symlink, hardlink, directory, fifo)),
+    ])
+    outside = tmp_path / "sibling"
+    outside.mkdir()
+    (outside / "sentinel").write_bytes(b"untouched")
+    root = tmp_path / "extracted"
+    root.mkdir()
+
+    paths = extract(archive, root)
+    assert [path.relative_to(root).as_posix() for path in paths] == ["nested/second", "first"]
+    assert [path.read_bytes() for path in paths] == [b"second", b"first"]
+    assert set(root.rglob("*")) == {*paths, root / "nested"}
+    assert sorted(tmp_path.iterdir()) == sorted((root, archive, outside))
+    assert list(outside.iterdir()) == [outside / "sentinel"]
+    assert (outside / "sentinel").read_bytes() == b"untouched"
+
+
+@pytest.mark.parametrize("kind", ["empty", "odd", "truncated", "corrupt"])
+def test_failed_archive_removes_scratch_and_allows_next_extraction(kind, tmp_path, monkeypatch):
+    from ncu_salsa_rt4 import ScanSet
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    archive = tmp_path / "input.tar.bz2"
+    expected = ValueError
+    if kind == "empty":
+        make_archive(archive, [])
+    elif kind == "odd":
+        make_archive(archive, [("one", b"one")])
+    elif kind == "corrupt":
+        archive.write_bytes(b"not a compressed archive")
+        expected = tarfile.ReadError
+    else:
+        body = Random(6).randbytes(4096)
+        make_archive(archive, [("one", body), ("two", body)])
+        compressed = archive.read_bytes()
+        archive.write_bytes(compressed[:len(compressed) // 2])
+        expected = tarfile.ReadError
+    with pytest.raises(expected):
+        ScanSet(str(archive))
+    assert not list(scratch.iterdir())
+
+    valid = make_archive(tmp_path / "valid.tar.bz2", [("one", b"1"), ("two", b"2")])
+    with tempfile.TemporaryDirectory() as root:
+        assert [p.read_bytes() for p in extract(valid, root)] == [b"1", b"2"]
+    assert not list(scratch.iterdir())
+
+
+def test_duplicate_member_name_has_no_validation(tmp_path):
+    archive = make_archive(tmp_path / "input.tar.bz2", [("scan", b"one"), ("scan", b"two")])
+    try:
+        paths = extract(archive, tmp_path / "output")
+    except ValueError:
+        return
+    if paths[0] == paths[1] and [p.read_bytes() for p in paths] == [b"two", b"two"]:
+        pytest.xfail("Duplicate names overwrite prior data and schedule the same file twice")
+    pytest.fail("A duplicate archive member name should be rejected")
+
+
+def test_bounded_member_and_size_sample(tmp_path):
+    random_bytes = Random(6)
+    count, size = 72, 320 * 1024
+    members = ((f"{i:03}.dat", random_bytes.randbytes(size)) for i in range(count))
+    archive = make_archive(tmp_path / "input.tar.bz2", members)
+    root = tmp_path / "extracted"
+    paths = extract(archive, root)
+    assert len(paths) == count
+    assert sum(path.stat().st_size for path in paths) == count * size
+
+
+@pytest.fixture
+def raw_lines():
+    with tarfile.open(RAW_ARCHIVE) as archive:
+        member = next(member for member in archive if member.isfile())
+        with archive.extractfile(member) as source:
+            return source.read().decode().splitlines()
+
+
+def replace_field(lines, row, field, value):
+    fields = lines[row].split()
+    fields[field] = value
+    lines[row] = " ".join(fields)
+
+
+@pytest.mark.parametrize(("damage", "expected"), [
+    ("empty", IndexError), ("short_header", IndexError), ("bad_number", ValueError),
+    ("short_acf", IndexError), ("empty_acf_value", IndexError), ("bad_acf_value", ValueError),
+    ("bad_month", ValueError), ("bad_day", ValueError), ("bad_time", ValueError),
+])
+def test_raw_parser_rejects_malformed_positional_input(raw_lines, damage, expected, tmp_path):
+    from ncu_salsa_rt4.scan import Scan
+
+    if damage == "empty":
+        raw_lines = []
+    elif damage == "short_header":
+        raw_lines = raw_lines[:12]
+    elif damage == "short_acf":
+        raw_lines.pop()
+    elif damage == "empty_acf_value":
+        raw_lines[20] = "1"
+    else:
+        row, field, value = {
+            "bad_number": (8, 1, "bad"),
+            "bad_acf_value": (20, 1, "bad"),
+            "bad_month": (5, 4, "Unknown"),
+            "bad_day": (5, 5, "30"),
+            "bad_time": (4, 1, "24"),
+        }[damage]
+        replace_field(raw_lines, row, field, value)
+    path = tmp_path / "scan.dat"
+    path.write_text("\n".join(raw_lines) + ("\n" if raw_lines else ""))
+    with pytest.raises(expected):
+        Scan(str(path))
+
+
+@pytest.mark.parametrize("damage", ["coordinates", "bbc_metadata", "acf_values", "acf_layout"])
+def test_raw_parser_accepts_unchecked_layout_and_values(damage, raw_lines, tmp_path):
+    from ncu_salsa_rt4.scan import Scan
+
+    if damage == "coordinates":
+        replace_field(raw_lines, 1, 1, "25")
+        replace_field(raw_lines, 1, 5, "65")
+        replace_field(raw_lines, 1, 4, "91")
+    elif damage == "bbc_metadata":
+        raw_lines[10] = "BBC 1 1 1"
+        raw_lines[12] = "POL A"
+    elif damage == "acf_values":
+        raw_lines[20] = "1 nan"
+        raw_lines[21] = "2 inf"
+    else:
+        replace_field(raw_lines, 20, 0, "9876")
+        raw_lines.append("extra ACF row")
+    path = tmp_path / "scan.dat"
+    path.write_text("\n".join(raw_lines) + "\n")
+    try:
+        scan = Scan(str(path))
+    except ValueError:
+        return
+    assert scan.auto.shape == (4, 4097)
+    if damage == "coordinates":
+        assert scan.RA > 24 and scan.DEC > 90 and scan.decm == 65
+        pytest.xfail("Raw parser accepts out-of-range sexagesimal coordinates")
+    if damage == "bbc_metadata":
+        assert scan.bbcnr.tolist() == [1, 1, 1] and scan.polnames.tolist() == ["A"]
+        pytest.xfail("Raw parser accepts inconsistent BBC metadata lengths")
+    if damage == "acf_values":
+        assert np.isnan(scan.auto[0, 1]) and np.isposinf(scan.auto[0, 2])
+        pytest.xfail("Raw parser accepts nonfinite ACF samples")
+    assert scan.auto[0, 1] == float(raw_lines[20].split()[1])
+    # First-column semantics and permitted trailers require instrument documentation.
+
+
+def test_raw_invalid_declination_fails_during_observation_setup(raw_lines, tmp_path):
+    from ncu_salsa_rt4 import ScanSet
+
+    replace_field(raw_lines, 1, 4, "91")
+    body = "\n".join(raw_lines).encode()
+    archive = make_archive(tmp_path / "input.tar.bz2", [("one", body), ("two", body)])
+    with pytest.raises(ValueError, match="Latitude angle"):
+        ScanSet(str(archive))
+
+
+@pytest.mark.parametrize("damage", ["incompatible_pair", "nonfinite_tsys"])
+def test_raw_reduction_does_not_validate_input_semantics(damage, raw_lines, tmp_path):
+    from ncu_salsa_rt4 import ScanSet
+
+    first = "\n".join(raw_lines).encode()
+    if damage == "incompatible_pair":
+        raw_lines[0] = "INT 31.0 'other_source'"
+        raw_lines[10] = "BBC 4 3 2 1"
+        replace_field(raw_lines, 8, 1, "6035.092")
+        replace_field(raw_lines, 11, 1, "8.0")
+    else:
+        replace_field(raw_lines, 15, 1, "nan")
+    second = "\n".join(raw_lines).encode()
+    archive = make_archive(tmp_path / "input.tar.bz2", [
+        ("left/G32P74_0001.DAT", first),
+        ("right/" + ("G32P74_0001.DAT" if damage == "incompatible_pair" else "G32P74_0002.DAT"), second),
+    ])
+    try:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            observation = ScanSet(str(archive))
+    except ValueError:
+        return
+    a, b = observation.scans
+    pair = observation.mergedScans[0]
+    if damage == "nonfinite_tsys":
+        assert np.isnan(b.spectr_bbc_final[0]).all() and np.isnan(pair.pols[0]).all()
+        pytest.xfail("A nonfinite Tsys silently invalidates one BBC in both the scan and the merged pair")
+    assert Path(a.fname).name == Path(b.fname).name
+    assert a.sourcename != b.sourcename and a.mjd == b.mjd
+    assert a.bbcnr.tolist() != b.bbcnr.tolist() and a.rest[0] != b.rest[0] and a.bw[0] != b.bw[0]
+    assert pair.pols.shape == (4, 4096) and np.isfinite(pair.pols).all()
+    pytest.xfail("Source, tuning and BBC mismatches can silently merge by slot into a finite result")
+
+
+def make_fits(path, *, edit=None, columns=None):
+    with fits.open(HISTORICAL) as hdus:
+        table = None if columns is None else fits.BinTableHDU.from_columns(columns, header=hdus[1].header)
+        if table is not None:
+            hdus[1] = table
+        if edit is not None:
+            edit(hdus[1].header)
+        hdus.writeto(path)
+    return path
+
+
+@pytest.mark.parametrize(("case", "error"), [
+    ("no_extension", (OSError, IndexError)), ("image_extension", (IndexError, ValueError)),
+    ("missing_object", KeyError), ("invalid_frequency_type", TypeError),
+    ("invalid_timestamp", ValueError), ("missing_pol", ValueError),
+    ("unequal_pol", ValueError), ("empty", OSError), ("truncated", OSError),
+])
+def test_fits_malformed_path_input(case, error, tmp_path):
+    from ncu_salsa_rt4 import FitsSpectrum
+
+    path = tmp_path / "input.fits"
+    if case == "no_extension":
+        fits.PrimaryHDU().writeto(path)
+    elif case == "image_extension":
+        fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.zeros((2, 2)))]).writeto(path)
+    elif case == "empty":
+        path.touch()
+    elif case == "truncated":
+        path.write_bytes(HISTORICAL.read_bytes()[:6000])
+    elif case in {"missing_pol", "unequal_pol"}:
+        columns = [fits.Column(name="Pol 1", format="2E", array=np.zeros((80, 2)))]
+        if case == "unequal_pol":
+            columns.append(fits.Column(name="Pol 2", format="3E", array=np.zeros((80, 3))))
+        make_fits(path, columns=columns)
+    else:
+        def edit(header):
+            if case == "missing_object":
+                del header["OBJECT"]
+            elif case == "invalid_frequency_type":
+                header["FREQ"] = "invalid"
+            else:
+                header["DATE-OBS"] = "invalid"
+        make_fits(path, edit=edit)
+    with pytest.raises(error):
+        FitsSpectrum(str(path))
+
+
+class NonSeekable(BytesIO):
+    def seek(self, *_):
+        raise UnsupportedOperation("not seekable")
+
+    def seekable(self):
+        return False
+
+
+@pytest.mark.parametrize(("factory", "error"), [
+    (lambda: object(), TypeError), (lambda: StringIO("text"), TypeError),
+    (lambda: NonSeekable(b"data"), UnsupportedOperation),
+])
+def test_fits_rejects_unsupported_inputs(factory, error):
+    from ncu_salsa_rt4 import FitsSpectrum
+
+    value = factory()
+    with pytest.raises(error):
+        FitsSpectrum(value)
+    if hasattr(value, "closed"):
+        assert not value.closed
+
+
+def test_nonfinite_fits_samples_are_unchecked(tmp_path):
+    from ncu_salsa_rt4 import FitsSpectrum
+
+    rows = np.ones(512, dtype=np.float32)
+    rows[100], rows[200] = np.nan, np.inf
+    columns = [fits.Column(name=name, format="E", array=data) for name, data in
+               [("Pol 1", rows), ("Pol 2", np.ones_like(rows))]]
+    path = make_fits(tmp_path / "nonfinite.fits", columns=columns)
+    try:
+        spectrum = FitsSpectrum(str(path))
+    except ValueError:
+        return
+    assert np.isnan(spectrum.i_tab).sum() == 1 and np.isinf(spectrum.i_tab).sum() == 1
+    assert np.isnan(spectrum.rmsIhc)
+    pytest.xfail("FITS accepts nonfinite interior samples and propagates them into Stokes and RMS")
+
+
+def test_equal_length_vector_polarizations_produce_invalid_spectrum_shape(tmp_path):
+    from ncu_salsa_rt4 import FitsSpectrum
+
+    columns = [fits.Column(name=name, format="2E", array=np.ones((80, 2)))
+               for name in ("Pol 1", "Pol 2")]
+    path = make_fits(tmp_path / "vector.fits", columns=columns)
+    try:
+        spectrum = FitsSpectrum(str(path))
+    except ValueError:
+        return
+    assert spectrum.i_tab.shape == (80, 2) and spectrum.velocity_table.shape == (80,)
+    with pytest.raises(ValueError):
+        spectrum.get_dataframe()
+    pytest.xfail("FITS accepts vector polarization rows that cannot be represented by its spectrum API")
+
+
+@pytest.mark.parametrize("mismatch", ["rest", "units", "channels"])
+def test_cube_does_not_validate_spectral_compatibility(mismatch, tmp_path):
+    from ncu_salsa_rt4 import FitsCube
+
+    first = HISTORICAL
+
+    def set_units(header, unit):
+        header["TUNIT1"] = unit
+        header["TUNIT2"] = unit
+
+    def edit(header):
+        if mismatch == "rest":
+            header["FREQ"] += 500_000
+        elif mismatch == "units":
+            set_units(header, "K")
+
+    columns = None
+    if mismatch == "units":
+        first = make_fits(tmp_path / "jansky.fits", edit=lambda header: set_units(header, "Jy"))
+    elif mismatch == "channels":
+        columns = [fits.Column(name=name, format="E", array=np.ones(512))
+                   for name in ("Pol 1", "Pol 2")]
+    modified = make_fits(tmp_path / "different.fits", edit=edit, columns=columns)
+    try:
+        cube = FitsCube(str(tmp_path), [str(first), str(modified)])
+    except ValueError:
+        return
+    if mismatch == "channels":
+        with pytest.raises(ValueError):
+            cube.get2_ddata_array()
+    else:
+        if mismatch == "rest":
+            assert not np.array_equal(cube.spectra[0].velocity_table, cube.spectra[1].velocity_table)
+        else:
+            np.testing.assert_array_equal(cube.spectra[0].velocity_table, cube.spectra[1].velocity_table)
+        assert cube.get_mean_spectrum().shape == (2048, 5)
+    pytest.xfail(f"Cube accepts incompatible {mismatch} at construction")
+
+
+def test_historical_fits_temperature_fallback_and_missing_temperature(tmp_path):
+    from ncu_salsa_rt4 import FitsSpectrum
+
+    def remove_pol_temperatures(header):
+        del header["TSYS1"]
+        del header["TSYS2"]
+
+    def use_legacy_temperature(header):
+        remove_pol_temperatures(header)
+        header["TSYS"] = 40.0
+
+    fallback = make_fits(tmp_path / "fallback.fits", edit=use_legacy_temperature)
+    assert FitsSpectrum(str(fallback)).tsys == 40
+    missing = make_fits(tmp_path / "missing.fits", edit=remove_pol_temperatures)
+    try:
+        FitsSpectrum(str(missing))
+    except KeyError as exc:
+        assert "TSYS" in str(exc)
+        pytest.xfail("FITS cannot load when optional temperature information is absent")
+
+
+@pytest.mark.parametrize("has_tsys", [True, False])
+def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
+    from ncu_salsa_rt4 import FitsCube, FitsSpectrum
+    from ncu_salsa_rt4.scan import Scan
+
+    exporter = SSDDR / "src/simpleSingleDishDataReductor/data/exports.py"
+    if not exporter.is_file():
+        pytest.skip("Current SSDDR writer source is unavailable")
+    spec = importlib.util.spec_from_file_location("ssddr_phase6_exports", exporter)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    path = tmp_path / "scan.dat"
+    path.write_text("\n".join(raw_lines))
+    scan = Scan(str(path))
+    scan.tsys = scan.tsys * 1000  # Writer receives reduced reader scan temperatures in mK.
+    scan.rest[:] = 6668.518
+    observation = SimpleNamespace(scans=[scan], mjd=scan.mjd)
+    lhc = np.linspace(-1, 1, 2048)
+    rhc = np.linspace(-2, 2, 2048)
+    grids = np.tile(np.linspace(scan.rest[0] - 1, scan.rest[0] + 1, len(lhc)), (4, 1))
+    velocities = 299792.458 * (1 - grids / scan.rest[:, None])
+    if not has_tsys:
+        scan.tsys[0] = np.nan
+        missing = tmp_path / "ssddr-missing-tsys.fits"
+        module.write_fits(observation, [lhc, rhc], (1, 2), grids, velocities,
+                          {"LHC": None, "RHC": None}, True, destination=missing)
+        with fits.open(missing) as hdus:
+            assert "TSYS1" not in hdus[1].header and "TSYS" not in hdus[1].header
+            assert "TSYS2" in hdus[1].header
+        try:
+            FitsSpectrum(str(missing))
+        except KeyError as exc:
+            assert "TSYS" in str(exc)
+            pytest.xfail("SALSA rejects a current SSDDR product with a legitimately omitted temperature card")
+        return
+
+    paths = []
+    for coeff in (None, 1.0):
+        destination = tmp_path / f"export-{coeff}.fits"
+        module.write_fits(observation, [lhc, rhc], (1, 2), grids, velocities,
+                          {"LHC": coeff, "RHC": coeff}, True, destination=destination)
+        paths.append(str(destination))
+        with fits.open(destination) as hdus:
+            assert hdus[1].header["TUNIT1"] == ("K" if coeff is None else "Jy")
+            assert hdus[1].header["GRIDMATCH"]
+        spectrum = FitsSpectrum(str(destination))
+        assert spectrum.tsys == pytest.approx((18.9 + 23.6) / 2)
+        np.testing.assert_array_equal(spectrum.lhc_tab[25:-25], lhc.astype(np.float32)[25:-25])
+        np.testing.assert_array_equal(spectrum.rhc_tab[25:-25], rhc.astype(np.float32)[25:-25])
+    cube = FitsCube(str(tmp_path), [paths[0], paths[0]])
+    assert cube.get2_ddata_array().shape == (2048, 2)
+
+
+def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(raw_lines, tmp_path, monkeypatch):
+    from ncu_salsa_rt4 import FitsCube, FitsSpectrum, ScanSet
+    from ncu_salsa_rt4.scan import Scan
+
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    body = "\n".join(raw_lines).encode()
+    failed = make_archive(tmp_path / "bad.tar.bz2", [("good", body), ("bad", b"bad header")])
+    valid = make_archive(tmp_path / "good.tar.bz2", [("a", body), ("b", body)])
+
+    def retain_failure(load, error, class_to_track):
+        try:
+            load()
+        except error as exc:
+            trace = exc.__traceback__
+            while trace is not None:
+                obj = trace.tb_frame.f_locals.get("self")
+                if isinstance(obj, class_to_track):
+                    return exc, weakref.ref(obj)
+                trace = trace.tb_next
+        pytest.fail("No failed constructor frame was captured")
+
+    gc.collect()
+    before = process_metrics()
+    error, raw_ref = retain_failure(lambda: ScanSet(str(failed)), IndexError, Scan)
+    assert raw_ref() is not None
+    assert not list(scratch.iterdir())
+    raw_held = process_metrics()
+    del error
+
+    upload = BytesIO(b"invalid FITS input")
+    bad_file = FileStorage(stream=upload, filename="invalid.fits")
+    prior = BytesIO(HISTORICAL.read_bytes())
+    prior.seek(15)
+    error, fits_ref = retain_failure(
+        lambda: FitsCube(str(tmp_path), [prior, bad_file]), OSError, FitsSpectrum,
+    )
+    paths = list(scratch.iterdir())
+    assert len(paths) == 1 and fits_ref() is not None
+    assert not upload.closed and upload.tell() == len(upload.getvalue())
+    assert not prior.closed and prior.tell() == len(prior.getvalue())
+    fits_held = process_metrics()
+    del error
+    gc.collect()
+    released = process_metrics()
+    assert raw_ref() is None and fits_ref() is None and not list(scratch.iterdir())
+    assert raw_held["fd_count"] == released["fd_count"] == before["fd_count"]
+    assert fits_held["fd_count"] == before["fd_count"] + 1
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        observation = ScanSet(str(valid))
+    assert observation.noOfScans == 2 and np.isfinite(observation.mergedScans[0].pols).all()
+    prior.seek(10)
+    spectrum = FitsSpectrum(FileStorage(stream=prior, filename="valid.fits"))
+    assert not prior.closed and prior.tell() == len(prior.getvalue())
+    assert spectrum.i_tab.size == 2048
+    del observation, spectrum
+    gc.collect()
+    after = process_metrics()
+    assert not list(scratch.iterdir()) and after["fd_count"] == before["fd_count"]
+    for stage, metrics in zip(("before", "raw_error_held", "fits_error_held", "released", "after_recovery"),
+                              (before, raw_held, fits_held, released, after), strict=True):
+        print(f"Phase 6 cleanup {stage} RSS={metrics['rss_bytes'] / 2**20:.1f} MiB "
+              f"FDs={metrics['fd_count']}")
+
+
+def test_missing_scan_can_exit_process_successfully(tmp_path):
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    missing = tmp_path / "missing.dat"
+    command = """
+import sys
+import tempfile
+from pathlib import Path
+from benchmarks.run import block_network
+sys.addaudithook(block_network)
+from ncu_salsa_rt4.scan import Scan
+
+try:
+    with tempfile.TemporaryDirectory(prefix="salsa-phase6-exit-") as directory:
+        print("scratch-created", flush=True)
+        Scan(sys.argv[1])
+except FileNotFoundError:
+    print("recoverable-load-failure", flush=True)
+else:
+    print("continued-after-call", flush=True)
+"""
+    with prepared_cache(tmp_path / "resources", raw_cases=()) as plan:
+        root = Path(plan["root"])
+        env = {
+            **os.environ,
+            **dict.fromkeys(NATIVE_THREADS, "1"),
+            "XDG_CACHE_HOME": str(root / "cache"),
+            "XDG_CONFIG_HOME": str(root / "config"),
+            "TMPDIR": str(scratch),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        result = subprocess.run(
+            [sys.executable, "-c", command, str(missing)], cwd=ROOT, env=env,
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+    assert result.returncode == 0, result.stderr
+    assert "scratch-created" in result.stdout and not list(scratch.iterdir()), result.stdout
+    if "recoverable-load-failure" in result.stdout:
+        return
+    assert "does not exist" in result.stdout and "continued-after-call" not in result.stdout
+    pytest.xfail("Missing scan raises uncaught SystemExit(None), ending the child with status 0")
+
+
+def json_observation(value):
+    from ncu_salsa_rt4 import ScanSet
+
+    observation = ScanSet.__new__(ScanSet)
+    observation.scans = [SimpleNamespace(spectr_bbc_final=np.array([[value]]))]
+    return observation
+
+
+def test_cwd_controls_default_json_and_flags(tmp_path, monkeypatch):
+    from ncu_salsa_rt4 import FitsCube
+
+    flagged = tmp_path / "flagged"
+    flagged.mkdir()
+    independent = tmp_path / "independent"
+    independent.mkdir()
+    (flagged / "flagged_obs.dat").write_text(f"{HISTORICAL.name}\n")
+    monkeypatch.chdir(flagged)
+    json_observation(1).save_to_file_json()
+    assert (flagged / "spectral_data.json").is_file()
+    assert not FitsCube(fits_files=[str(HISTORICAL)]).spectra
+    assert len(FitsCube(str(independent), [str(HISTORICAL)]).spectra) == 1
+    assert len(FitsCube(fits_files=[FileStorage(
+        stream=BytesIO(HISTORICAL.read_bytes()), filename=HISTORICAL.name,
+    )]).spectra) == 1
+    monkeypatch.chdir(independent)
+    assert len(FitsCube(fits_files=[str(HISTORICAL)]).spectra) == 1
+    json_observation(2).save_to_file_json()
+    assert (flagged / "spectral_data.json").read_bytes() != (independent / "spectral_data.json").read_bytes()
+
+
+def test_shared_json_destination_accepts_overlapping_writers(tmp_path, monkeypatch):
+    import json
+    from ncu_salsa_rt4 import scan_set
+
+    path = tmp_path / "shared.json"
+    real_dump = json.dump
+    first_closed = Event()
+    first_entered = Event()
+    second_entered = Event()
+
+    def dump(data, stream, **options):
+        if data[0]["bbc_1"] == [1]:
+            first_entered.set()
+            second_entered.wait(1)
+        else:
+            second_entered.set()
+            assert first_closed.wait(5)
+        real_dump(data, stream, **options)
+
+    def write_first():
+        json_observation(1).save_to_file_json(str(path))
+        first_closed.set()
+
+    monkeypatch.setattr(scan_set.json, "dump", dump)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(write_first)
+        assert first_entered.wait(5)
+        second = pool.submit(json_observation(2).save_to_file_json, str(path))
+        first.result(timeout=10)
+        try:
+            second.result(timeout=10)
+        except FileExistsError:
+            return
+    assert json.loads(path.read_text()) == [{"bbc_1": [2]}]
+    pytest.xfail("Two concurrent JSON writers can open the same path and both report success")
+
+
+def test_read_only_raw_scan_but_read_only_archive_and_fits_are_readable(raw_lines, tmp_path):
+    from ncu_salsa_rt4 import FitsSpectrum
+    from ncu_salsa_rt4.scan import Scan
+
+    path = tmp_path / "scan.dat"
+    body = "\n".join(raw_lines).encode()
+    path.write_bytes(body)
+    archive = make_archive(tmp_path / "readonly.tar.bz2", [("one", body), ("two", body)])
+    fits_path = tmp_path / "readonly.fits"
+    fits_path.write_bytes(HISTORICAL.read_bytes())
+    for item in (path, archive, fits_path):
+        item.chmod(0o444)
+    if os.access(path, os.W_OK):
+        pytest.skip("This identity can write to mode 0444 inputs")
+    assert len(extract(archive, tmp_path / "output")) == 2
+    assert FitsSpectrum(str(fits_path)).i_tab.size == 2048
+    try:
+        Scan(str(path))
+    except PermissionError:
+        pytest.xfail("The raw scan parser unnecessarily opens its input in read-write mode")
+
+
+def test_unwritable_scratch_and_output_fail_recoverably(tmp_path, monkeypatch):
+    from ncu_salsa_rt4 import FitsSpectrum, ScanSet
+
+    scratch = tmp_path / "readonly"
+    scratch.mkdir(mode=0o555)
+    if os.access(scratch, os.W_OK):
+        pytest.skip("This identity can write to mode 0555 directories")
+    upload = BytesIO(HISTORICAL.read_bytes())
+    upload.seek(15)
+    try:
+        monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+        with pytest.raises(PermissionError):
+            ScanSet(str(RAW_ARCHIVE))
+        with pytest.raises(PermissionError):
+            FitsSpectrum(upload)
+        assert not upload.closed and upload.tell() == 0
+        with pytest.raises(PermissionError):
+            json_observation(1).save_to_file_json(str(scratch / "output.json"))
+        assert not list(scratch.iterdir())
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        assert FitsSpectrum(upload).i_tab.size == 2048
+        json_observation(1).save_to_file_json(str(tmp_path / "output.json"))
+    finally:
+        scratch.chmod(0o755)
