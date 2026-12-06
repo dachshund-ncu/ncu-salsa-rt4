@@ -29,11 +29,25 @@ NCU SALSA is engineered to solve the "Python Bottleneck" in radio astronomy data
 * **Horner's Method:** Polynomials for Van Vleck corrections are evaluated using nested multiplications to minimize floating-point operations.
 
 ## 🛠 Installation
+
+Use Python 3.11 or later with Git available.
+
 ```bash
 git clone https://github.com/dachshund-ncu/ncu-salsa-rt4.git
 cd ncu-salsa-rt4
-python3 -m pip install .
+uv sync
 ```
+
+For an existing Python environment, run `python3 -m pip install .` from the checkout.
+The installation fetches a commit-pinned barycorrpy 0.5.0 fork that fixes scalar time
+promotion. This is a temporary downstream dependency until those fixes are accepted
+and released upstream.
+
+FITS loading works offline with an empty astronomy cache. The first raw reduction
+initializes barycorrpy and loads IERS B on demand. For offline raw processing, prepare
+the Astropy cache with the Earth-orientation and leap-second data for the observation
+epochs and the JPL DE430 kernel. See the [offline worker setup](AGENTS.md#proposed-offline-worker-contract)
+and [verified regression resources](AGENTS.md#astronomy-and-external-fixtures).
 
 ## 📖 Quick start
 

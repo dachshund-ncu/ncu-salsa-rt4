@@ -9,7 +9,7 @@ requires-python = ">=3.11"
 dependencies = [
     "mpmath",
     "astropy",
-    "barycorrpy",
+    "barycorrpy @ git+https://github.com/dachshund-ncu/barycorrpy.git@3251953265fe65344a8fa3e4e8ee374ce883a955",
     "validators",
     "numpy",
     "pytest",

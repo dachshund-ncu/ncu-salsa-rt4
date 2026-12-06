@@ -14,6 +14,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import astropy.units as u
 from astropy.coordinates import SkyCoord, FK5
+from astropy.time import Time
 
 from .scan import Scan
 from .scan_merged import MergedScan
@@ -124,12 +125,12 @@ class ScanSet:
         self.source_J2000 = SkyCoord(
             ra=first_scan.RA * u.hourangle,
             dec=first_scan.DEC * u.degree,
-            frame=FK5(equinox="J2000"),
+            frame=FK5(equinox=Time("J2000", format="jyear_str")),
         )
 
         # Precession to the scan epoch
         self.frame_now = FK5(
-            equinox=f"J{first_scan.decimalyear}"
+            equinox=Time(f"J{first_scan.decimalyear}", format="jyear_str")
         )
 
         self.source_JNOW = self.source_J2000.transform_to(
@@ -160,7 +161,7 @@ class ScanSet:
     ):
         # Calculate source position for this scan's epoch.
         frame_now = FK5(
-            equinox=f"J{scan.decimalyear}"
+            equinox=Time(f"J{scan.decimalyear}", format="jyear_str")
         )
 
         source_JNOW = source_J2000.transform_to(frame_now)

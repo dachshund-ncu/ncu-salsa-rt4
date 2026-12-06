@@ -396,3 +396,142 @@ The standalone Phase 2 suite gave **18 passed, 2 expected failures** before and 
 PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
   .venv/bin/python -m pytest -q -p no:cacheprovider -s -rx tests/regression tests/test_input_validation.py
 ```
+
+## Phase 7A explicit Astropy epoch formats
+
+The raw reduction now passes five explicitly formatted `Time` objects to FK5. In `Scan.__lsr_motion`, the solar apex uses `Time("B1900", format="byear_str")` and the target equinox uses the existing Julian epoch string with `format="jyear_str"`. In `ScanSet`, the source's `J2000` equinox and the Julian strings for the first scan and each individual scan use `jyear_str`. These calls retain the original epoch strings, the default TT scale, the FK5 frames and the order of the coordinate transformations and Doppler calculations. Raw and FITS observation timestamps already use `isot` with UTC. [Solar LSR projection](ncu_salsa_rt4/scan.py#L632) · [Source setup](ncu_salsa_rt4/scan_set.py#L111) · [Per-scan precession](ncu_salsa_rt4/scan_set.py#L152)
+
+### Scientific regression
+
+The frozen Phase 2 suite gave **18 passed and two expected failures** before the change. After the change it gave **19 passed and two expected failures**, including a test that records the epoch strings, explicit formats and effective scales supplied to Astropy during a raw load. The focused test failed on the original code because the FK5 strings entered Astropy with the format omitted. The combined Phase 2, astronomy lifecycle, concurrency and input-validation run gave **60 passed and 18 expected failures**. [Focused regression test](tests/regression/test_edges.py#L13)
+
+Across 14 snapshot checks, all 868 arrays matched byte-for-byte before and after the change and matched their checked-in reference arrays. The comparison covered both scalar and optimized reduction, barycentric and LSR corrections, Doppler tuning and phase rotation, calibrated spectra, merged spectra, and the SSDDR frequency-switch and on-off outputs. The original numerical tolerances applied. All 12 reference NPZ files, four decompressed astronomy snapshots and the local DE430 kernel matched the Phase 2 manifest hashes. [Scientific regression suite](tests/regression) · [Phase 2 manifest](tests/data/regression/manifest.json)
+
+### Natural-GC worker lifecycle
+
+The Phase 5 lifecycle harness ran each 60- and 300-request sequence in a fresh process on Fedora 44 x86-64 with CPython 3.11.18 and the Phase 2 dependency versions. The control used the production source at `e48a443693f4b6a3c08ea80260be312cbf1200d6`. Both versions used the same request order, frozen offline astronomy cache, optimized sequential raw reduction and one native numerical thread. The 300-request sequence was five repetitions of the 60-request mix, totaling 100 loads of each raw archive, 75 FITS requests and 25 expected archive errors. The pre-change and patched workers had identical science-oracle fingerprints. [Worker lifecycle harness](benchmarks/concurrency.py#L221) · [Frozen cache setup](benchmarks/concurrency_cases.py#L38)
+
+| 60-request build or policy | Peak RSS, MiB | Post-discard RSS after 10 / 30 / 60 requests, MiB | Maximum / final live tracked objects |
+|---|---:|---:|---:|
+| Phase 5 recorded control | 1,582 | 389 / 1,017 / 1,286 | 1,139 / 246 |
+| Phase 5 recorded experimental wrapper | 257 | 252 / 252 / 253 | 77 / 31 |
+| Phase 7A fresh control | 1,581 | 389 / 1,017 / 1,283 | 1,139 / 246 |
+| Phase 7A replay of the Phase 5 wrapper on the control | 257 | 252 / 252 / 253 | 77 / 31 |
+| Phase 7A production fix | 1,110 | 452 / 770 / 1,105 | 769 / 769 |
+
+Two additional fresh-process checks reproduced the production row to the nearest MiB. One repeated the direct fix under natural GC and one also enabled the experimental `TimeAttribute.convert_input` wrapper. The wrapper only reformats strings, so with explicit `Time` objects it delegates to Astropy. The 257 MiB result reproduced when the wrapper handled epoch conversion in the control. The direct production change removed the FK5 probe cycles and delivered a smaller RSS reduction in this workload. The exact cause of the different collection patterns remains unmeasured.
+
+| 300-request build | Peak RSS, MiB | Post-discard RSS after 60 / 120 / 180 / 240 / 300 requests, MiB | Maximum / final live tracked objects |
+|---|---:|---:|---:|
+| Phase 7A fresh control | 1,893 | 1,283 / 1,553 / 1,604 / 1,848 / 1,783 | 1,401 / 1,231 |
+| Phase 7A production fix | 1,677 | 1,105 / 1,255 / 1,420 / 1,484 / 1,522 | 1,230 / 261 |
+
+The production run set a new peak at request 280. Its post-discard RSS ranged from 1,487 to 1,663 MiB across requests 241–300. Long-term stabilization remains unverified. Each worker held three descriptors and zero request-scoped temporary paths after each request. The harness also found empty scratch at worker exit.
+
+Final diagnostic collection cleared every tracked weak reference in each run. After 300 requests, the control measured 1,602 MiB after collection and 369 MiB after allocator trimming. The fix measured 1,503 and 384 MiB at the same boundaries. The gap after collection and before trimming shows that the allocator retained substantial memory after the tracked graphs cleared. The request sequences ran with natural GC. Collection and trimming were confined to the post-run diagnostics.
+
+Local request samples are in the ignored `benchmarks/results/phase7a-lifecycle.json`. To replay with a prepared Phase 2 environment, use the Phase 5 lifecycle command with `--requests 60` or `--requests 300` and a new output file. The `natural` row measures the source directly and the `epochs` row enables the experimental wrapper.
+
+### Remaining object retention
+
+A fresh-process referrer probe on the 20-scan input found FK5 epoch-format probe tracebacks in the original code and zero in the fixed run. The same probe found two remaining Astropy format-detection paths within barycorrpy 0.4.4. `get_BC_vel` wraps a scalar time with `Time([JDUTC])` and `PINT_erfautils.gcrs_posvel_from_itrf` wraps it with `Time([toas])`. Their failed format probes retain traceback frames that can keep the observation graph live until cyclic collection. Both builds had 31 tracked objects live immediately after the focused discard, and both reached zero after diagnostic collection. [SALSA correction call](ncu_salsa_rt4/scan.py#L462) · [Phase 5 retention study](#long-lived-worker-memory-and-experimental-epoch-formats)
+
+**Phase 7A is complete.** The five SALSA epoch constructions bypass format detection, the frozen science outputs match bitwise, and natural-GC runs cover both worker lifetimes. The dependency-level traceback cycles and allocator retention remain observable.
+
+## Phase 7A.2 barycentric time construction and worker retention
+
+SALSA now passes `self.time_of_observation.reshape(1)` to `barycorrpy.get_BC_vel`. The library accepts a one-dimensional array of observation times. This skips its scalar-to-array `Time([JDUTC])` conversion while preserving the original UTC instant, both Julian-date parts and the scalar `Scan.time_of_observation` attribute. The stellar correction arguments, algorithm and result indexing are the same. `get_BC_vel` still iterates over scalar times, so PINT's scalar-to-array conversion remains reachable. A two-dimensional `(1, 1)` input failed in the dependency with an ambiguous array truth value. [Production call](ncu_salsa_rt4/scan.py#L462) · [Shape and precision regression](tests/regression/test_edges.py#L40)
+
+### Why the Phase 5 wrapper changed collection behavior
+
+Astropy's `TimeAttribute` caches a converted value when its converter returns `converted=True`. The Phase 5 wrapper converted the string first, then returned the result of passing that `Time` object to the original converter. The original converter returned `False`, so succeeding descriptor reads could parse the same string again. On the 20-scan input the original implementation made 82 FK5 epoch constructions, the experimental wrapper made 246 and Phase 7A made 62. The wrapper and Phase 7A had the same surviving barycorrpy format-probe frames in the focused check.
+
+A diagnostic wrapper that returned `True` for newly converted strings dropped back to 82 constructions. In the 60-request run this variant had 769 live tracked objects at discard and a 1,111 MiB peak, close to the direct Phase 7A result. The original wrapper had 108 live tracked objects at discard and a 348 MiB peak with the same GC instrumentation. From request 2 through 60 both wrappers ran 36 generation-1 collections and zero generation-2 collections. The repeated conversions changed when collections reached the observation graphs. Aggregate collection frequency alone does not explain when the graphs were released. The instrumented wrapper result and the earlier 257 MiB result also show the sensitivity of the measured peak to the measurement setup. [Phase 5 wrapper](benchmarks/concurrency_cases.py#L106)
+
+### Dependency traceback paths
+
+In Astropy 7.2.0, `Time([scalar_time])` tries other formats before reaching its internal handler for Time objects. Failed probes are saved in `_get_time_fmt` with their tracebacks. Those frames can retain the calling scan and its observation graph. On the 20-scan cold load, the focused probe found 20 such calls in barycorrpy 0.4.4's `get_BC_vel` and 20 in `PINT_erfautils.gcrs_posvel_from_itrf`, each with nine failed format probes. The SALSA reshape removed the outer 20 and left the PINT 20. Both dependency replacements removed all 40. A separate pair of failed probes came from Astropy's first leap-second initialization in `LeapSeconds.from_erfa`, on the first TT conversion. With natural GC and both dependency replacements, no tracked request objects were live at any sampled discard boundary. The focused probe suspended GC for its frame census and all tracked objects cleared on collection.
+
+The tested upstream change replaces `JDUTC = Time([JDUTC])` with `JDUTC = JDUTC.reshape(1)` in the scalar branch of `get_BC_vel`. It also replaces `ttoas = Time([toas])` with `ttoas = toas.reshape(1)` in the scalar Time branch of `PINT_erfautils.gcrs_posvel_from_itrf`. The PINT-only experiment applied the second replacement alone. These were isolated source copies of barycorrpy 0.4.4. For upstream adoption, test the scalar promotion with supplied time metadata and locations, and assess the separate table-row branch against its supported inputs. [Phase 7A referrer findings](#remaining-object-retention)
+
+### Natural-GC measurements
+
+Each row used fresh processes for the same 60- and 300-request sequences as Phase 7A, the frozen offline cache and one native numerical thread. The Phase 5 harness sampled `gc.get_stats()` alongside process metrics. All request payload fingerprints matched the frozen lifecycle oracle. Every request boundary had three descriptors and zero request-scoped temporary paths. Worker scratch was empty at exit. GC counts below are generation 0 / 1 / 2 from request 2 through the end, excluding startup and the first request.
+
+| Build | Peak / final RSS at 60, MiB | Max / final live refs at 60 | GC collections at 60 | Peak / final RSS at 300, MiB | Max / final live refs at 300 | GC collections at 300 |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 1,534 / 1,224 | 1,109 / 231 | 1,031 / 94 / 1 | 1,979 / 1,883 | 1,478 / 1,216 | 5,230 / 476 / 4 |
+| Phase 5 experimental wrapper | 348 / 348 | 154 / 108 | 392 / 36 / 0 | 349 / 284 | 154 / 46 | 1,987 / 181 / 2 |
+| Phase 7A direct formats | 1,110 / 1,105 | 769 / 769 | 396 / 36 / 0 | 1,602 / 1,462 | 1,169 / 261 | 2,004 / 182 / 3 |
+| SALSA one-element Time array | 819 / 811 | 538 / 538 | 325 / 29 / 0 | 822 / 707 | 538 / 46 | 1,643 / 149 / 2 |
+| PINT-only dependency change | 254 / 221 | 77 / 31 | 251 / 23 / 0 | 260 / 250 | 77 / 0 | 1,270 / 115 / 2 |
+| Both dependency changes | 203 / 163 | 0 / 0 | 26 / 3 / 0 | 205 / 165 | 0 / 0 | 100 / 9 / 0 |
+
+Over requests 241–300 the SALSA change held post-discard RSS between 707 and 708 MiB, compared with 1,390–1,588 MiB for Phase 7A. The combined dependency change held it at about 165 MiB. The SALSA candidate still reached 538 live tracked objects earlier in the run. Final diagnostic collection cleared the last 46, with RSS staying at 707 MiB until allocator trimming lowered it to 223 MiB. With both dependency changes, final collection left RSS at 165 MiB and trimming lowered it to 154 MiB. This separates delayed observation collection from memory still held by the native allocator. Collection and trimming were confined to post-run diagnostics. [Lifecycle harness](benchmarks/concurrency.py#L221) · [Local raw measurements](benchmarks/results/phase7a2-lifecycle.json)
+
+### Verification and status
+
+The frozen Phase 2 science suite gave 19 passes and two expected failures for Phase 7A and for each of the three reshape candidates. All 868 array comparisons matched byte-for-byte, with the original snapshot tolerances. The focused SALSA test also verifies the one-element UTC input and unchanged scalar timestamp at the call boundary. The combined regression, astronomy lifecycle, concurrency and input-validation run with the final code gave **61 passed and 18 expected failures**, with the same array fingerprints. All 12 reference NPZ files, four decompressed astronomy snapshots and DE430 matched the Phase 2 manifest.
+
+**Phase 7A.2 implements the SALSA-side reduction.** The remaining per-scan PINT traceback path is addressed by the demonstrated upstream change. The recommended next action is upstream review and release verification of both scalar promotion changes.
+
+## Phase 7A.2 upstream barycorrpy 0.5.0 evaluation
+
+The official `shbhuk/barycorrpy` tag `v0.5.0` resolves to `e5dc4f491c0f9c3051800c09d4061d3352566150` (2026-06-23). The `v0.4.4` comparison tag resolves to `b7182b5ea7049a7cf90b8fc0c8becdf92b9e1718`. The candidate wheel was built from the detached 0.5.0 tag, installed with dependency resolution disabled into a copy of the CPython 3.11.18 environment, and verified against the tagged Python sources. All 47 other installed distribution versions matched the control, and the declared requirements passed the environment check. [Official tag commit](https://github.com/shbhuk/barycorrpy/commit/e5dc4f491c0f9c3051800c09d4061d3352566150) · [Upstream comparison](https://github.com/shbhuk/barycorrpy/compare/v0.4.4...v0.5.0)
+
+The stellar-velocity implementation, UTC-to-TDB conversion, solar-system correction code and declared runtime requirements are identical between the two tags. The SIMBAD adapter now supports the astroquery field names and units on both sides of 0.4.8. SALSA supplies coordinates directly, which bypasses SIMBAD. In PINT the IERS B fetch and assignment to Astropy's `IERS.iers_table` move from import to the first correction. The interpolation and rotation code is identical, and the import still sets Astropy's `auto_max_age` to 15 days. On a cold offline cache, 0.5.0 imported SALSA and read FITS without accessing astronomy files. The first raw reduction required IERS B and raised a recoverable `URLError` with zero socket calls. With the verified read-only cache, the first raw load read the IERS inputs and both raw loads succeeded. Recovery after seeding IERS B and DE430 worked in the same process. [PINT source](https://github.com/shbhuk/barycorrpy/blob/e5dc4f491c0f9c3051800c09d4061d3352566150/barycorrpy/PINT_erfautils.py) · [SIMBAD adapter](https://github.com/shbhuk/barycorrpy/blob/e5dc4f491c0f9c3051800c09d4061d3352566150/barycorrpy/utils.py)
+
+Both scalar `Time` conversions remain. A direct scalar correction produced one `_get_time_fmt` frame from `get_BC_vel` and one from `gcrs_posvel_from_itrf`, each retaining nine failed probes. The current SALSA one-element array bypassed the outer path. A 20-scan load produced 20 surviving PINT frames and kept 31 tracked objects live in the focused GC-suspended probe. Final collection cleared every tracked reference. [Scalar promotion](https://github.com/shbhuk/barycorrpy/blob/e5dc4f491c0f9c3051800c09d4061d3352566150/barycorrpy/barycorrpy.py#L169) · [PINT promotion](https://github.com/shbhuk/barycorrpy/blob/e5dc4f491c0f9c3051800c09d4061d3352566150/barycorrpy/PINT_erfautils.py#L72)
+
+The complete frozen suite gave **20 passed and two expected failures** with 0.5.0. All **868 arrays matched byte-for-byte** at the original tolerances. The input, scientific snapshot and astronomy resource hashes also matched the Phase 2 manifest. A separate warm-cache check using the production IERS loading path gave identical payload fingerprints for three raw observations and the FITS collection. With a temporary SALSA diagnostic adapter for the new IERS lifecycle, the combined regression, astronomy lifecycle, concurrency and input-validation suite gave **61 passed and 18 expected failures**. SSDDR `c44cf546474b50a7046ab2fc8a2011c7e494dffd` passed **10 integration cases on each dependency version** with the same CPython 3.12.16 SSDDR environment and current SALSA source. These covered frequency-switch and on-off test reductions, reference products, concurrent observations and headless FITS output.
+
+Each lifecycle sequence ran in a fresh process, with identical frozen resources, request order and native thread counts. Both versions matched the lifecycle science fingerprints. Every request boundary held three descriptors and zero request-scoped temporary paths.
+
+| Sampling | barycorrpy | 60 requests, peak / final RSS (MiB) | 300 requests, peak / final RSS (MiB) | 300 requests, max / final live refs |
+|---|---|---:|---:|---:|
+| With GC counters | 0.4.4 | 215 / 215 | 217 / 217 | 46 / 46 |
+| With GC counters | 0.5.0 | 366 / 366 | 367 / 290 | 138 / 77 |
+| Without GC counters | 0.4.4 | 215 / 214 | 255 / 253 | 77 / 77 |
+| Without GC counters | 0.5.0 | 366 / 366 | 366 / 294 | 138 / 77 |
+
+With counters enabled, both versions recorded 1,642 generation-0, 149 generation-1 and two generation-2 collections from requests 2 through 300. The observed object lifetimes differed despite those equal totals. Final diagnostic collection cleared all tracked references. At 300 requests, the 0.5.0 processes still held 290–294 MiB after collection and 172–175 MiB after allocator trimming. The measurements compare the versions within each sampling mode. Absolute RSS also varied across the earlier Phase 7A.2 launcher and the current matched runs. [Raw runs and temporary SALSA diagnostic adapter](benchmarks/results/barycorrpy-0.5.0)
+
+**Recommendation.** Keep the validated 0.4.4 environment and defer the 0.5.0 dependency change. Lazy IERS B improves offline FITS startup, while the candidate retains both traceback paths and raised peak and final RSS in every matched run. Upstream review of the two scalar promotion changes remains the next route to test.
+
+## Phase 7A.4 upstream scalar Time promotion fix
+
+The fork branch `fix/scalar-time-promotion` starts at the official barycorrpy `v0.5.0` tag, `e5dc4f491c0f9c3051800c09d4061d3352566150`. The candidate commit is `3251953265fe65344a8fa3e4e8ee374ce883a955`. It changes only scalar promotion in `get_BC_vel` and the scalar Time branch of `gcrs_posvel_from_itrf`, replacing `Time([value])` with `value.reshape(1)`. The numeric-input conversion and the vector, table and table-row paths retain their existing handling. The focused tests verify both Julian-date parts, the time scale, observer location, output shape, and PINT position and velocity equality for UTC and TAI. They reproduced both target failures on the official tag and passed on the candidate. A reshape also retains caller-supplied time-scale offsets. A focused Astropy check showed the legacy list constructor discarded explicit `delta_ut1_utc` and `delta_tdb_tt` overrides. [Candidate commit](https://github.com/dachshund-ncu/barycorrpy/commit/3251953265fe65344a8fa3e4e8ee374ce883a955)
+
+The upstream suite gave nine passes on the official tag and eleven on the patch. Both runs failed the same live SIMBAD check because the primary capabilities endpoint returned HTTP 404. The configured Harvard mirror timed out when checked separately. The failing test does not exercise either changed branch. [Local upstream logs and draft PR](benchmarks/results/phase7a4)
+
+SALSA ran all three builds with the same CPython 3.11.18 environment and the same 47 other installed distribution versions. The fork wheel was verified against the committed Python sources. All 868 arrays in the frozen science suite matched byte-for-byte across the builds at the existing tolerances. The patched candidate gave **61 passed and 18 expected failures** with the temporary 0.5.0 diagnostic adapter. The 10 SSDDR integration cases passed on all three builds in the same CPython 3.12.16 environment. All frozen reference files, observational inputs and astronomy resources matched the Phase 2 manifest.
+
+Patched 0.5.0 imported and read FITS successfully on a cold offline cache. Its first raw reduction reported missing IERS B recoverably, and the same process recovered after the frozen IERS B and DE430 resources were seeded. First and repeated raw loads also succeeded with the prepared read-only cache. The probes recorded zero socket calls. A direct scalar correction and a 20-scan SALSA load both produced zero format-probe frames from the two changed paths.
+
+| barycorrpy | 60 requests, peak / final RSS (MiB) | 300 requests, peak / final RSS (MiB) | 300 requests, max / final live refs |
+|---|---:|---:|---:|
+| 0.4.4 | 215 / 215 | 218 / 217 | 46 / 46 |
+| Official 0.5.0 | 365 / 365 | 367 / 253 | 138 / 77 |
+| Patched 0.5.0 | 275 / 203 | 275 / 244 | 0 / 0 |
+
+Each lifecycle run used a fresh worker, the same request order, frozen offline astronomy inputs, one native numerical thread and the same GC sampling. Request fingerprints matched the frozen oracle. At every boundary the workers held three descriptors and zero request-scoped temporary paths. From request 2 through 300 the control builds each ran 1,642 generation-0, 149 generation-1 and two generation-2 collections. The patch ran 100, nine and zero respectively. Patched RSS ranged from 243 to 244 MiB over the last 60 requests and fell to 155 MiB after post-run diagnostic trimming. The fix eliminated observed request-object retention at discard and reduced peak RSS relative to official 0.5.0. Peak and final RSS still exceeded 0.4.4 in the 300-request comparison. [Matched worker records](benchmarks/results/phase7a4)
+
+The fork is ready for upstream review. For a reproducible SALSA candidate install, use this requirement in an isolated environment with the validated remaining dependencies.
+
+```text
+barycorrpy @ git+https://github.com/dachshund-ncu/barycorrpy.git@3251953265fe65344a8fa3e4e8ee374ce883a955
+```
+
+A fresh install from that Git reference resolved the expected commit and passed the two focused upstream tests. Keep the current SALSA dependency declaration while upstream reviews the change and the live SIMBAD check remains unresolved. [Upstream PR draft](benchmarks/results/phase7a4/upstream-pr.txt)
+
+## Phase 7A final runtime adoption
+
+SALSA now declares barycorrpy 0.5.0 from the fork at `3251953265fe65344a8fa3e4e8ee374ce883a955`. This is a temporary downstream dependency until upstream accepts and releases both scalar promotion fixes. `uv lock` refreshed the local ignored lockfile, `uv sync --locked` updated `.venv`, and `uv pip check` passed. The other 47 installed distribution versions remained identical. [Dependency declaration](pyproject.toml#L12) · [Fork commit](https://github.com/dachshund-ncu/barycorrpy/commit/3251953265fe65344a8fa3e4e8ee374ce883a955) · [Installation](README.md#-installation)
+
+SALSA imports barycorrpy at the first raw barycentric correction. The fork's own loader obtains IERS B on demand. A cold offline package import and FITS read left barycorrpy unloaded, preserved Astropy's IERS age setting and made zero astronomy-resource accesses. The first cold raw reduction reported missing IERS B. In the same process, it recovered from missing IERS B and then missing DE430 as each resource was seeded. With a prepared read-only cache, the first raw load read IERS B once and the repeated load reused it. All lifecycle probes made zero socket calls. The explicit FK5 epoch formats and the one-element UTC array remain at their original call sites. [Raw correction](ncu_salsa_rt4/scan.py#L461) · [Offline lifecycle checks](tests/test_astronomy_lifecycle.py)
+
+The regression harness supplies the frozen polar-motion table through the fork's getter. The historical 0.4.4 table slot and experimental epoch wrapper are confined to tests and benchmarks. The prepared-worker smoke check matched the science reference and exercised both missing-resource preflights with 0.4.4 and the fork. The Phase 3 IERS coverage comparison also replayed with the frozen fixtures. Historical numerical and performance comparisons still require their recorded source and dependency versions. [Reference setup](tests/regression/environment.py#L56) · [Benchmark setup](benchmarks/concurrency_cases.py#L83) · [IERS comparison](tests/astronomy_probe.py#L172)
+
+The complete SALSA suite passed **74 tests with 18 expected failures** using the locked environment and frozen offline cache. All **868 reference arrays matched byte-for-byte** at the original tolerances. SHA-256 checks passed for the 12 reference NPZ files, 21 input files, four decompressed astronomy snapshots and DE430. SSDDR at `c44cf546474b50a7046ab2fc8a2011c7e494dffd` passed all **10 integration cases** with the adopted SALSA source and exact fork commit. An independent, non-editable `uv sync` without a pre-existing lockfile or environment resolved the exact fork commit and passed `uv pip check`. The freshly installed package read FITS from a cold offline cache and reduced the 20-scan archive with the prepared cache. [Local verification records](benchmarks/results/phase7a-final)
+
+**Phase 7A is complete.** The dependency pin and lazy initialization are active in SALSA. The upstream review draft remains available for follow-up. [Upstream PR draft](benchmarks/results/phase7a4/upstream-pr.txt)

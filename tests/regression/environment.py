@@ -55,6 +55,15 @@ def find_de430(resource):
         return verify_file(Path(data.download_file(resource["url"], cache=True)), resource["sha256"])
 
 
+def use_pint_polar_motion(table):
+    """Supply the reference polar-motion table in science tests and replay tools."""
+    from barycorrpy import PINT_erfautils
+
+    if hasattr(PINT_erfautils, "get_iers_tab"):
+        return patch.object(PINT_erfautils, "get_iers_tab", lambda: table)
+    return patch.object(PINT_erfautils, "iers_tab", table)
+
+
 @contextmanager
 def reference_astronomy(manifest):
     resources = manifest["astronomy"]["resources"]
@@ -73,9 +82,6 @@ def reference_astronomy(manifest):
                 data.import_file_to_cache(resources[key]["url"], path)
 
         with data.conf.set_temp("allow_internet", False):
-            # Import can also occur earlier during collection of the pre-existing tests.
-            from barycorrpy import PINT_erfautils
-
             polar_motion = iers.IERS_B.read(paths["IERS_B"])
             # Preserve the warm-cache IERS_Auto merge of A with the packaged B table.
             bundled_b = iers.IERS_B.read(paths["IERS_B_bundled"])
@@ -89,8 +95,8 @@ def reference_astronomy(manifest):
                     iers.earth_orientation_table.set(ut1),
                     iers.conf.set_temp("auto_download", False),
                     iers.conf.set_temp("iers_degraded_accuracy", "error"),
-                    patch.object(PINT_erfautils, "iers_tab", polar_motion),
+                    use_pint_polar_motion(polar_motion),
                 ):
-                    yield
+                    yield polar_motion
             finally:
                 erfa.leap_seconds.set(original_leap_seconds)

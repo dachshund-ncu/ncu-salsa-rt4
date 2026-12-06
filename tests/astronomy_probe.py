@@ -82,6 +82,7 @@ def lifecycle(case):
             "ephemeris": solar_system_ephemeris.get(),
             "resident_spk": solar_system_ephemeris._kernel is not None,
             "salsa_imported": "ncu_salsa_rt4" in sys.modules,
+            "barycorrpy_imported": "barycorrpy" in sys.modules,
         }
 
     def step(label, action):
@@ -146,6 +147,8 @@ def lifecycle(case):
             if case in cold_cases:
                 step("cold import", package_import)
                 step("cold FITS", read_fits)
+            if case in {"cold", "cold-network-probe", "recovery"}:
+                step("cold raw", load_archive)
             if case == "recovery":
                 seed(("IERS_B", "IERS_A", "leap_seconds"))
                 step("retry import", package_import)
@@ -172,20 +175,18 @@ def compare_iers(table_path):
 
     from tests.regression.capture import load_raw
     from tests.regression.checks import assert_snapshot
-    from tests.regression.environment import FIXTURES, load_manifest, reference_astronomy, sha256
+    from tests.regression.environment import FIXTURES, load_manifest, reference_astronomy, sha256, use_pint_polar_motion
 
     manifest = load_manifest()
     # Each run retains the same leapseconds, DE430, observation and numerical implementation.
-    with reference_astronomy(manifest), warnings.catch_warnings():
+    with reference_astronomy(manifest) as old_polar, warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        from barycorrpy import PINT_erfautils
         from ncu_salsa_rt4 import ScanSet
 
         baseline, snapshot = load_raw(manifest, "astronomy", "optimized")
         assert_snapshot("astronomy_optimized", snapshot)
         updated = iers.IERS_B.read(table_path)
         old_ut1 = iers.earth_orientation_table.get()
-        old_polar = PINT_erfautils.iers_tab
         output = {"sha256": sha256(table_path), "coverage_mjd": updated["MJD"].value[[0, -1]].tolist(),
                   "old_polar_end_mjd": old_polar["MJD"].value[-1], "observations": {}}
         fields = {"baryvel": 1000, "lsrvel": 1000, "Vdop": 1000, "fsky": 1e6, "fvideo": 1e6,
@@ -217,7 +218,7 @@ def compare_iers(table_path):
                 ("ut1_only", old_polar, updated),
                 ("both", updated, updated),
             ):
-                with patch.object(PINT_erfautils, "iers_tab", polar), iers.earth_orientation_table.set(ut1):
+                with use_pint_polar_motion(polar), iers.earth_orientation_table.set(ut1):
                     run = ScanSet(str(archive))
                 changes = {field: summarize(np.asarray([
                     getattr(new, field) - getattr(old, field)

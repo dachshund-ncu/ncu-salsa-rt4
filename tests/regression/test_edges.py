@@ -1,3 +1,5 @@
+from collections import Counter
+
 import numpy as np
 import pytest
 
@@ -7,6 +9,60 @@ from .environment import input_path
 
 
 pytestmark = pytest.mark.usefixtures("astronomy")
+
+
+def test_fk5_equinoxes_bypass_astropy_format_detection(manifest, monkeypatch):
+    from astropy.time import Time
+
+    from ncu_salsa_rt4 import ScanSet
+
+    original_init = Time.__init__
+    epochs = Counter()
+
+    def record_epoch(time, val, val2=None, format=None, **kwargs):
+        original_init(time, val, val2, format=format, **kwargs)
+        if isinstance(val, str) and val.startswith(("B", "J")):
+            epochs[val, format, time.scale] += 1
+
+    monkeypatch.setattr(Time, "__init__", record_epoch)
+    archive = input_path(manifest["raw_cases"]["astronomy"]["archive"])
+    observation = ScanSet(str(archive), use_optimized_methods=False)
+    expected = Counter({
+        ("J2000", "jyear_str", "tt"): 1,
+        ("B1900", "byear_str", "tt"): observation.noOfScans,
+    })
+    expected[f"J{observation.scans[0].decimalyear}", "jyear_str", "tt"] += 1
+    for scan in observation.scans:
+        expected[f"J{scan.decimalyear}", "jyear_str", "tt"] += 2
+    assert epochs == expected
+
+
+def test_barycentric_correction_receives_a_one_element_utc_time(monkeypatch):
+    import barycorrpy
+    from astropy.time import Time
+
+    from ncu_salsa_rt4.scan import Scan
+
+    observed = Time("2026-02-26T05:42:39.123456", format="isot", scale="utc")
+    scan = Scan.__new__(Scan)
+    scan.time_of_observation = observed
+    scan.decimalyear = observed.decimalyear
+    scan.RA = 18.0
+    scan.DEC = 30.0
+
+    def get_velocity(jdutc, **kwargs):
+        assert jdutc.shape == (1,)
+        assert jdutc.scale == observed.scale
+        assert jdutc.format == observed.format
+        np.testing.assert_array_equal(jdutc.jd1, [observed.jd1])
+        np.testing.assert_array_equal(jdutc.jd2, [observed.jd2])
+        return np.array([1000.0]), [], 0
+
+    monkeypatch.setattr(barycorrpy, "get_BC_vel", get_velocity)
+    scan._Scan__calculate_velocities(270.0, 30.0, 53.09546, 18.56406, 133.61)
+    assert scan.baryvel == 1.0
+    assert scan.time_of_observation is observed
+    assert observed.isscalar
 
 
 def test_characterize_van_vleck_thresholds_and_nonfinite_values():

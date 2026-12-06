@@ -15,7 +15,6 @@ from astropy.time import Time
 from astropy.coordinates import SkyCoord, FK5
 import astropy.units as u
 from sys import exit
-import barycorrpy
 import numpy as np
 from datetime import datetime
 
@@ -466,10 +465,14 @@ class Scan:
             observatory_lattitude: float,
             observatory_longitude: float,
             observatory_height_m_asl: float) -> None:
+        # Keep barycorrpy's astronomy setup on the raw reduction path.
+        import barycorrpy
+
         # -- barycentric velocity of the observatory (variable with time) --
         # NOTE: we use nominal coordinates here, because barycorrpy performs precession on its own
+        # A one-element Time array skips barycorrpy's scalar format-detection path.
         bar = barycorrpy.get_BC_vel(
-            self.time_of_observation,
+            self.time_of_observation.reshape(1),
             ra=self.RA * 15,
             dec=self.DEC,
             lat=observatory_lattitude,
@@ -645,10 +648,13 @@ class Scan:
         # -- sun apex coordinates in the year 1900 (in radians) --
         ras = 18.0 * pi / 12.0
         decs = 30.0 * pi / 180.0
-        sunc = SkyCoord(ras * u.rad, decs * u.rad, frame=FK5, equinox="B1900")
+        # An explicit format avoids retaining tracebacks from failed format probes.
+        sunc = SkyCoord(
+            ras * u.rad, decs * u.rad, frame=FK5, equinox=Time("B1900", format="byear_str")
+        )
 
         # -- actual observation epoch FK5 frame --
-        sunc_now = FK5(equinox="J" + str(decimalyear))
+        sunc_now = FK5(equinox=Time("J" + str(decimalyear), format="jyear_str"))
         sunc_new = sunc.transform_to(sunc_now) # transformation from 1900 to obs. epoch
         sun_dec_now_rad = radians((sunc_new.dec * u.degree).value)
         sun_ra_now_rad = radians((sunc_new.ra * u.degree).value)

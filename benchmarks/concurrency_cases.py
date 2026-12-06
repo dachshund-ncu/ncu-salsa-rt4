@@ -92,6 +92,9 @@ def setup_astronomy(plan, missing=None):
     from barycorrpy import PINT_erfautils
     import ncu_salsa_rt4  # noqa: F401
 
+    load_iers_b = getattr(PINT_erfautils, "get_iers_tab", None)
+    if load_iers_b is not None:
+        load_iers_b()
     if not data.is_url_in_cache(plan["urls"]["DE430"]):
         raise FileNotFoundError("DE430 is absent from the prepared cache")
     iers.conf.auto_download = False
@@ -99,7 +102,9 @@ def setup_astronomy(plan, missing=None):
     with patch.object(iers.IERS_B, "iers_table", iers.IERS_B.read(root / "IERS_B_bundled")):
         iers.earth_orientation_table.set(iers.IERS_Auto.read(file=root / "IERS_A"))
     erfa.leap_seconds.set(iers.LeapSeconds.open(str(root / "leap_seconds")))
-    PINT_erfautils.iers_tab = iers.IERS_B.read(root / "IERS_B")
+    if load_iers_b is None:
+        # Keep the original setup for replays with barycorrpy 0.4.4.
+        PINT_erfautils.iers_tab = iers.IERS_B.read(root / "IERS_B")
 
 
 @contextmanager
