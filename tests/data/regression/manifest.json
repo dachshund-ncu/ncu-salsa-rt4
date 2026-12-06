@@ -1,0 +1,284 @@
+{
+  "schema": 1,
+  "salsa_version": "0.1.4",
+  "salsa_revision": "401ff26360ce2358d5ebc1b7147a6e92bcafdb09",
+  "ssddr_revision": "c44cf546474b50a7046ab2fc8a2011c7e494dffd",
+  "python": "3.11.18",
+  "python_implementation": "CPython",
+  "host": "Fedora Linux 44, x86_64, Intel Core i5-11400F",
+  "dependencies": {
+    "astropy": "7.2.0",
+    "astropy-iers-data": "0.2026.2.23.0.48.33",
+    "astroquery": "0.4.11",
+    "backports.tarfile": "1.2.0",
+    "barycorrpy": "0.4.4",
+    "beautifulsoup4": "4.14.3",
+    "certifi": "2026.2.25",
+    "cffi": "2.0.0",
+    "charset-normalizer": "3.4.4",
+    "cryptography": "46.0.5",
+    "fitsio": "1.4.2",
+    "html5lib": "1.1",
+    "idna": "3.11",
+    "importlib_metadata": "8.7.1",
+    "iniconfig": "2.3.0",
+    "jaraco.classes": "3.4.0",
+    "jaraco.context": "6.1.0",
+    "jaraco.functools": "4.4.0",
+    "jeepney": "0.9.0",
+    "jplephem": "2.24",
+    "keyring": "25.7.0",
+    "MarkupSafe": "3.0.3",
+    "more-itertools": "10.8.0",
+    "mpmath": "1.4.0",
+    "numpy": "2.4.2",
+    "packaging": "26.0",
+    "pandas": "3.0.5",
+    "pandas-stubs": "3.0.5.260730",
+    "pluggy": "1.6.0",
+    "pycparser": "3.0",
+    "pyerfa": "2.0.1.5",
+    "Pygments": "2.19.2",
+    "pytest": "9.0.2",
+    "python-dateutil": "2.9.0.post0",
+    "pyvo": "1.8.1",
+    "PyYAML": "6.0.3",
+    "requests": "2.32.5",
+    "scipy": "1.17.1",
+    "SecretStorage": "3.5.0",
+    "six": "1.17.0",
+    "soupsieve": "2.8.3",
+    "typing_extensions": "4.15.0",
+    "urllib3": "2.6.3",
+    "validators": "0.35.0",
+    "webencodings": "0.5.1",
+    "Werkzeug": "3.1.8",
+    "zipp": "3.23.0"
+  },
+  "astronomy": {
+    "resources": {
+      "IERS_A": {
+        "url": "https://datacenter.iers.org/data/9/finals2000A.all",
+        "sha256": "341b52348ea8ce02ca137744a7072c60504fc27d69a2a57b02d891daaa8ccfe4",
+        "size_bytes": 3780492,
+        "snapshot": "finals2000A.all.gz"
+      },
+      "IERS_B": {
+        "url": "https://hpiers.obspm.fr/iers/eop/eopc04/eopc04.1962-now",
+        "sha256": "181f46ce94684cd82718d9bb56a575b432515e5ed5cbfb99daa7403a1dd052b0",
+        "size_bytes": 5118102,
+        "snapshot": "eopc04.1962-now.gz"
+      },
+      "leap_seconds": {
+        "url": "https://hpiers.obspm.fr/iers/bul/bulc/Leap_Second.dat",
+        "sha256": "6cb6f5d4b819f2e568e25db4b0b26d89dedf031fdffb18bc94d40f4e94e268d7",
+        "size_bytes": 1352,
+        "snapshot": "Leap_Second.dat.gz"
+      },
+      "DE430": {
+        "url": "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp",
+        "sha256": "6e1b277c5f07135a84950604b83e56b736be696a7f3560bcddb1d4aeb944fca1",
+        "size_bytes": 119741440
+      },
+      "IERS_B_bundled": {
+        "origin": "astropy-iers-data==0.2026.2.23.0.48.33",
+        "snapshot": "bundled-eopc04.1962-now.gz",
+        "sha256": "74427ae574a96153b1bf9e541440f2926f3d4a2be7a4a049d06d7b76c1ef1d96",
+        "size_bytes": 5123577
+      }
+    },
+    "configuration": {
+      "allow_internet": false,
+      "auto_download": false,
+      "iers_degraded_accuracy": "error",
+      "earth_orientation_table": "IERS_Auto merge of Phase 1 cached IERS A and astropy-iers-data bundled IERS B",
+      "barycorrpy_polar_motion_table": "Phase 1 cached IERS B, last MJD 61031",
+      "leap_seconds": "Phase 1 cached IERS Bulletin C 72 (explicit ERFA table)",
+      "ephemeris": "DE430 (barycorrpy default)",
+      "input_time_scale": "UTC",
+      "site": {
+        "longitude_deg": 18.56406,
+        "latitude_deg": 53.09546,
+        "height_m": 133.61
+      }
+    }
+  },
+  "scan_set_kwargs": {
+    "debug": false,
+    "use_multithreaded_utils": false
+  },
+  "processing_modes": {
+    "scalar": {
+      "use_optimized_methods": false
+    },
+    "optimized": {
+      "use_optimized_methods": true
+    }
+  },
+  "raw_cases": {
+    "frequency_switch": {
+      "archive": "tests/data/archives/g30p398_20160517.tar.bz2",
+      "on_off": false,
+      "stage_scans": [
+        0,
+        1
+      ],
+      "ssddr_reference": true
+    },
+    "on_off": {
+      "archive": "ssddr/tests/sample_data_k/g111p25_20170318.tar.bz2",
+      "on_off": true,
+      "stage_scans": [
+        0,
+        1
+      ],
+      "ssddr_reference": true
+    },
+    "temperature": {
+      "archive": "tests/data/archives/g23p207_20180120.tar.bz2",
+      "on_off": false,
+      "stage_scans": [
+        0,
+        3,
+        19
+      ],
+      "ssddr_reference": false
+    },
+    "astronomy": {
+      "archive": "tests/data/archives/g32p74_20260226.tar.bz2",
+      "on_off": false,
+      "stage_scans": [
+        0,
+        1
+      ],
+      "ssddr_reference": false
+    }
+  },
+  "fits": {
+    "paths": [
+      "tests/data/fits_files/cepa_58341422_AVR.fits",
+      "tests/data/fits_files/cepa_58363203_AVR.fits",
+      "tests/data/fits_files/cepa_58412988_AVR.fits",
+      "tests/data/fits_files/cepa_58527774_AVR.fits",
+      "tests/data/fits_files/cepa_58565531_AVR.fits",
+      "tests/data/fits_files/cepa_58605936_AVR.fits",
+      "tests/data/fits_files/cepa_58845823_AVR.fits",
+      "tests/data/fits_files/cepa_58873794_AVR.fits",
+      "tests/data/fits_files/cepa_58954867_AVR.fits",
+      "tests/data/fits_files/cepa_59248775_AVR.fits",
+      "tests/data/fits_files/cepa_59263758_AVR.fits",
+      "tests/data/fits_files/cepa_59291896_AVR.fits",
+      "tests/data/fits_files/cepa_59339857_AVR.fits",
+      "tests/data/fits_files/cepa_59618067.fits",
+      "tests/data/fits_files/g30p398_57525988.fits"
+    ],
+    "channel_bounds_exclusive": [
+      890,
+      1150
+    ],
+    "light_curve_velocity_km_s": -2.3
+  },
+  "ssddr": {
+    "sources": {
+      "observation": "ssddr/src/simpleSingleDishDataReductor/data/observation.py",
+      "numerics": "ssddr/src/simpleSingleDishDataReductor/data/numerics.py"
+    },
+    "bbc_slots": [
+      3,
+      2
+    ],
+    "pair_indices": [
+      0,
+      1
+    ],
+    "baseline_ranges": [
+      [
+        10,
+        824
+      ],
+      [
+        1224,
+        2872
+      ],
+      [
+        3272,
+        4086
+      ]
+    ],
+    "baseline_order": 10,
+    "edge_fraction": 0.025
+  },
+  "input_sha256": {
+    "tests/data/archives/g30p398_20160517.tar.bz2": "c7a0ba7970d143d41739f40d0ce1ab8c0ceffa555d030f53c0fb01a80fb19eb3",
+    "ssddr/tests/sample_data_k/g111p25_20170318.tar.bz2": "975401fef652c1ed7f0295c0dd20915de87c26e1c0e39553d1d166f57f050100",
+    "tests/data/archives/g23p207_20180120.tar.bz2": "efc4b32df8c05c82fc9e367c22a7770d22adab84db5d66a18310f2fe2875c20b",
+    "tests/data/archives/g32p74_20260226.tar.bz2": "28967609d4247a03f4983f3a430c89783e8e97522aa88cb544ce1c2bb79a11d2",
+    "tests/data/fits_files/cepa_58341422_AVR.fits": "2753f1d84d369c94f070e1852385e93b1c4a21dd973255f4dbcaa3447542d93e",
+    "tests/data/fits_files/cepa_58363203_AVR.fits": "82f1ca927725e5992ebf1198767dbebd970a100c618ccdf03749f23598053845",
+    "tests/data/fits_files/cepa_58412988_AVR.fits": "5cd45318c12722325c4afa56bbcf43356b66f4f9d66e4f21fdfd868411ad7f6e",
+    "tests/data/fits_files/cepa_58527774_AVR.fits": "f0e632f390fde3f6b6c72c9fa36423510c8fa710347fd4d9e4221f0b11ef56a8",
+    "tests/data/fits_files/cepa_58565531_AVR.fits": "1a1c77ca2c52d045cce10a5b9ef1b042b66ee9b61e4dfb1e7bc33c1b64173b2e",
+    "tests/data/fits_files/cepa_58605936_AVR.fits": "cef7b64cf989cd25b4dc4b99af2a8ebf23c2b67b7efa02ba0b5ac15d01fb43ea",
+    "tests/data/fits_files/cepa_58845823_AVR.fits": "7664d41192a1c93f27821517513339316376927ccfcff10a49e3dde28e4f319a",
+    "tests/data/fits_files/cepa_58873794_AVR.fits": "5e00ea91a59116b72170fe4707621253757ec2c48a78b250b0271e081cc38279",
+    "tests/data/fits_files/cepa_58954867_AVR.fits": "9538a233c0e90f270558d78ffdf7e9cbc4ac1aba6f28eb02ced3b79b450360d7",
+    "tests/data/fits_files/cepa_59248775_AVR.fits": "8bf179c1d400976f95ad070f9a27015012149716cb55f8079b9d1474854f967c",
+    "tests/data/fits_files/cepa_59263758_AVR.fits": "9b7688876c2e5740b19fc9e5f569e89c869bcde5141f647d48132f257fe3da0e",
+    "tests/data/fits_files/cepa_59291896_AVR.fits": "a5fe7e5ecf89a92c516049101a7675d276fff147269ba9a5cfcdc1ca06efd0d2",
+    "tests/data/fits_files/cepa_59339857_AVR.fits": "3e808436594d2cd4bcafeea03268fe16c4bdf135955a9245de1782b8d01e1651",
+    "tests/data/fits_files/cepa_59618067.fits": "c5c62fafdb0e8a0d014ca6bcd2b3d1b4878356c2dd122c039f74a72e997bb0a8",
+    "tests/data/fits_files/g30p398_57525988.fits": "2b5d2dc97691cefaeae38c7e2b12e572c58011ac26db4365f62527e38c648049",
+    "ssddr/src/simpleSingleDishDataReductor/data/observation.py": "2fcca6751220c313bf59ebb1fb4414d924f20978edee1f9b0abe3ac91d2d9b33",
+    "ssddr/src/simpleSingleDishDataReductor/data/numerics.py": "0cd71d3318194ea3fee00cdfc27f81d00e5a11b03b6484bbb5c72ebad6a36399"
+  },
+  "reference_npz": {
+    "astronomy_optimized.npz": {
+      "sha256": "15864360aaff85236b4a1b82cb78e83a96cec6629047b29ce2686f13298d82d9",
+      "size_bytes": 5744663
+    },
+    "astronomy_scalar.npz": {
+      "sha256": "859a4a04bc0cc1dcd9f122185f30a2a6e3bfeb2dd27f1588cc7b16b9fa06c12a",
+      "size_bytes": 5744059
+    },
+    "fits.npz": {
+      "sha256": "897a46ad401ba6e5ad2585180cc74b4ca127f5c4861d6af2052634dd74a960e9",
+      "size_bytes": 947386
+    },
+    "frequency_switch_optimized.npz": {
+      "sha256": "453e6c2b5b33962013372df757ae32b1210581ba05dcfcd592128e81ff058b50",
+      "size_bytes": 7550104
+    },
+    "frequency_switch_scalar.npz": {
+      "sha256": "bff5d2d9b27360cbe9f961dfc07148caeb66ae92164b5558e68ecfccb2e0297f",
+      "size_bytes": 7549347
+    },
+    "frequency_switch_ssddr.npz": {
+      "sha256": "7fdadf97700fd28e1ca635317000b7e6b63415eb01aa82583d08cbfa413d7466",
+      "size_bytes": 119863
+    },
+    "on_off_optimized.npz": {
+      "sha256": "80fb51d7692bf26ab0fc10e7a13c76da9c76e062b2cb57d909f70d2fd5724b23",
+      "size_bytes": 9407970
+    },
+    "on_off_scalar.npz": {
+      "sha256": "7299fc3f7dda4d199ed8f0d235f136b48bb6605979e4c6c0991ca8a9c082b964",
+      "size_bytes": 9407007
+    },
+    "on_off_ssddr.npz": {
+      "sha256": "62ff8f70505d9a6a386932b58bec0f313671487d3cc10d192ff10754cbbd27fa",
+      "size_bytes": 290633
+    },
+    "temperature_optimized.npz": {
+      "sha256": "263b6020409839321aafe43dacc02518d8782021d4d0db8aa2ded8e2fbb9994a",
+      "size_bytes": 8502952
+    },
+    "temperature_scalar.npz": {
+      "sha256": "abdfaa30663961906772235acaaaa431b8058d60e5a9744839b782ba56319c7f",
+      "size_bytes": 8502212
+    },
+    "van_vleck_edges.npz": {
+      "sha256": "0daf11acfab7c38a6a6d26756082e4c7ff53c5322e5d32b87ec02d42d66ff17a",
+      "size_bytes": 1595
+    }
+  }
+}
