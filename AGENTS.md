@@ -108,3 +108,156 @@ PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m tests.regression.generate --output
 ```
 
 Verification on the reference host gave 18 passed and two expected failures in 14.60 seconds from an empty Astropy cache with downloads disabled and the verified local kernel supplied. The full suite gave 31 passed and two expected failures in 100.36 seconds. The optimized ACF path still emits the documented divide and cast warnings. All regenerated NPZ files matched the manifest hashes byte for byte. Tests establish repeatability against the recorded implementation. Scientific correctness still requires an independent reduction or instrument reference.
+
+## Phase 3 astronomy resource lifecycle
+
+Measured on CPython 3.11.18 with Astropy 7.2.0, barycorrpy 0.4.4 and the Phase 2 dependency versions. The probes used fresh processes and isolated temporary Astropy cache and configuration directories. The prepared runs seeded checksum-verified Phase 2 resources and denied writes to the cache as an unprivileged user. The live cold-import probe fetched only into a temporary cache. The normal cache supplied the existing DE430 bytes by read only. [Lifecycle probe](tests/astronomy_probe.py) · [Diagnostic tests](tests/test_astronomy_lifecycle.py)
+
+| Stage or resource | Observed behavior and implementation |
+|---|---|
+| Astropy and package import | Plain `import astropy` took 0.08–0.15 s in the sampled processes. SALSA eagerly imports `scan_set` and `scan` before exposing the FITS classes. barycorrpy imports `PINT_erfautils`, sets `iers.conf.auto_max_age` from 30 to 15 days, and calls `download_file(IERS_B_URL, cache=True)` unconditionally. It stores the parsed table in `IERS_B.iers_table`, `IERS.iers_table` and its own `iers_tab`. The age setting changes even when import fails. |
+| Raw archive initialization | Extraction, parsing UTC headers and building FK5 positions precede the per-scan correction. The probe traced the first A, leap and DE430 opens to the first `Scan.doppset` call, after those setup stages. Explicit station coordinates and sky position bypass site and catalogue lookup. barycorrpy's `JDUTC_to_JDTDB` calls Astropy `Time.tdb` and `Time.tt`. The older barycorrpy leap downloader remains in the dependency but is outside this path. |
+| Leap seconds | Astropy's first relevant time-scale conversion runs `_check_leapsec` and `LeapSeconds.auto_open` and can update the process-wide ERFA table. The prepared first raw load read the bundled table and cached Bulletin C 72. With the auxiliary cache entries missing and automatic lookup enabled, it attempted IERS and IANA sources. The repeat load reused the initialized state. The observed ERFA last effective leap remained January 2017. |
+| IERS A and B in scan processing | `PINT_erfautils.gcrs_posvel_from_itrf` gets UT1 via Astropy `Time.ut1` and its Earth-orientation state, normally `IERS_Auto`. `IERS_Auto` merges A and B columns and consults `IERS_B.open()`, which can reuse the class table populated by barycorrpy. PINT separately interpolates polar motion and pole offsets from its import-time `iers_tab` with `np.interp`. It holds endpoint values outside coverage. Updating a cache file after import alone leaves that module reference in place. |
+| JPL DE430 | barycorrpy supplies the explicit `de430` name for one Earth state and three Sun/Jupiter/Saturn positions per scan. Astropy `_get_body_barycentric_posvel` opens and closes an explicit non-default kernel for each call. The process default remained `builtin` with no resident SPK. The warm URL cache saved HTTP transfers but still gave 80 SPK file opens for a 20-scan archive on each load. |
+| FITS and cache access | After package import, the sampled FITS read used header UTC/MJD and touched none of the astronomy files. It worked with just IERS B available for the import. Astropy `download_file(cache=True)` looks for hit bytes under the URL key before checking `allow_internet`. A prepared read-only cache works for hits. Miss, refresh and cache-clear paths can require writes. The probe observed permission warnings when a refresh path tried to clear a read-only cache. |
+
+[SALSA exports](ncu_salsa_rt4/__init__.py#L1) · [Scan initialization](ncu_salsa_rt4/scan_set.py#L41) · [Per-scan correction](ncu_salsa_rt4/scan.py#L462) · [FITS time conversion](ncu_salsa_rt4/fits_spectrum.py#L85) · [Astropy IERS guidance](https://docs.astropy.org/en/stable/utils/iers.html) · [Astropy download cache](https://docs.astropy.org/en/stable/utils/data.html)
+
+### Cold and warm cache results
+
+Wall times are indicative single-run stage measurements on the reference host. Package import was timed after the Astropy imports used by the probe. Raw loads include extraction and reduction of the 20-scan February 26 archive.
+
+| Isolated case | Result |
+|---|---|
+| Empty cache, live networking | Package import succeeded in 1.10 s with a request for IERS B at Paris Observatory. The subsequent FITS read took about 1.5 ms with no further request. |
+| Empty cache, offline | Package import raised `URLError` at IERS B in 0.023 s. A FITS entry point in the still-empty cache raised the same error in about 1 ms. The guarded online-path probe reached socket name resolution. The offline case made no socket calls. |
+| Missing DE430, A/B and leap data present | Adding IERS B after failed import let the same process import successfully in 0.54 s. FITS then worked in 1.4 ms. Raw loading read A and leap data and raised `URLError` at the first DE430 lookup in 0.57 s. Adding the kernel let the same process load all 20 scans in 0.53 s. Recovery here exercised missing files. Stale already-initialized tables require different handling. |
+| Complete read-only cache, offline | Import 0.54 s, FITS 1.5 ms, first raw 0.75 s, repeated raw 0.56 s. Both raw loads succeeded with zero misses and zero socket calls. Only the first loaded the IERS A and leap tables. |
+| IERS B and DE430 only, offline | With automatic lookup enabled, Astropy attempted leap-second sources, IERS A and its mirror, then fell back to the bundled A table. The first and repeated raw calls took 0.66 s and 0.57 s and failed with `ValueError` on stale predictive data. With `auto_download=False`, it selected the bundled table immediately and failed the same 15-day age check in 0.51 s and 0.34 s. |
+
+### February 2026 IERS coverage experiment
+
+The covering input was the official IERS Earth Orientation Centre C04 operational table served on 2026-12-06. Its header identifies the IERS 20 C04 0h UTC ITRF2020 format. It covered MJD 37665–61349 and had SHA-256 `88b4cf0cc62f210f1ced66a80c35a1039ee8ce20d32f487b101cab425a54dc44`. The included three-row excerpt preserves the bracketing MJD 61096–61098 values for replay. Its SHA-256 is `3890acad40aa4394e0d6c8ebbe47d725a86ca3ac27d748eb9a6fc384261c4e38`. The Phase 2 PINT table ended at MJD 61031. The February 26 control passed the existing optimized golden. The February 25 companion was reduced under the same Phase 2 resources before comparison. Its archive SHA-256 is `95a22444dd91c7a2e5ec323fffbeb6593af3e2b9a92f0f0400a5776087b26b2a`. [Official C04 data](https://datacenter.iers.org/products/eop/long-term/c04_operational/) · [Replay input](tests/data/astronomy/c04-2026-feb25-27.txt) · [Phase 2 manifest](tests/data/regression/manifest.json)
+
+The experiment varied PINT polar motion and pole offsets, Astropy UT1, and both together, with the same observations, DE430, leap seconds, SALSA and dependencies. At these scan epochs the control and covering UT1 inputs were identical. The UT1-only run produced zero measured changes, and changing both matched the polar-only run. The table gives maximum absolute differences over all scans, BBCs and applicable spectral channels.
+
+| Quantity | February 25, MJD 61096.30866–61096.31682 | February 26, MJD 61097.23795–61097.24611 |
+|---|---:|---:|
+| Barycentric correction, m/s | 1.1423 × 10⁻⁴ | 8.7603 × 10⁻⁵ |
+| Solar LSR correction, m/s | 0 | 0 |
+| Combined Doppler correction, m/s | 1.1423 × 10⁻⁴ | 8.7603 × 10⁻⁵ |
+| Sky and video frequency, Hz | 0.0025411 | 0.0019481 |
+| Fractional spectral rotation `fc`, channels | 2.6021 × 10⁻⁶ | 1.9949 × 10⁻⁶ |
+| Phase increment `fr`, rad per lag | 1.9958 × 10⁻⁹ | 1.5301 × 10⁻⁹ |
+| Calibrated per-scan spectrum, mK | 0.09919 | 0.07118 |
+| Merged spectrum, K | 2.5089 × 10⁻⁶ | 1.1059 × 10⁻⁵ |
+
+Barycentric and sky-frequency deltas were negative on both dates. Neither integer channel estimate changed. The raw spacing in each BBC is 976.5625 Hz, equivalent to 43.9027 m/s at the rest frequency. The largest displacement was about 2.60 millionths of a channel. These are resource-induced differences in the unchanged implementation. They exceed some of the frozen numerical regression tolerances while remaining small relative to channel spacing for these two observations. Other directions, epochs and sensitivity requirements remain untested. This comparison does not independently validate the SALSA velocity convention, epoch argument, or data accuracy. [Replay calculation](tests/astronomy_probe.py)
+
+### Proposed offline worker contract
+
+1. An explicit preparation step owned by deployment builds a versioned resource bundle, verifies bytes and date coverage, primes exact cache keys, and records the resource and package versions. Retain the Phase 2 bundle for historical reproducibility. Use a coverage policy covering both Astropy UT1 and PINT's separate Earth-orientation data.
+2. Before importing current SALSA, select the prepared cache and deny internet access. Select an explicit Earth-orientation and leap-second policy at startup. With `auto_download=False`, Astropy selects its packaged A table unless an explicit table is installed. Disabling downloads alone leaves predictive-age checks active. Keep config and table selection fixed for the worker lifetime.
+3. Start raw-worker readiness with a representative offline reduction using the intended table policy. Treat missing, corrupt and out-of-coverage resources as startup or readiness failures with resource-specific messages. Use a read-only prepared cache and a separate writable working area for extracted archives and uploads. Roll resource updates through new workers so already-loaded tables remain tied to their recorded bundle.
+4. A future module boundary should let FITS-only workers import without barycorrpy and should put raw astronomy initialization behind an explicit startup entry point. Investigate per-worker DE430 handle ownership and reuse separately. Fork/preload behavior, thread safety, concurrency and resource sharing across worker models remain unverified.
+
+Replay with the prepared Phase 2 kernel from the repository root. The lifecycle diagnostics run each case in a fresh subprocess. Only the explicitly named `cold-online` probe permits networking.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m tests.astronomy_probe compare tests/data/astronomy/c04-2026-feb25-27.txt
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m tests.astronomy_probe lifecycle prepared
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -q -p no:cacheprovider tests/regression tests/test_astronomy_lifecycle.py
+```
+
+Verification before the investigation gave 18 passed and two expected failures in 14.38 s. Afterward, the same Phase 2 suite and three new diagnostics gave 21 passed and two expected failures in 19.64 s. The expected failures remain the mixed-grid FITS checks. All 12 Phase 2 NPZ hashes matched the manifest, and the three-row excerpt reproduced the full C04 comparison.
+
+## Phase 4 performance baseline
+
+The benchmark uses the unchanged production tree at `bb3ccfffbbadfaeb376f59a2dcd5fb2123feaf6b`, which matches the Phase 2 production files at `401ff26360ce2358d5ebc1b7147a6e92bcafdb09`. The reference host was Fedora 44 x86-64, CPython 3.11.18, 31.2 GiB RAM and an Intel Core i5-11400F with six physical cores, 12 logical CPUs and all 12 available to the process. The CPU governor was `performance`. Native BLAS/OpenMP and related numerical thread limits were set to one. The existing scan executor could start up to 16 workers under Python's default. Temporary storage was tmpfs. The report records the full installed dependency versions, CPU and NumPy build data, native-thread environment, input checksums, and the frozen Phase 2 astronomy resource versions and hashes. [Phase 2 manifest](tests/data/regression/manifest.json) · [Benchmark runner](benchmarks/run.py)
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.run --reps 5 --profile-reps 3 --output benchmarks/results/phase4.json
+```
+
+The runner uses fresh offline processes for the five prepared-cache package imports, each raw case/mode, each FITS size, and sequential reuse. It rejects socket access in workers. The raw first-constructor sample follows astronomy preparation and precedes five uninstrumented steady-state samples. Preparation is reported separately. Stage profiles use three instrumented sequential loads in separate processes, with inclusive nested wall-time spans. FITS timings use pre-read payloads for streams and fresh wrappers per load. Very small FITS operations are batched. Known ACF warnings are suppressed for timing. The JSON includes every timing sample, median and range, process CPU time, throughput, memory, descriptor counts and instrumentation fingerprints. RSS measurements use Linux `/proc`, with resettable peak accounting. Archive and FITS timings use warm filesystem pages, so the timings do not estimate cold-storage or HTTP upload latency. Generated outputs live under the ignored `benchmarks/results/` directory. [Measurement helpers](benchmarks/metrics.py) · [Profile hooks](benchmarks/profile_raw.py) · [Workloads](benchmarks/workloads.py)
+
+### Raw timing and stage attribution
+
+Values are steady-state median seconds with the observed min–max range. The four measured inputs are `g32p74_20260226`, `g30p398_20160517`, SSDDR `g111p25_20170318`, and `g22p356_20131204` respectively. The SSDDR fixture needs the sibling checkout or `SALSA_SSDDR_ROOT`. Each raw scan has four BBCs, 4,097 input ACF samples per BBC, and 4,096 retained spectral channels per BBC.
+
+| Scans and mode | Compressed / extracted MiB | Scalar sequential | Scalar threaded | Optimized sequential | Optimized threaded | Optimized sequential scans/s |
+|---|---:|---:|---:|---:|---:|---:|
+| 20, frequency-switch | 1.45 / 6.36 | 0.965 [0.962–0.997] | 1.009 [0.990–1.037] | 0.519 [0.509–0.521] | 0.535 [0.526–0.546] | 38.6 |
+| 30, frequency-switch | 2.19 / 9.55 | 1.476 [1.466–1.503] | 1.521 [1.508–1.545] | 0.795 [0.793–0.801] | 0.810 [0.801–0.841] | 37.7 |
+| 40, on-off | 2.97 / 12.73 | 1.941 [1.939–1.957] | 2.006 [1.947–2.013] | 1.084 [1.074–1.095] | 1.086 [1.077–1.109] | 36.9 |
+| 60, frequency-switch | 4.44 / 19.09 | 3.025 [2.987–3.044] | 3.072 [3.052–3.136] | 1.661 [1.646–1.676] | 1.712 [1.646–1.986] | 36.1 |
+
+Prepared-cache package import took **0.785 s** median [0.756–0.816], with 0.781 s median process CPU time. Separate per-process Phase 2 astronomy preparation and package setup took 1.26–1.35 s. First optimized sequential reductions after preparation took 0.525, 0.799, 1.087 and 1.660 s. Compared with scalar sequential, optimized sequential improved throughput by 1.79–1.86×. No threaded median improved on its sequential counterpart. For the optimized 60-scan case, threading used 1.918 s process CPU versus 1.649 s sequentially. The closest wall-time result was the optimized on-off case, where the observed ranges overlapped substantially. These results apply to the existing scan thread pool on this host. [Raw pipeline](ncu_salsa_rt4/scan_set.py#L41) · [Executor](ncu_salsa_rt4/scan_set.py#L200)
+
+The table shows median instrumented stage time for the largest input. Substages overlap their parent stages.
+
+| Stage | Scalar ms | Optimized ms |
+|---|---:|---:|
+| Full profiled load | 2,978 | 1,696 |
+| Archive extraction | 899 | 879 |
+| Read and parse scans including metadata | 252 | 250 |
+| ACF text parsing within read and parse | 188 | 186 |
+| Metadata and time initialization within read and parse | 24.2 | 23.9 |
+| Observation source setup | 5.4 | 5.2 |
+| Sky-coordinate transformations across stages | 77.3 | 73.1 |
+| ACF preprocessing and Van Vleck correction | 1,328 | 90.7 |
+| ACF windowing | 5.6 | 3.4 |
+| Astronomical correction including LSR | 338 | 315 |
+| Barycorrpy within astronomical correction | 208 | 196 |
+| Solar LSR within astronomical correction | 125 | 122 |
+| Doppler tuning and phase rotation | 35.3 | 27.5 |
+| FFT and half selection | 28.6 | 25.8 |
+| Temperature scaling / FFT temperature calibration | 0.14 / 0.89 | 0.14 / 0.82 |
+| Scan pairing | 3.4 | 3.3 |
+
+Extraction accounted for about 51–52% of optimized profiles across the four inputs. In the 60-scan profile, scan reads/parsing contributed about 15% and the astronomical correction about 19%. Scalar ACF preprocessing contributed about 45% of scalar time. The measured optimized windowing, FFT and temperature-calibration stages together were under 2%. [Extraction and parsing](ncu_salsa_rt4/scan_set.py#L71) · [Numerical stages](ncu_salsa_rt4/scan_set.py#L151)
+
+The 60-scan optimized profile counted 240 DE430 opens and closes. SPK open and construction used 11.9 ms and file closes 0.67 ms. The full URL-cache lookup and open span used 38.8 ms, inclusive of those opens. Astropy's four body-state requests per scan took 93.2 ms inclusive. JPL segment evaluation, including first data mapping for an opened segment, took 32.1 ms within those calls. Time object initialization and scale conversion took 92.9 ms and 28.0 ms across their inclusive spans. FK5 frame setup took 89.4 ms and overlaps with science stages and time construction. Reopening identical kernel bytes is repeat work. Eliminating all measured lookup/open and close time would remove about 2.3% of this optimized profile before any other change. Astropy evaluates positions at each scan time. All inputs were distinct by UTC/RA/DEC except one duplicate tuple in the February 26 archive (19 distinct for 20 scans). Corrections are already shared across the four BBCs. The site and solar apex definitions are invariant, and the archive source is precessed for the first epoch in both observation setup and first-scan processing. Later precession and Earth/source velocity depend on epoch or pointing. [Barycentric and LSR calls](ncu_salsa_rt4/scan.py#L462) · [Source setup](ncu_salsa_rt4/scan_set.py#L111) · [Instrumented call boundaries](benchmarks/profile_raw.py)
+
+### FITS timing and scaling
+
+The base set consists of the 13 compatible Cep A AVR epochs. Scaling to 52 and 130 repeats those fixtures in order. All spectra have 2,048 channels and the same velocity grid. Median milliseconds below use pre-read payloads for stream inputs and warm filesystem paths.
+
+| Cube spectra | Path construction | BytesIO construction | FileStorage construction | I matrix | Mean DataFrame | Integrated-flux array | Light-curve array |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.96 | 1.02 | 0.95 | 0.001 | 0.121 | 0.100 | 0.018 |
+| 4 | 3.11 | 3.40 | 3.30 | 0.008 | 0.143 | 0.394 | 0.020 |
+| 13 | 9.74 | 10.92 | 10.62 | 0.029 | 0.153 | 1.279 | 0.025 |
+| 52, repeated | 38.35 | 42.39 | 41.72 | 0.129 | 0.304 | 5.338 | 0.048 |
+| 130, repeated | 95.43 | 104.50 | 105.07 | 0.322 | 0.675 | 13.459 | 0.103 |
+
+Single `FitsSpectrum` loads took 0.746 ms from a path, 0.808 ms from BytesIO and 0.843 ms from FileStorage. Header dictionary extraction took about 15 µs per spectrum. Single-spectrum DataFrame construction took about 67–75 µs, and `to_numpy()` took about 1.1 µs or 2.7–3.0 µs with an explicit copy. For 130 spectra, integrated-flux and light-curve DataFrames took 13.94 ms and 0.176 ms respectively. The 130-path cube sustained about 1,362 spectra/s with a 93.43–99.02 ms range, and the stream forms added about 9–10 ms. Cube construction and flux integration scaled approximately with the number of spectra. [FITS reader](ncu_salsa_rt4/fits_spectrum.py#L16) · [Cube calculations](ncu_salsa_rt4/fits_cube.py#L80)
+
+### Memory and cleanup
+
+- Prepared-cache import left **130.5 MiB RSS** median from a 25.4 MiB process starting point, with about 160 MiB peak. Astronomy-prepared raw workers were about 144 MiB before the first load. First optimized sequential peak/retained RSS was 175, 194, 213 and 251 MiB for 20, 30, 40 and 60 scans. The 60-scan threaded first load peaked at 260 MiB. The extracted 60-scan files used 19.09 MiB logical and 19.22 MiB allocated tmpfs space and were removed before the constructor returned.
+- A live 60-scan optimized result owned **75.05 MiB of NumPy buffers** and **30.07 MiB of parsed ACF lists and Python floats**, excluding other object overhead. The buffers included 30 MiB of complex FFT inputs, 15 MiB of full FFT arrays, 7.5 MiB each of windowed ACF and selected spectra, and 7.5 MiB retained through the optimized `auto0tab` view. The pair spectra and backups totalled 7.5 MiB. The scalar mode used 67.55 MiB of NumPy storage at that size.
+- In the 130-spectrum cube, NumPy buffers occupied 6.09 MiB. The measured warm process RSS was about 153 MiB. Stream inputs retained 130 temporary files, 3.21 MiB logical, and raised the descriptor count from 3 to 133. The count returned to 3 and every sampled temporary file was removed after discard. Path cubes held no extra descriptors or temporary copies. [Memory accounting](benchmarks/workloads.py) · [Temporary FITS ownership](ncu_salsa_rt4/fits_spectrum.py#L38)
+- Five rounds of independent 20-, 60- and 40-scan loads in one optimized sequential process exposed delayed collection. With automatic GC active, RSS after discard rose from 175 MiB after the first load to **1,043 MiB after 15 loads**, and the just-discarded observation, scans and pairs remained reachable through cyclic frames. A focused referrer trace found Astropy's `TimeBase._get_time_fmt` retaining failed format probes and their tracebacks during the LSR epoch conversion. The frame chain held the entire `ScanSet` and an explicit collection reclaimed the tracked object in that probe. After the 15-load natural-GC run, final collection reduced RSS from 1,043 to 839 MiB and the diagnostic glibc `malloc_trim(0)` further reduced it to 189 MiB. With collection at each boundary, the separate repeat run peaked at 251 MiB, retained approximately 155–171 MiB after discards, and no tracked objects stayed alive. Descriptors stayed at 3 and extracted files were removed. The measurements show delayed cyclic collection and a substantial reclaimable allocator component. They leave the source of the remaining process memory and longer-run behavior open. [LSR epoch construction](ncu_salsa_rt4/scan.py#L632) · [Reuse workload](benchmarks/workloads.py)
+
+The reference NumPy build reports OpenBLAS 0.3.31.dev. A separate check of the loaded NumPy and SciPy OpenBLAS libraries reported one thread in each. To replay only the two independent sequential cleanup experiments, run the following command and choose a new output name if the file exists.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.run --section reuse --reps 5 --output benchmarks/results/phase4-reuse.json
+```
+
+### Prioritized optimization opportunities
+
+| Priority and evidence | Expected impact, complexity and risks |
+|---|---|
+| 1. Resolve delayed collection and define intermediate ownership. Natural repeated processing reached 1,043 MiB. A live 60-scan object also held 105 MiB in counted arrays and ACF lists. | Highest worker-capacity priority. Check whether supplying explicitly formatted epoch values avoids Astropy's failed format probes, then separately identify consumers of the raw lists, complex FFT inputs and full FFT arrays. The identified complex and full FFT buffers account for 45 MiB per live 60-scan result. Removing retained fields or aliases can break callers and diagnostic access. Epoch changes need strict correction and output comparisons. Complexity is moderate and includes lifecycle validation. |
+| 2. Reduce compressed archive traversal and text parsing. Extraction and reads/parsing together were about 67% of optimized time. | Highest latency opportunity. A 25% reduction in extraction cost alone would save about 13% of optimized wall time at the measured stage share. Prototype a single traversal and measure it separately. Preserve archive validation, order, errors and exact parsing. Complexity is moderate, public API impact can be low, and incorrect ordering or numeric parsing has high scientific impact. |
+| 3. Separate eager FITS imports and explicit astronomy setup. A prepared import took 0.785 s and left about 130.5 MiB RSS, including both feature stacks. | High startup and deployment value. Measure the isolatable savings after defining import boundaries. Protect top-level exports and startup failure behavior. Complexity is moderate, steady-state impact is limited, and correction regressions are possible if resource selection moves. |
+| 4. Investigate DE430 ownership and invariant astronomy setup. Lookup/open and close accounted for about 2.3% of the optimized 60-scan wall time. Time and frame setup spans were larger and overlap other stages. | Kernel reuse mainly removes repeated file and parsing work. The measured I/O/setup span bounds those direct savings, while reuse of mapped segments remains unmeasured. Keep each timestamp-dependent calculation and fixture comparison. Resource lifetime, process ownership and concurrency add moderate complexity, with limited public API impact if contained internally. |
+| 5. Bound FITS stream descriptors and avoid unnecessary temporary copies when feasible. There were 130 extra descriptors and about 3.21 MiB of temporary copies at 130 spectra, with approximately 10 ms added construction latency. | Valuable for upload-heavy deployments. Decide whether the opened file must outlive materialized arrays. Medium complexity and compatibility risk for stream ownership or temporary path visibility. Preserve dtype, ordering, and FITS error behavior. Grid validation is a separate correctness issue. |
+| 6. Keep FFT, routine array copies and additional scan threading behind higher-impact work. Windowing, FFT and temperature calibration together were under 2% of optimized 60-scan time. Threaded medians did not improve raw throughput. | Modest latency opportunity for these workloads. Investigate copies as part of memory ownership work. Additional threading needs deployment-level measurements. Changes to operation order or aliasing can affect floating-point results and callers. |
+
+These measurements use warm page caches, one CPU host, modest repetition counts, a bounded 15-load reuse series, and compatible local FITS fixtures. Cold-storage performance, longer retention behavior, upload traffic, worker preloading and multi-user concurrency remain unmeasured. The Phase 2 suite gave 18 passed and two expected failures before and after the benchmark study, in 14.42 s and 15.46 s respectively. Instrumented sequential runs matched the recorded scientific arrays from uninstrumented runs byte-for-byte, and sequential/threaded fingerprints matched within each ACF implementation. All 12 reference NPZ hashes remained unchanged.

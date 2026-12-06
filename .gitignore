@@ -209,3 +209,6 @@ __marimo__/
 # jetBrains config files
 .idea
 uv.lock
+
+# Local performance measurements
+/benchmarks/results/
