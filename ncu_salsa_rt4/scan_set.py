@@ -7,7 +7,6 @@ Owner: Michał Durjasz
 
 import json
 import os
-import tarfile
 from concurrent.futures import ThreadPoolExecutor
 from tempfile import TemporaryDirectory
 
@@ -16,6 +15,7 @@ import astropy.units as u
 from astropy.coordinates import SkyCoord, FK5
 from astropy.time import Time
 
+from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_archive
 from .scan import Scan
 from .scan_merged import MergedScan
 
@@ -28,11 +28,14 @@ class ScanSet:
         debug: bool = False,
         use_optimized_methods: bool = True,
         use_multithreaded_utils: bool = False,
+        *,
+        archive_limits: ArchiveLimits | None = None,
     ):
         self.isOnOff = on_off
         self.debug = debug
         self.use_optimized_methods = use_optimized_methods
         self.use_multithreaded_utils = use_multithreaded_utils
+        self._archive_limits = archive_limits if archive_limits is not None else DEFAULT_ARCHIVE_LIMITS
 
         self.archive_directory = os.path.dirname(archive_filename)
         self.archive_filename = archive_filename
@@ -74,34 +77,9 @@ class ScanSet:
         archive_filename: str,
         tmp_dir: str,
     ) -> list[str]:
-        with tarfile.open(archive_filename, "r:bz2") as archive:
-            members = [
-                member
-                for member in archive.getmembers()
-                if member.isfile()
-            ]
-
-            if not members:
-                raise ValueError(
-                    f"Archive contains no scan files: {archive_filename}"
-                )
-
-            if len(members) % 2 != 0:
-                raise ValueError(
-                    f"Expected an even number of scans, "
-                    f"got {len(members)} in {archive_filename}"
-                )
-
-            archive.extractall(
-                path=tmp_dir,
-                members=members,
-                filter="data",
-            )
-
-            return [
-                os.path.join(tmp_dir, member.name)
-                for member in members
-            ]
+        return unpack_archive(
+            archive_filename, tmp_dir, getattr(self, "_archive_limits", DEFAULT_ARCHIVE_LIMITS)
+        )
 
     def read_scans_from_filenames(self, list_of_filenames):
         return [

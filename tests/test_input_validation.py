@@ -119,15 +119,10 @@ def test_failed_archive_removes_scratch_and_allows_next_extraction(kind, tmp_pat
     assert not list(scratch.iterdir())
 
 
-def test_duplicate_member_name_has_no_validation(tmp_path):
+def test_duplicate_member_name_is_rejected(tmp_path):
     archive = make_archive(tmp_path / "input.tar.bz2", [("scan", b"one"), ("scan", b"two")])
-    try:
-        paths = extract(archive, tmp_path / "output")
-    except ValueError:
-        return
-    if paths[0] == paths[1] and [p.read_bytes() for p in paths] == [b"two", b"two"]:
-        pytest.xfail("Duplicate names overwrite prior data and schedule the same file twice")
-    pytest.fail("A duplicate archive member name should be rejected")
+    with pytest.raises(ValueError, match="Duplicate archive member name"):
+        extract(archive, tmp_path / "output")
 
 
 def test_bounded_member_and_size_sample(tmp_path):

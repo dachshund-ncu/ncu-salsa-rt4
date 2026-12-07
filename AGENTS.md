@@ -535,3 +535,68 @@ The regression harness supplies the frozen polar-motion table through the fork's
 The complete SALSA suite passed **74 tests with 18 expected failures** using the locked environment and frozen offline cache. All **868 reference arrays matched byte-for-byte** at the original tolerances. SHA-256 checks passed for the 12 reference NPZ files, 21 input files, four decompressed astronomy snapshots and DE430. SSDDR at `c44cf546474b50a7046ab2fc8a2011c7e494dffd` passed all **10 integration cases** with the adopted SALSA source and exact fork commit. An independent, non-editable `uv sync` without a pre-existing lockfile or environment resolved the exact fork commit and passed `uv pip check`. The freshly installed package read FITS from a cold offline cache and reduced the 20-scan archive with the prepared cache. [Local verification records](benchmarks/results/phase7a-final)
 
 **Phase 7A is complete.** The dependency pin and lazy initialization are active in SALSA. The upstream review draft remains available for follow-up. [Upstream PR draft](benchmarks/results/phase7a4/upstream-pr.txt)
+
+## Phase 7B secure single-pass raw archive extraction
+
+The old bzip2 reader used `getmembers()` to traverse the tar and then sought back to extract the scans. Seeking backward through bzip2 restarted decompression. The new reader opens the archive once and drives Python's streaming tar reader with bounded bzip2 reads. Each selected member is validated and written in encounter order. After the tar end marker, the reader checks that the remaining tar bytes are zero padding and finishes decoding through the bzip2 checksum. A malformed header, truncated data, invalid sparse extent or unexpected trailer raises `tarfile.ReadError` before the parser runs. [Extraction implementation](ncu_salsa_rt4/_raw_archive.py)
+
+The extractor rejects absolute and drive-qualified paths, parent traversal components, duplicate effective member names, canonical file destination collisions and file/directory conflicts. GNU and PAX filename overrides are resolved by tarfile before path validation. Symbolic links, hard links and other nonregular entries are skipped for extraction. Regular-file selection still uses `TarInfo.isfile()`, including supported sparse files. The tarfile data filter checks the canonical name at extraction, and the parser receives the corresponding path in the request's private directory. The constructor requires a nonzero even scan count. Its temporary-directory context removes partial and complete extractions on normal return and exception unwinding, including parser or reduction failures. [Extraction lifecycle](ncu_salsa_rt4/scan_set.py) · [Path, limits and recovery tests](tests/test_archive_extraction.py)
+
+`ScanSet` preserves its five existing constructor arguments and adds the optional keyword-only `archive_limits`. The private SSDDR hook still takes the reader, archive filename and temporary directory and returns the ordered scan paths. The paths remain available while scans are processed. Each observation has independent extraction state. The Phase 7A dependency pin and lazy astronomy behavior carry forward.
+
+### Configuring per-archive limits
+
+All five fields default to `None`. Values are inclusive nonnegative integers. A limit breach raises the exported `ArchiveLimitError`, a subclass of `ValueError`.
+
+| Field | What it bounds |
+|---|---|
+| `max_compressed_bytes` | File size on the open descriptor and bytes consumed from it |
+| `max_expanded_bytes` | Decompressed tar bytes, including headers, ignored members and padding. The same limit also bounds the sum of logical selected file sizes to account for sparse holes. |
+| `max_member_bytes` | A member's declared size, including a GNU or PAX extension record's payload, and the effective size after overrides or sparse expansion |
+| `max_members` | Tar headers, including skipped entries and GNU/PAX extension records. Sparse continuation blocks count toward expanded bytes. |
+| `max_scans` | Selected regular files, checked before each write |
+
+Set the limits to match the archives your deployment accepts. These values illustrate a configuration.
+
+```python
+from ncu_salsa_rt4 import ArchiveLimits, ScanSet
+
+limits = ArchiveLimits(
+    max_compressed_bytes=16 * 1024**2,
+    max_expanded_bytes=64 * 1024**2,
+    max_member_bytes=2 * 1024**2,
+    max_members=256,
+    max_scans=128,
+)
+observation = ScanSet("observation.tar.bz2", archive_limits=limits)
+```
+
+The budgets apply to one local archive. Upload admission, aggregate scratch and memory use, wall-clock time, and concurrent request limits belong to the caller. The temporary root assumes that other processes with the same user privileges leave it alone. Abrupt process termination can leave scratch files. Scan contents and pair metadata still follow the existing parser and instrument conventions. Filesystem behavior was verified on Linux.
+
+### Matched extraction benchmark
+
+Measured on Fedora 44 x86-64, CPython 3.11.18 and an Intel Core i7-13650HX using the frozen offline astronomy resources, the Phase 7A fork, one native numerical thread and default optimized sequential reduction. Each cell reports the median of five fresh processes. Inputs were warmed in the filesystem cache, extraction used tmpfs, and the total timed span was the `ScanSet` constructor. Process CPU seconds include user and system time. Linux peak RSS was reset after astronomy setup and includes memory already resident at that boundary. The control was Phase 7A at `b09729e`. [Runner](benchmarks/archive_extraction.py) · [Raw control samples](benchmarks/results/phase7b-before.json) · [Raw candidate samples](benchmarks/results/phase7b-after.json)
+
+| Archive scans | Extraction wall, s | Extraction CPU, s | Reduction wall, s | Reduction CPU, s | Peak RSS, MiB |
+|---|---:|---:|---:|---:|---:|
+| 20 | 0.211 → 0.111 | 0.211 → 0.110 | 0.378 → 0.277 | 0.377 → 0.275 | 213.9 → 213.9 |
+| 30 | 0.336 → 0.173 | 0.335 → 0.172 | 0.598 → 0.422 | 0.593 → 0.418 | 232.6 → 232.7 |
+| 40 | 0.469 → 0.235 | 0.466 → 0.233 | 0.815 → 0.563 | 0.806 → 0.554 | 251.4 → 251.5 |
+| 60 | 0.706 → 0.366 | 0.704 → 0.364 | 1.203 → 0.859 | 1.194 → 0.854 | 289.4 → 289.5 |
+
+Median extraction time fell by 47–50% and median total constructor time by 27–31%. Median peak RSS moved by less than 0.1 MiB using the unrounded samples.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.archive_extraction --reps 5
+```
+
+Use the Phase 2 kernel and SSDDR fixture setup to replay the same four inputs.
+
+### Verification
+
+The complete SALSA suite gave **105 passed and 17 expected failures** in 76.09 s with frozen offline astronomy. Barrier-synchronized raw tests covered overlapping loads of both the same and different archives, disjoint directories and result storage, and recovery after a failed thread or spawned-worker request. The duplicate-member diagnostic is now an ordinary passing test. The focused archive tests cover path and destination rejection, canonical parser paths and order, early budget enforcement, sparse sizes, compressed stream integrity and recovery. [Archive tests](tests/test_archive_extraction.py) · [Session isolation tests](tests/test_concurrency.py)
+
+The frozen science suite gave **20 passed and two expected failures** with the established tolerances. All **868 arrays** across 14 snapshot checks matched the Phase 7A control byte-for-byte on the benchmark host. Both versions matched 854 arrays from the historical files bitwise. The remaining 14 comparisons met their original tolerances on both builds, with differences in ACF, statistics and SSDDR residual/stack fields. SHA-256 checks passed for all 12 reference NPZ files, 21 input files, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Matched comparison logs](benchmarks/results/phase7b-control-science.log) · [Candidate comparison log](benchmarks/results/phase7b-candidate-science.log)
+
+The complete SSDDR integration suite gave **94 passed** on CPython 3.12.13 with the Phase 7A fork, including the private extraction instrumentation, overlapping reductions and recovery tests. The historical SSDDR revision `c44cf546474b50a7046ab2fc8a2011c7e494dffd` was unavailable from the sibling checkout and remote. The locally available revision `11a901936af2901e91baa877381b234e0df34176` supplied the integration suite, and its on-off archive and the two boundary modules matched the Phase 2 manifest hashes. [SSDDR integration log](benchmarks/results/phase7b-ssddr.log)
