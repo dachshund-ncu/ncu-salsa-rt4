@@ -921,3 +921,115 @@ The complete SALSA suite gave **198 passed and two expected failures** with froz
 The scientific suite gave **22 passed in each mode**. All **868 reference arrays** matched Phase 7I byte-for-byte in both default and compact mode, including diagnostic arrays captured before release. Both modes met the frozen tolerances and reproduced the same 854 bitwise matches to the historical goldens. SHA-256 checks verified 21 immutable inputs, 12 reference NPZ files, four decompressed astronomy snapshots and DE430. [Manifest](tests/data/regression/manifest.json) · [Default science log](benchmarks/results/phase7j-science.log) · [Compact science log](benchmarks/results/phase7j-compact-science.log)
 
 All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with the Phase 7A fork. Eight focused SSDDR cases also passed with compact mode enabled through the test harness, covering both observation modes, archive reference products and concurrent extraction instrumentation. The historical SSDDR checkout remains unavailable. Its on-off archive and two boundary sources matched the manifest hashes in the available checkout. [Complete SSDDR log](benchmarks/results/phase7j-ssddr.log) · [Compact SSDDR log](benchmarks/results/phase7j-compact-ssddr.log)
+
+## Phase 8 final integration audit
+
+The production tree under review is `9aeeb15dc6bbd3adba2a7e074186ffa2877d7a7f`, which was already the local `main` and `origin/main` tip when the audit began. The original implementation is `401ff26360ce2358d5ebc1b7147a6e92bcafdb09`. Phase 8 changed benchmark and test instrumentation only. The existing project version is `0.2.0`.
+
+### Matched performance and memory
+
+The control used the exact Phase 1 production files and the upstream barycorrpy 0.4.4 wheel. The candidate used barycorrpy 0.5.0 from fork commit `3251953265fe65344a8fa3e4e8ee374ce883a955`. Both used the same CPython 3.11.18 interpreter on Fedora 44 x86-64 on an i7-13650HX, with NumPy 2.4.2, Astropy 7.2.0, fitsio 1.4.2, pandas 3.0.5 and the rest of the same installed dependency environment. This is a whole-build comparison that includes the barycorrpy change. The same checksum-verified Phase 2 IERS A, separate PINT and UT1-merge IERS B tables, leap seconds, and DE430 served both RAW builds offline. Timings use warm input pages, tmpfs scratch and one native numerical thread. The host used the `powersave` CPU governor and also ran verification jobs. The single-request measurements alternate builds on a pinned core to reduce timing drift. [Matched runner](benchmarks/final_audit.py) · [Raw, stage and startup samples](benchmarks/results/phase8-single.json) · [Resource manifest](tests/data/regression/manifest.json)
+
+RAW construction is optimized sequential. Values below are medians, in milliseconds. Constructor measurements use five fresh workers per mode and input with astronomy prepared before timing. Each stage profile uses a separate instrumented process in three repetitions per build. The parser span includes reading scan files and metadata, and the ACF span is within it. All four final-product fingerprints matched across the three builds.
+
+| Scans | Constructor wall, Phase 1 / default / compact | Constructor CPU, Phase 1 / default / compact | Extraction, Phase 1 → default | Full parser, Phase 1 → default | ACF conversion, Phase 1 → default |
+|---|---:|---:|---:|---:|---:|
+| 20 | 441.1 / 334.1 / 318.9 | 437.9 / 329.1 / 316.3 | 217.8 → 113.1 | 53.8 → 52.1 | 40.2 → 38.5 |
+| 30 | 653.5 / 491.9 / 492.8 | 646.2 / 484.0 / 482.2 | 337.2 → 175.7 | 82.3 → 78.5 | 61.6 → 57.7 |
+| 40 | 955.8 / 647.1 / 605.2 | 939.6 / 633.3 / 595.7 | 471.2 → 239.9 | 114.7 → 107.5 | 83.5 → 78.2 |
+| 60 | 1,345.0 / 922.4 / 881.9 | 1,330.3 / 904.9 / 871.2 | 727.2 → 384.0 | 168.9 → 164.0 | 125.7 → 118.9 |
+
+Default construction took 24–32% less wall time. Extraction fell 47–49% and accounts for most of the measured stage improvement. The validated ACF conversion took 4–6% less time than the original unchecked parser on these files. Compact timing ranges overlap default on several archives. Treat compact mode as a memory option.
+
+| Scans | Peak RSS, Phase 1 / default / compact | Live RSS, Phase 1 / default / compact | Post-discard RSS, Phase 1 / default / compact | Live NumPy buffers, Phase 1 / default / compact |
+|---|---:|---:|---:|---:|
+| 20 | 186.0 / 192.5 / 193.2 | 174.1 / 177.3 / 162.9 | 180.5 / 170.0 / 163.0 | 25.02 / 25.02 / 5.02 |
+| 30 | 190.3 / 196.2 / 192.3 | 190.3 / 196.2 / 162.0 | 199.8 / 175.1 / 162.1 | 37.53 / 37.53 / 7.53 |
+| 40 | 209.2 / 215.1 / 192.4 | 209.2 / 215.1 / 162.0 | 214.3 / 178.3 / 164.3 | 50.03 / 50.03 / 10.03 |
+| 60 | 247.1 / 252.8 / 192.6 | 247.1 / 252.8 / 162.9 | 254.8 / 179.6 / 166.2 | 75.05 / 75.05 / 15.05 |
+
+Memory figures are in MiB. Peak RSS is Linux `VmHWM`, reset just before the constructor and still bounded below by the resident preparation footprint. Phase 1 workers began construction at roughly 177–180 MiB and present workers at 192–193 MiB. Live and post-discard RSS are point samples. Post-discard follows a checksum and ownership inspection so the earlier peak can be lower than the later post-discard sample. Phase 1 retained all immediately discarded observation, scan and pair objects in this probe, versus zero in both current modes. Compact releases about 80% of the counted NumPy bytes and the four parsed Python-float lists per scan. At 60 scans those lists and floats account for another 30.07 MiB. [Buffer definitions](#phase-7j-raw-intermediate-buffer-ownership)
+
+### Startup
+
+Each value is the median of five fresh processes on the same core, using the same offline prepared cache even for package and FITS import so Phase 1 can start. First RAW construction includes any lazy initialization remaining after the harness pins the frozen UT1 table. RSS and module counts are sampled immediately after import. Module counts include dependencies added by the measured import.
+
+| Entry point | Import wall, ms | Import RSS, MiB | Modules added | First constructor, ms | Next constructor, ms |
+|---|---:|---:|---:|---:|---:|
+| Package | 724.58 → 1.76 | 129.82 → 13.51 | 1,233 → 5 | — | — |
+| FITS spectrum | 727.36 → 228.67 | 129.82 → 84.47 | 1,233 → 685 | 1.11 → 1.25 | 0.56 → 0.64 |
+| RAW | 710.78 → 219.22 | 130.88 → 68.23 | 1,233 → 574 | 425.30 → 610.13 | 400.17 → 277.00 |
+
+FITS import through the first read took 728.47 → 229.98 ms. RAW import, UT1 fixture preparation and first reduction together took 1,387.65 → 1,145.25 ms. The current first RAW constructor absorbs work done by the original eager import. In a separate empty-cache probe on the same host, the control failed at the IERS B lookup for both package and FITS entry points. The candidate imported the package and read FITS successfully. [Import samples](benchmarks/results/phase8-single.json) · [Empty-cache probe](benchmarks/results/phase8-empty-startup.log) · [Import harness](benchmarks/import_isolation.py)
+
+### FITS loading and cube operations
+
+The FITS benchmark used the 13 compatible Cep A spectra, repeated in the 130-epoch load, with warm paths and pre-read payloads for streams. Fresh workers on CPU 10 entered the FITS feature without preparing RAW astronomy. Phase 1 still uses the shared prepared cache at its eager import. The table shows wall milliseconds, Phase 1 → current, using medians across three workers with seven timed samples each. Compact mode affects only RAW. [FITS samples and resource probes](benchmarks/results/phase8-fits.json)
+
+| Load | Path | BytesIO | FileStorage |
+|---|---:|---:|---:|
+| `FitsSpectrum` | 0.452 → 0.506 | 0.542 → 0.588 | 0.548 → 0.591 |
+| `FitsCube`, 1 epoch | 0.637 → 0.682 | 0.653 → 0.750 | 0.647 → 0.709 |
+| `FitsCube`, 13 epochs | 6.219 → 6.939 | 6.978 → 8.066 | 7.051 → 7.858 |
+| `FitsCube`, 130 epochs | 61.090 → 70.747 | 69.934 → 80.771 | 70.069 → 80.967 |
+
+| Cube epochs | Stokes I matrix | Mean spectrum | Integrated flux | Light curve |
+|---|---:|---:|---:|---:|
+| 13 | 0.027 → 0.160 | 0.102 → 0.262 | 1.025 → 1.049 | 0.020 → 0.159 |
+| 130 | 0.317 → 1.690 | 0.478 → 2.058 | 10.225 → 10.682 | 0.066 → 1.488 |
+
+FITS load validation adds measurable time. Matrix, mean and light-curve calls check live compatibility arrays on each operation, adding about 1.37–1.58 ms at 130 epochs. Flux integration uses each spectrum's own grid and its timing stayed close to baseline. For a live 130-epoch stream cube, descriptors fell from 133 to 3 and retained scratch fell from 130 files (3,640 KiB allocated) to zero. During construction, the stream probe saw up to 134 → 4 descriptors and 130 → 1 temporary files. File reads and owner cleanup complete before returning each spectrum. The three forms used similar observed memory. Peak/live/post-discard RSS for BytesIO was 132.65/132.65/132.65 → 106.44/106.44/100.92 MiB. The smaller FITS-only footprint includes deferring the RAW dependencies.
+
+### Concurrent requests
+
+On four physical cores, the existing Phase 5 request harness ran three eight-request same-archive waves and three twelve-request mixed waves per configuration. Each mixed wave contained four RAW reductions and eight FITS cube requests. The measurement includes request-local loading, science checksums, and disposal. Each mode used one native numerical thread and sequential scans within each RAW request. Throughput is the median across waves. Peak is the highest sampled aggregate RSS across waves, including the coordinator and counting shared pages per process. PSS is aggregate proportional memory after the last mixed wave. All request and cross-build fingerprints matched bitwise. [Concurrency samples](benchmarks/results/phase8-concurrent.json)
+
+| Execution | Same RAW, requests/s, Phase 1 / default / compact | Mixed, requests/s, Phase 1 / default / compact | Mixed peak RSS, MiB | Final mixed PSS, MiB |
+|---|---:|---:|---:|---:|
+| Sequential | 2.47 / 3.57 / 3.55 | 4.00 / 5.63 / 5.78 | 1,502.5 / 221.4 / 172.0 | 1,205.1 / 140.2 / 132.0 |
+| Four threads | 3.64 / 5.04 / 5.34 | 7.02 / 8.26 / 7.42 | 1,088.8 / 379.9 / 219.1 | 931.6 / 234.9 / 184.6 |
+| Four spawned workers | 8.82 / 12.75 / 13.99 | 12.69 / 17.91 / 18.59 | 2,153.3 / 773.0 / 673.4 | 2,033.7 / 543.1 / 495.1 |
+
+Mixed p95 end-to-end latency for the four spawned workers was 0.945 / 0.670 / 0.645 seconds, taking the median of each wave's p95. The compact threaded mixed result also shows that lower memory does not guarantee higher throughput. The waves are a capacity comparison on this host. Queue lengths, request sizes and worker lifetimes in deployment will affect throughput and memory.
+
+For replay, extract `ncu_salsa_rt4/` from the Phase 1 commit into a separate directory and unpack the upstream barycorrpy 0.4.4 wheel there. Run the benchmark with the Phase 2 resources and a new output path for each section.
+
+```sh
+taskset -c 6 .venv/bin/python -m benchmarks.final_audit --section single \
+  --phase1-source /path/to/phase1 --output /tmp/salsa-final-single.json
+taskset -c 0,2,4,6 .venv/bin/python -m benchmarks.final_audit --section concurrent \
+  --phase1-source /path/to/phase1 --output /tmp/salsa-final-concurrent.json
+```
+
+### Repeated requests and disposal
+
+One worker per mode processed the same 60- and 300-request mixes on CPU 6 with natural garbage collection. The 300-request mix contained 100 20-scan reductions, 100 30-scan reductions, 75 FITS cube requests and 25 malformed archives. Every successful request matched the common checksums. Every malformed archive raised the expected read error, and later requests continued. At the request boundaries descriptors stayed at three and extraction directories were gone in all modes. RSS values below are MiB, Phase 1 / default / compact. [Lifecycle samples](benchmarks/results/phase8-lifecycle.json)
+
+| Requests | Worker peak RSS | Highest post-discard RSS | Final post-discard RSS | Tracked objects still live at final sample |
+|---|---:|---:|---:|---:|
+| 60 | 1,504.80 / 204.10 / 176.62 | 1,490.84 / 160.50 / 159.68 | 1,214.86 / 156.73 / 152.48 | 246 / 0 / 0 |
+| 300 | 1,904.09 / 204.30 / 180.38 | 1,901.80 / 201.11 / 158.30 | 1,863.88 / 201.11 / 154.62 | 1,293 / 0 / 0 |
+
+The current modes had zero live tracked objects at every request boundary. At 300 requests, a diagnostic collection cleared the control's remaining object references and lowered its RSS to 1,660.02 MiB. A subsequent allocator trim reduced it further to 376.69 MiB. Collection left both current modes' RSS unchanged. The diagnostic trim reduced default to 150.12 MiB and compact to 135.59 MiB. This distinguishes the control's delayed cyclic collection from allocator retention after current observations are freed. Neither diagnostic runs during requests. The bounded trial measures normal disposal under the replay workload.
+
+### Science and compatibility verification
+
+- Full SALSA runs passed **198 tests with two expected failures** per mode. The compact harness enabled opt-in for in-process RAW constructors while preserving explicitly tested mode choices and fresh-process startup tests. The concurrency checks now inspect independent retained buffers and assert release of compact diagnostics. The first compact run exposed two test assumptions about retained diagnostics, which the revised assertions cover in both modes. The separate concurrent benchmark also passed the compact flag into independently spawned workers. [Default suite](benchmarks/results/phase8-salsa-final.log) · [Compact suite](benchmarks/results/phase8-compact-salsa.log) · [Concurrency assertions](tests/test_concurrency.py)
+- The frozen science suite passed **22 tests per mode**, comparing **868 arrays in each**. All hashes matched Phase 7J and the two Phase 8 modes matched each other. Both matched 854 historical arrays bitwise and all 868 passed the original tolerances. The SHA-256 checks verified 21 immutable inputs, 12 reference NPZ files, four decompressed astronomy snapshots and DE430. The independent February 2026 C04 excerpt also matched its Phase 3 hash. [Default science](benchmarks/results/phase8-science.log) · [Compact science](benchmarks/results/phase8-compact-science.log) · [Manifest](tests/data/regression/manifest.json)
+- All **94 available SSDDR integration cases passed in each mode** on SSDDR `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the exact fork. This exercised the historical and current adapters, private extraction instrumentation, overlapping loads, writable merged spectra, on-off and frequency-switch products, and current FITS export. It used the candidate source in the integration process. The historical SSDDR checkout `c44cf546...` was unavailable. The on-off archive and two boundary sources in the available checkout matched the frozen manifest. [Default SSDDR](benchmarks/results/phase8-ssddr.log) · [Compact SSDDR](benchmarks/results/phase8-compact-ssddr.log)
+
+### Clean installations
+
+Built `ncu_salsa_rt4-0.2.0-py3-none-any.whl` from an archived copy of the clean candidate tree using the declared setuptools backend. Wheel SHA-256 was `90ae12f661b66e884c8e41e436c2c5cd0779644fad481a6ff9e2576e80b56362`. Standard pip 26.0.1 and uv 0.11.7 each resolved and installed the wheel with dependencies into a separate fresh CPython 3.11.18 environment. Both dependency checks passed. The installed wheel metadata contained the standard PEP 508 VCS requirement and the installed fork recorded the exact pinned commit. Development dependencies were absent. This resolution used NumPy 2.4.6, Astropy 8.0.3, fitsio 1.4.2, pandas 3.1.2 and mpmath 1.4.1. Frozen numerical regression used the recorded benchmark environment. [Build](benchmarks/results/phase8-build.log) · [pip install and check](benchmarks/results/phase8-pip-install.log) · [uv install and check](benchmarks/results/phase8-uv-install.log)
+
+Each installed environment ran from outside the checkout with sockets blocked. FITS started with an empty astronomy cache. Automatic RAW initialized with a prepared cache and the frozen UT1 merge. Explicit RAW initialized from that read-only cache, returned the same readiness report on repeat, and reduced the observation in compact mode. The four automatic/explicit 20-scan output checksums matched across both installers. A cold environment resolving the VCS dependency needs access to the pinned Git object and the other dependency artifacts. [pip smoke](benchmarks/results/phase8-pip-smoke.log) · [uv smoke](benchmarks/results/phase8-uv-smoke.log)
+
+### Production review and integration conditions
+
+- Top-level and direct import paths, original positional constructor arguments, default full RAW diagnostics, SSDDR reduction stages and pair editing contracts survive the production diff. The new archive budgets, FITS strictness and compact memory settings are keyword-only. `Scan.read_data` now names its argument `lines`, so a direct caller using the old `a=` keyword needs to pass rows positionally. The SSDDR checkout has no caller of that method. Stream-backed `FitsSpectrum.fits_input` still reports the staged pathname, whose file is now gone when construction returns. Callers that need the input afterward own their original stream or file.
+- The two expected failures remain deliberate follow-up items. RAW pairing uses adjacent encounter order and can silently pair mismatched source, tuning or BBC slots. Concurrent JSON writes to the same destination can overwrite each other. Use trusted instrument ordering and a unique explicit JSON destination per request. Use a request-specific FITS catalog or flags policy to control which path inputs are filtered.
+- Instrument evidence is still needed for pair identity and phase rules, BBC IDs, ACF lag or flag encodings, the first-scan LSR pointing, integer-MHz rest matching, shared LO and quarter-band shift, negative-temperature fallback and exact scalar/optimized Van Vleck boundary differences. The barycorrpy epoch argument and out-of-coverage polar-motion endpoint behavior remain documented scientific questions. The February 2026 covering-table replay measured a small effect for those observations. For deployments, check observation-epoch coverage against the selected IERS and leap resources before admitting RAW work. Frozen regression characterizes behavior on these inputs.
+- Use strict FITS grid validation when physical channel compatibility is required. Resolve unknown historical units separately. Permissive mode combines existing channel indices and can return scientifically inequivalent results. SSDDR retains folding and source-specific reduction responsibilities. The validation and ownership probes cover Linux and the available Python versions, with filesystem and deployment conditions outside those observations still requiring local checks.
+- SSDDR's declared and locked dependency still targets `401ff26360ce2358d5ebc1b7147a6e92bcafdb09`. Integration requires an explicit candidate pin, a refreshed SSDDR lock and an installed-environment smoke on the target deployment. Keep compact mode opt-in through that rollout. Use prepared astronomy resources before starting long-lived RAW workers. Set archive and upload budgets at admission and bound concurrent work against scratch and memory capacity. Cleanup after abrupt worker termination remains the deployment's responsibility. The four-worker spawn result provides a measured starting point for the throughput and memory trade-off. [SSDDR pin](../simpleSingleDishDataReductor/pyproject.toml#L36) · [SSDDR lock](../simpleSingleDishDataReductor/uv.lock#L652)
+
+**Verdict.** Ready for SSDDR integration testing at the candidate pin. Refresh the SSDDR lock and run its installed-environment smoke before rollout. The reviewed reduction and FITS contracts passed both mode suites, the frozen scientific comparisons and the clean installation checks.

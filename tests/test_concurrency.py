@@ -53,9 +53,14 @@ def test_overlapping_raw_requests_have_independent_outputs_and_storage(request_p
     for name, item in zip(("astronomy", second), (left, right)):
         cases.verify_golden(name, cases.payload(request_plan, name, item))
 
-    scan_fields = ("auto", "auto_prepared_to_fft", "spectr_bbc", "spectr_bbc_final",
-                   "rest", "bbcnr", "polnames", "tsys")
+    diagnostics = ("auto", "auto_prepared_to_fft", "spectr_bbc")
+    scan_fields = ("spectr_bbc_final", "auto0tab", "zero_lag_auto", "rest", "bbcnr", "polnames", "tsys")
+    assert left.compact_memory == right.compact_memory
+    if not left.compact_memory:
+        scan_fields += diagnostics
     for a, b in zip(left.scans, right.scans):
+        if left.compact_memory:
+            assert all(not hasattr(scan, field) for scan in (a, b) for field in diagnostics)
         for field in scan_fields:
             assert not np.shares_memory(getattr(a, field), getattr(b, field)), field
         assert a.time_of_observation is not b.time_of_observation
