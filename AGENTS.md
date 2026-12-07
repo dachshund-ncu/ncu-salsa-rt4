@@ -620,3 +620,44 @@ The complete SALSA suite gave **134 passed and 11 expected failures** in 78.40 s
 The frozen science suite gave **20 passed and two expected failures**. All **868 arrays** matched the Phase 7B fingerprints byte-for-byte and met the original frozen tolerances. The same 854 arrays also matched the historical snapshot files bitwise on this host. SHA-256 checks passed for the 12 reference NPZ files, 21 input files, four decompressed astronomy snapshots and DE430. [Science log](benchmarks/results/phase7c-science.log) · [Phase 2 manifest](tests/data/regression/manifest.json)
 
 All **94 SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the commit-pinned Phase 7A fork, including private extraction instrumentation and concurrent reductions. This is the available revision used in Phase 7B. The pinned historical on-off archive and two boundary modules were verified against the manifest in the same checkout. [SSDDR integration log](benchmarks/results/phase7c-ssddr.log)
+
+## Phase 7D FITS validation and spectral grid diagnostics
+
+`FitsSpectrum` still uses fitsio/CFITSIO. It checks that HDU 1 is a binary table with one scalar real `Pol 1` and one scalar real `Pol 2` value per row. The table must have more than 50 rows so the two 25-channel edge regions leave usable data. Required RT4 cards are checked for presence and type, with finite numeric values, positive `FREQ` and `FRQ_RANG`, a subluminal combined Doppler velocity, and a parseable UTC `DATE-OBS`. The resulting velocity grid must be finite and strictly increasing. `FitsLoadError`, a `ValueError` subclass, identifies the input by filename and the affected card, HDU or column. The reader rejects NaN and infinity in either polarization anywhere in the input, including within the edge regions. For finite samples the established reversal, edge zeroing, Stokes definitions, Doppler calculation, RMS and integrated-flux formulas carry forward. [Reader and validation](ncu_salsa_rt4/fits_spectrum.py)
+
+The temperature is the mean of finite `TSYS1` and `TSYS2`. When either is missing or undefined, the reader uses finite legacy `TSYS` when available. Without that fallback, `tsys` is NaN, including when a current SSDDR export contains only one polarization temperature. This keeps incomplete temperature metadata distinct from a two-polarization mean. The temperature does not change the supplied spectral amplitudes.
+
+### Channel compatibility
+
+Catalog loading, flagging and chronological order support browsing heterogeneous observations. The matrix, mean and light-curve methods check compatibility at use time so changes to the public arrays are visible. The first chronological epoch supplies the reference velocity grid. Velocity comparisons use an absolute tolerance of `1e-6 km/s` and modern rest settings use `1e-5 Hz`. Legacy products without both polarization rest-frequency cards allow a `100 Hz` difference in the shared `FREQ` card, subject to the same velocity check. The Cep A fixture series needs this allowance for a `70 Hz` rounding difference with a maximum grid difference of approximately `4.72e-7 km/s`. Explicit modern rest settings are also checked against each other when the reference epoch is legacy.
+
+Explicit amplitude units come from each polarization column's `TUNITn` card, with `BUNIT` as a fallback. Blank or missing labels are unknown and do not by themselves prevent an operation. Known labels within or across files must agree after stripping outer whitespace in strict mode. An unlabelled epoch cannot conceal a conflict between two labelled epochs. SALSA makes no unit assignment for unknown data. [Cube checks](ncu_salsa_rt4/fits_cube.py)
+
+SSDDR exports with `GRIDMATCH=False` remain readable. The cube reports that declaration and checks available pairs of polarization rest-frequency, frequency endpoint and velocity endpoint cards. For those files the ordinary `FitsSpectrum` representation retains both polarization arrays, the established shared axis and the existing index-wise Stokes arithmetic. The cube provides diagnostics whenever an operation uses those arrays. Its permissive results carry no guarantee of physical alignment or scientific equivalence. Frequency offsets are intentional in RAW frequency-switch reduction, where SSDDR folding handles the switched lines. Phase 7D applies compatibility checks only to the reduced FITS operations.
+
+By default, each affected operation emits one `SpectralGridWarning` with the observed problem categories, counts where applicable and representative files. It then uses the existing channel-index calculation. `strict=True` raises `SpectralGridError` for the same problems before combining data. Matrix and mean operations require equal channel counts in either mode. A light curve can use the existing index in the permissive mode when every epoch contains that index, with a warning for different counts. A missing index or an incompatible data-array shape raises in both modes. Standalone spectra and per-epoch integrated flux use each spectrum's own velocity grid. The public array and DataFrame schemas are the same.
+
+```python
+import warnings
+from ncu_salsa_rt4 import FitsCube, SpectralGridWarning
+
+paths = ["epoch-1.fits", "epoch-2.fits"]
+
+# Diagnostics accompany index-wise results when dimensions allow the operation.
+with warnings.catch_warnings(record=True) as diagnostics:
+    warnings.simplefilter("always", SpectralGridWarning)
+    mean = FitsCube(fits_files=paths).get_mean_spectrum()
+
+# Reject scientific compatibility diagnostics for the same operation.
+mean = FitsCube(fits_files=paths, strict=True).get_mean_spectrum()
+```
+
+Unit label aliases are not interpreted. The reader still uses the shared `FREQ`, `VSYS`, `DOPP_VTO` and `FRQ_RANG` convention to derive its one axis. FITS-specific null or flag encodings beyond nonfinite floating samples have no masking policy. Phase 7D provides diagnostics without interpolation, resampling, alignment or unit conversion. FITS temporary-file ownership and slicing remain pending.
+
+### Verification
+
+The complete SALSA suite gave **162 passed and two expected failures** with the frozen offline astronomy resources. The former FITS expected failures now pass as validation or warning checks. The related tests cover historical rest-card rounding, missing and conflicting amplitude labels, missing temperatures and legacy fallback, SSDDR exports with compatible and mismatched polarization grids, live grid changes, shape errors, and a single aggregated warning for a 25-epoch cube. [FITS diagnostics](tests/test_fits_grid_diagnostics.py) · [Input and SSDDR round-trip tests](tests/test_input_validation.py) · [Full SALSA log](benchmarks/results/phase7d-salsa.log)
+
+The frozen science suite gave **22 passed**. All **868 arrays** across the 14 snapshot checks matched the Phase 7C control and the earlier Phase 7C fingerprints byte-for-byte, and met the original frozen tolerances. The same 854 arrays from both builds matched the historical snapshot files bitwise on this host. SHA-256 checks passed for all 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Matched control](benchmarks/results/phase7d-control-science.log) · [Candidate](benchmarks/results/phase7d-science.log)
+
+All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the commit-pinned Phase 7A fork. The historical revision remains unavailable. The on-off archive and two boundary sources in the available checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7d-ssddr.log)

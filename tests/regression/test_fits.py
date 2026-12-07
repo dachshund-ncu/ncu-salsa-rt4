@@ -32,8 +32,8 @@ def test_fits_and_compatible_cep_a_cube(kind, manifest):
 
 @pytest.mark.usefixtures("astronomy")
 @pytest.mark.parametrize("operation", ["mean", "light_curve"])
-def test_known_defect_cube_accepts_incompatible_velocity_grids(operation, manifest):
-    from ncu_salsa_rt4 import FitsCube
+def test_cube_warns_on_mixed_historical_grids(operation, manifest):
+    from ncu_salsa_rt4 import FitsCube, SpectralGridError, SpectralGridWarning
 
     names = manifest["fits"]["paths"]
     paths = [input_path(names[0]), input_path(names[-1])]
@@ -41,11 +41,21 @@ def test_known_defect_cube_accepts_incompatible_velocity_grids(operation, manife
     first, second = cube.spectra
     assert first.i_tab.shape == second.i_tab.shape
     assert not np.allclose(first.velocity_table, second.velocity_table)
-    try:
+
+    with pytest.warns(SpectralGridWarning, match="velocity grids"):
+        if operation == "mean":
+            result = cube.get_mean_spectrum()
+            expected = np.mean([sp.i_tab for sp in cube.spectra], axis=0)
+            np.testing.assert_array_equal(result["I"], expected)
+        else:
+            velocity = first.velocity_table[len(first.velocity_table) // 2]
+            result = cube.get_light_curve(velocity)
+            expected = [sp.i_tab[len(first.velocity_table) // 2] for sp in cube.spectra]
+            np.testing.assert_array_equal(result["I"], expected)
+
+    cube.strict = True
+    with pytest.raises(SpectralGridError, match="velocity grids"):
         if operation == "mean":
             cube.get_mean_spectrum()
         else:
             cube.get_light_curve(-2.3)
-    except ValueError:
-        return
-    pytest.xfail(f"Known defect: {operation} silently combines incompatible velocity grids.")

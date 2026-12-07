@@ -339,14 +339,14 @@ def make_fits(path, *, edit=None, columns=None):
     return path
 
 
-@pytest.mark.parametrize(("case", "error"), [
-    ("no_extension", (OSError, IndexError)), ("image_extension", (IndexError, ValueError)),
-    ("missing_object", KeyError), ("invalid_frequency_type", TypeError),
-    ("invalid_timestamp", ValueError), ("missing_pol", ValueError),
-    ("unequal_pol", ValueError), ("empty", OSError), ("truncated", OSError),
+@pytest.mark.parametrize(("case", "field"), [
+    ("no_extension", "HDU 1"), ("image_extension", "binary table"),
+    ("missing_object", "OBJECT"), ("invalid_frequency_type", "FREQ"),
+    ("invalid_timestamp", "DATE-OBS"), ("missing_pol", "Pol 2"),
+    ("unequal_pol", "Pol 1.*scalar"), ("empty", "HDU 1"), ("truncated", "HDU 1"),
 ])
-def test_fits_malformed_path_input(case, error, tmp_path):
-    from ncu_salsa_rt4 import FitsSpectrum
+def test_fits_malformed_path_input(case, field, tmp_path):
+    from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
 
     path = tmp_path / "input.fits"
     if case == "no_extension":
@@ -371,7 +371,7 @@ def test_fits_malformed_path_input(case, error, tmp_path):
             else:
                 header["DATE-OBS"] = "invalid"
         make_fits(path, edit=edit)
-    with pytest.raises(error):
+    with pytest.raises(FitsLoadError, match=rf"input.fits.*{field}"):
         FitsSpectrum(str(path))
 
 
@@ -397,42 +397,32 @@ def test_fits_rejects_unsupported_inputs(factory, error):
         assert not value.closed
 
 
-def test_nonfinite_fits_samples_are_unchecked(tmp_path):
-    from ncu_salsa_rt4 import FitsSpectrum
+@pytest.mark.parametrize(("row", "value"), [(0, np.nan), (100, np.nan), (200, np.inf)])
+def test_nonfinite_fits_samples_are_rejected_before_zeroing_edges(tmp_path, row, value):
+    from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
 
     rows = np.ones(512, dtype=np.float32)
-    rows[100], rows[200] = np.nan, np.inf
+    rows[row] = value
     columns = [fits.Column(name=name, format="E", array=data) for name, data in
                [("Pol 1", rows), ("Pol 2", np.ones_like(rows))]]
     path = make_fits(tmp_path / "nonfinite.fits", columns=columns)
-    try:
-        spectrum = FitsSpectrum(str(path))
-    except ValueError:
-        return
-    assert np.isnan(spectrum.i_tab).sum() == 1 and np.isinf(spectrum.i_tab).sum() == 1
-    assert np.isnan(spectrum.rmsIhc)
-    pytest.xfail("FITS accepts nonfinite interior samples and propagates them into Stokes and RMS")
+    with pytest.raises(FitsLoadError, match=rf"nonfinite.fits.*Pol 1.*FITS row {row + 1}"):
+        FitsSpectrum(str(path))
 
 
-def test_equal_length_vector_polarizations_produce_invalid_spectrum_shape(tmp_path):
-    from ncu_salsa_rt4 import FitsSpectrum
+def test_equal_length_vector_polarizations_are_rejected(tmp_path):
+    from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum
 
     columns = [fits.Column(name=name, format="2E", array=np.ones((80, 2)))
                for name in ("Pol 1", "Pol 2")]
     path = make_fits(tmp_path / "vector.fits", columns=columns)
-    try:
-        spectrum = FitsSpectrum(str(path))
-    except ValueError:
-        return
-    assert spectrum.i_tab.shape == (80, 2) and spectrum.velocity_table.shape == (80,)
-    with pytest.raises(ValueError):
-        spectrum.get_dataframe()
-    pytest.xfail("FITS accepts vector polarization rows that cannot be represented by its spectrum API")
+    with pytest.raises(FitsLoadError, match="vector.fits.*Pol 1.*scalar"):
+        FitsSpectrum(str(path))
 
 
-@pytest.mark.parametrize("mismatch", ["rest", "units", "channels"])
-def test_cube_does_not_validate_spectral_compatibility(mismatch, tmp_path):
-    from ncu_salsa_rt4 import FitsCube
+@pytest.mark.parametrize("mismatch", ["rest frequencies", "amplitude units", "velocity grids"])
+def test_cube_warns_by_default_and_rejects_mismatches_in_strict_mode(mismatch, tmp_path):
+    from ncu_salsa_rt4 import FitsCube, SpectralGridError, SpectralGridWarning
 
     first = HISTORICAL
 
@@ -441,32 +431,45 @@ def test_cube_does_not_validate_spectral_compatibility(mismatch, tmp_path):
         header["TUNIT2"] = unit
 
     def edit(header):
-        if mismatch == "rest":
+        if mismatch == "rest frequencies":
             header["FREQ"] += 500_000
-        elif mismatch == "units":
+        elif mismatch == "amplitude units":
             set_units(header, "K")
-
-    columns = None
-    if mismatch == "units":
-        first = make_fits(tmp_path / "jansky.fits", edit=lambda header: set_units(header, "Jy"))
-    elif mismatch == "channels":
-        columns = [fits.Column(name=name, format="E", array=np.ones(512))
-                   for name in ("Pol 1", "Pol 2")]
-    modified = make_fits(tmp_path / "different.fits", edit=edit, columns=columns)
-    try:
-        cube = FitsCube(str(tmp_path), [str(first), str(modified)])
-    except ValueError:
-        return
-    if mismatch == "channels":
-        with pytest.raises(ValueError):
-            cube.get2_ddata_array()
-    else:
-        if mismatch == "rest":
-            assert not np.array_equal(cube.spectra[0].velocity_table, cube.spectra[1].velocity_table)
         else:
-            np.testing.assert_array_equal(cube.spectra[0].velocity_table, cube.spectra[1].velocity_table)
-        assert cube.get_mean_spectrum().shape == (2048, 5)
-    pytest.xfail(f"Cube accepts incompatible {mismatch} at construction")
+            header["VSYS"] += 0.02
+
+    if mismatch == "amplitude units":
+        first = make_fits(tmp_path / "jansky.fits", edit=lambda header: set_units(header, "Jy"))
+    modified = make_fits(tmp_path / "different.fits", edit=edit)
+    paths = [str(first), str(modified)]
+    cube = FitsCube(str(tmp_path), paths)
+    strict = FitsCube(str(tmp_path), paths, strict=True)
+    with pytest.warns(SpectralGridWarning, match=mismatch) as reported:
+        matrix = cube.get2_ddata_array()
+    assert len(reported) == 1
+    np.testing.assert_array_equal(matrix, np.column_stack([sp.i_tab for sp in cube.spectra]))
+    with pytest.raises(SpectralGridError, match=mismatch):
+        strict.get2_ddata_array()
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_cube_rejects_incompatible_channel_counts_at_operation(tmp_path, strict):
+    from ncu_salsa_rt4 import FitsCube, SpectralGridError
+
+    columns = [fits.Column(name=name, format="E", array=np.ones(512)) for name in ("Pol 1", "Pol 2")]
+    modified = make_fits(tmp_path / "short.fits", columns=columns)
+    cube = FitsCube(str(tmp_path), [str(HISTORICAL), str(modified)], strict=strict)
+    for operation in (cube.get2_ddata_array, cube.get_mean_spectrum, lambda: cube.get_light_curve(0)):
+        with pytest.raises(SpectralGridError, match="incompatible channel counts.*short.fits"):
+            operation()
+    if strict:
+        with pytest.raises(SpectralGridError, match="channel counts"):
+            cube.get_light_curve(-100)
+    else:
+        from ncu_salsa_rt4 import SpectralGridWarning
+
+        with pytest.warns(SpectralGridWarning, match="channel counts"):
+            assert cube.get_light_curve(-100).shape == (2, 9)
 
 
 def test_historical_fits_temperature_fallback_and_missing_temperature(tmp_path):
@@ -483,16 +486,12 @@ def test_historical_fits_temperature_fallback_and_missing_temperature(tmp_path):
     fallback = make_fits(tmp_path / "fallback.fits", edit=use_legacy_temperature)
     assert FitsSpectrum(str(fallback)).tsys == 40
     missing = make_fits(tmp_path / "missing.fits", edit=remove_pol_temperatures)
-    try:
-        FitsSpectrum(str(missing))
-    except KeyError as exc:
-        assert "TSYS" in str(exc)
-        pytest.xfail("FITS cannot load when optional temperature information is absent")
+    assert np.isnan(FitsSpectrum(str(missing)).tsys)
 
 
 @pytest.mark.parametrize("has_tsys", [True, False])
 def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
-    from ncu_salsa_rt4 import FitsCube, FitsSpectrum
+    from ncu_salsa_rt4 import FitsCube, FitsSpectrum, SpectralGridError, SpectralGridWarning
     from ncu_salsa_rt4.scan import Scan
 
     exporter = SSDDR / "src/simpleSingleDishDataReductor/data/exports.py"
@@ -520,11 +519,9 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
         with fits.open(missing) as hdus:
             assert "TSYS1" not in hdus[1].header and "TSYS" not in hdus[1].header
             assert "TSYS2" in hdus[1].header
-        try:
-            FitsSpectrum(str(missing))
-        except KeyError as exc:
-            assert "TSYS" in str(exc)
-            pytest.xfail("SALSA rejects a current SSDDR product with a legitimately omitted temperature card")
+        spectrum = FitsSpectrum(str(missing))
+        assert np.isnan(spectrum.tsys)
+        np.testing.assert_array_equal(spectrum.rhc_tab[25:-25], rhc.astype(np.float32)[25:-25])
         return
 
     paths = []
@@ -543,9 +540,23 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
     cube = FitsCube(str(tmp_path), [paths[0], paths[0]])
     assert cube.get2_ddata_array().shape == (2048, 2)
 
+    grids[1] += 0.01
+    velocities[1] = 299792.458 * (1 - grids[1] / scan.rest[1])
+    different = tmp_path / "ssddr-mixed-polarizations.fits"
+    module.write_fits(observation, [lhc, rhc], (1, 2), grids, velocities,
+                      {"LHC": None, "RHC": None}, False, destination=different)
+    mixed = FitsCube(str(tmp_path), [str(different)])
+    with pytest.warns(SpectralGridWarning, match="polarization grids.*GRIDMATCH=False") as reported:
+        result = mixed.get_mean_spectrum()
+    assert len(reported) == 1
+    np.testing.assert_array_equal(result["I"], mixed.spectra[0].i_tab)
+    mixed.strict = True
+    with pytest.raises(SpectralGridError, match="polarization grids"):
+        mixed.get_mean_spectrum()
+
 
 def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(raw_lines, tmp_path, monkeypatch):
-    from ncu_salsa_rt4 import FitsCube, FitsSpectrum, ScanLoadError, ScanSet
+    from ncu_salsa_rt4 import FitsCube, FitsLoadError, FitsSpectrum, ScanLoadError, ScanSet
     from ncu_salsa_rt4.scan import Scan
 
     scratch = tmp_path / "scratch"
@@ -583,7 +594,7 @@ def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(r
     prior = BytesIO(HISTORICAL.read_bytes())
     prior.seek(15)
     error, fits_ref = retain_failure(
-        lambda: FitsCube(str(tmp_path), [prior, bad_file]), OSError, FitsSpectrum,
+        lambda: FitsCube(str(tmp_path), [prior, bad_file]), FitsLoadError, FitsSpectrum,
     )
     paths = list(scratch.iterdir())
     assert len(paths) == 1 and fits_ref() is not None

@@ -1,26 +1,44 @@
 from sys import flags
 from typing import Literal, BinaryIO, Any
+import warnings
 
 from numpy import dtype, ndarray
 from werkzeug.datastructures import FileStorage
 
-from ncu_salsa_rt4.fits_spectrum import FitsSpectrum
+from .fits_spectrum import FitsSpectrum, REST_TOLERANCE_HZ, VELOCITY_TOLERANCE_KMS
 import numpy as np
 import os
 from operator import attrgetter
 import glob
 import pandas as pd
 
+
+class SpectralGridWarning(UserWarning):
+    """A cube operation pairs channels with differing spectral metadata."""
+
+
+class SpectralGridError(ValueError):
+    """A cube operation failed spectral compatibility validation."""
+
+
+# The compatible Cep A historical products include a 70 Hz rest-card rounding difference.
+LEGACY_REST_TOLERANCE_HZ = 100.0
+POLARIZATION_ARRAYS = ("i_tab", "v_tab", "lhc_tab", "rhc_tab")
+
+
 class FitsCube:
     def __init__(
             self,
             cat_with_source: str = ".",
-            fits_files: list[str | BinaryIO | FileStorage] | None = None
+            fits_files: list[str | BinaryIO | FileStorage] | None = None,
+            *,
+            strict: bool = False,
     ) -> None:
         """
         initializes the class
         """
         self.data_catalog = cat_with_source
+        self.strict = strict
         self.flagged_obs = self.__read_flagged_obs(self.data_catalog)
         if fits_files is not None:
             self.spectra = self.__load_spectra_from_list(fits_files)
@@ -77,23 +95,98 @@ class FitsCube:
     # === UTILITY METHODS ===
     # =======================
 
+    def _check_channel_compatibility(self, operation, arrays=POLARIZATION_ARRAYS, *, channel=None):
+        if not self.spectra:
+            return
+        reference = self.spectra[0]
+        shape = reference.velocity_table.shape
+        if len(shape) != 1 or not shape[0]:
+            raise SpectralGridError(f"{operation}: {reference.fits_original_fname!r} has an invalid velocity array")
+
+        counts = {}
+        examples = {}
+        units = {}
+        modern_rest = reference if reference._has_polarization_rest else None
+
+        def record(problem, example):
+            counts[problem] = counts.get(problem, 0) + 1
+            examples.setdefault(problem, example)
+
+        for spectrum in self.spectra:
+            name = repr(spectrum.fits_original_fname)
+            velocity = spectrum.velocity_table
+            expected_shape = shape if channel is None else velocity.shape
+            for field in ("velocity_table", *arrays):
+                actual = getattr(spectrum, field).shape
+                if actual != expected_shape:
+                    raise SpectralGridError(
+                        f"{operation}: incompatible channel counts or dimensions in {name}, "
+                        f"{field} has shape {actual}, expected {expected_shape}"
+                    )
+            if velocity.ndim != 1:
+                raise SpectralGridError(f"{operation}: {name} does not have a one-dimensional velocity array")
+            if velocity.shape != shape:
+                if channel >= velocity.size:
+                    raise SpectralGridError(
+                        f"{operation}: incompatible channel counts, {name} has {velocity.size} channels "
+                        f"and cannot supply channel {channel + 1}"
+                    )
+                record("channel counts", f"{name} has {velocity.size} channels vs {shape[0]} in the reference")
+            elif not np.isfinite(velocity).all() or not (np.diff(velocity) > 0).all():
+                record("velocity grids", f"{name} has a nonfinite or unordered velocity grid")
+            else:
+                delta = np.max(np.abs(velocity - reference.velocity_table))
+                if delta > VELOCITY_TOLERANCE_KMS:
+                    record("velocity grids", f"{name}, maximum offset {delta:.6g} km/s")
+
+            tolerance = REST_TOLERANCE_HZ
+            if not (spectrum._has_polarization_rest and reference._has_polarization_rest):
+                tolerance = LEGACY_REST_TOLERANCE_HZ
+            rest = spectrum._rest_frequency_hz
+            rest_reference = reference
+            if spectrum._has_polarization_rest and modern_rest is not None:
+                # Compare explicit per-polarization rest settings even with a legacy first epoch.
+                if abs(rest - modern_rest._rest_frequency_hz) > REST_TOLERANCE_HZ:
+                    rest_reference, tolerance = modern_rest, REST_TOLERANCE_HZ
+            if abs(rest - rest_reference._rest_frequency_hz) > tolerance:
+                other = rest_reference.fits_original_fname
+                record("rest frequencies", f"{name} ({rest} Hz) vs {other!r} ({rest_reference._rest_frequency_hz} Hz)")
+            if spectrum._has_polarization_rest and modern_rest is None:
+                modern_rest = spectrum
+
+            if spectrum._polarization_grid_mismatches:
+                fields = ", ".join(spectrum._polarization_grid_mismatches)
+                record("polarization grids", f"{name} ({fields})")
+            for unit in sorted(spectrum._amplitude_units):
+                units.setdefault(unit, name)
+
+        messages = [
+            f"{problem} for {count} {'spectrum' if count == 1 else 'spectra'} (e.g. {examples[problem]})"
+            for problem, count in counts.items()
+        ]
+        if len(units) > 1:
+            sample = ", ".join(f"{unit!r} in {name}" for unit, name in list(units.items())[:2])
+            messages.append(f"conflicting amplitude units ({len(units)} known, including {sample})")
+        if messages:
+            message = (
+                f"{operation}: incompatible FITS spectra with reference {reference.fits_original_fname!r}. "
+                + ", ".join(messages)
+            )
+            if self.strict:
+                raise SpectralGridError(message)
+            warnings.warn(message + ". Using channel indices from the existing arrays.", SpectralGridWarning, stacklevel=3)
+
     def get2_ddata_array(self, pol: Literal["I", "V", "LHC", "RHC"] = "I") -> np.ndarray:
         """
         returns the 2D container, containing data from the loaded spectra
         """
         if len(self.spectra) == 0:
             return np.ndarray([])
-        z_array = np.empty((len(self.spectra[0].i_tab), len(self.spectra)))
-        # -- iterating to get the data --
-        for i in range(len(self.spectra)):
-            if pol == 'V':
-                z_array[:, i] = self.spectra[i].v_tab
-            elif pol == 'LHC':
-                z_array[:, i] = self.spectra[i].lhc_tab
-            elif pol == 'RHC':
-                z_array[:, i] = self.spectra[i].rhc_tab
-            else:
-                z_array[:, i] = self.spectra[i].i_tab
+        field = {"V": "v_tab", "LHC": "lhc_tab", "RHC": "rhc_tab"}.get(pol, "i_tab")
+        self._check_channel_compatibility("spectral matrix", (field,))
+        z_array = np.empty((len(getattr(self.spectra[0], field)), len(self.spectra)))
+        for i, spectrum in enumerate(self.spectra):
+            z_array[:, i] = getattr(spectrum, field)
         return z_array
 
     def get_vel_array(self):
@@ -118,6 +211,7 @@ class FitsCube:
         """
         Returns the mean spectrum as a data frame
         """
+        self._check_channel_compatibility("mean spectrum")
         velocity = self.get_vel_array()
         i_mean = np.mean(np.asarray([sp.i_tab for sp in self.spectra]), axis=0)
         v_mean = np.mean(np.asarray([sp.v_tab for sp in self.spectra]), axis=0)
@@ -178,12 +272,15 @@ class FitsCube:
         Returns the light curve at a given velcoity
         """
         veltab = self.get_vel_array()
+        if veltab.ndim != 1 or veltab.size == 0:
+            raise SpectralGridError("light curve: the first spectrum has an invalid velocity array")
         if velocity < veltab.min():
             channel = 0
         elif velocity > veltab.max():
             channel = len(veltab) - 1
         else:
             channel = self._get_channel_for_velocity(veltab, velocity)
+        self._check_channel_compatibility("light curve", channel=channel)
         # extract the data
         # epochs
         mjd_table = self.get_mjd_array()

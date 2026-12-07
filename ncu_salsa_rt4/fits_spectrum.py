@@ -95,7 +95,7 @@ class FitsSpectrum:
         for name in ("Pol 1", "Pol 2"):
             key = f"TUNIT{columns.index(name) + 1}"
             value = header.get(key)
-            if value is None or value == "":
+            if value is None or (isinstance(value, str) and not value.strip()):
                 key = "BUNIT"
                 value = header.get(key)
             if value is None:
@@ -104,17 +104,14 @@ class FitsSpectrum:
                 raise self._load_error(key, f"expected an amplitude unit string, got {value!r}")
             if value.strip():
                 units.add(value.strip())
-        if len(units) > 1:
-            raise self._load_error("polarization units", f"conflicting amplitude units {sorted(units)}")
-        return next(iter(units), None)
+        return frozenset(units)
 
-    def _validate_polarization_grid(self, header):
+    def _read_polarization_grid(self, header):
         grid_match = header.get("GRIDMATCH")
-        if grid_match is False:
-            raise self._load_error("GRIDMATCH", "the two polarizations do not share a spectral grid")
         if grid_match is not None and not isinstance(grid_match, bool):
             raise self._load_error("GRIDMATCH", "expected a FITS logical value")
 
+        mismatches = ["GRIDMATCH=False"] if grid_match is False else []
         pairs = (
             ("FREQ", REST_TOLERANCE_HZ),
             ("FRQ_MIN", REST_TOLERANCE_HZ / 1e6), ("FRQ_MAX", REST_TOLERANCE_HZ / 1e6),
@@ -126,11 +123,12 @@ class FitsSpectrum:
             if all(header.get(card) is not None for card in cards):
                 first, second = (self._header_value(header, card, (int, float)) for card in cards)
                 if abs(first - second) > tolerance:
-                    raise self._load_error("/".join(cards), "polarizations have incompatible spectral coordinates")
+                    mismatches.append("/".join(cards))
                 if key == "FREQ":
                     self._has_polarization_rest = True
                     if abs(first - self._rest_frequency_hz) > tolerance:
-                        raise self._load_error("FREQ/FREQ1", "shared and polarization rest frequencies differ")
+                        mismatches.append("FREQ/FREQ1")
+        return tuple(mismatches)
 
     def read_data_from_header(self, data_section_of_fits_file: Any):
         """Read and validate the RT4 spectral table and its metadata."""
@@ -169,8 +167,8 @@ class FitsSpectrum:
         self.__azimuth_angle = self._header_value(header, "AZ", (int, float))
         self.__zenital_distance = self._header_value(header, "Z", (int, float))
         self.__molecule = self._header_value(header, "MOLECULE", str)
-        self._amplitude_unit = self._read_units(header, columns)
-        self._validate_polarization_grid(header)
+        self._amplitude_units = self._read_units(header, columns)
+        self._polarization_grid_mismatches = self._read_polarization_grid(header)
 
         self.__tsys1 = self._read_temperature(header, "TSYS1")
         self.__tsys2 = self._read_temperature(header, "TSYS2")
