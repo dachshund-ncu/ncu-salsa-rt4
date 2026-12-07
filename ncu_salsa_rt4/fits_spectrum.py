@@ -13,6 +13,16 @@ from werkzeug.datastructures import FileStorage
 import tempfile
 import os
 
+# Absolute tolerances for matching modern rest settings and radio velocity grids.
+REST_TOLERANCE_HZ = 1e-5
+VELOCITY_TOLERANCE_KMS = 1e-6
+EDGE_CHANNELS = 25
+
+
+class FitsLoadError(ValueError):
+    """A FITS file could not be decoded as an RT4 spectrum."""
+
+
 class FitsSpectrum:
     def __init__(
             self,
@@ -51,64 +61,146 @@ class FitsSpectrum:
             raise TypeError(f"Provided data type ({type(fits_input)}) is not supported!")
         return fits_path
 
+    def _load_error(self, field, reason):
+        return FitsLoadError(f"FITS {self.fits_original_fname!r}, {field}: {reason}")
+
     def __read_data_header(self, filename: str) -> Any:
-        """
-        reads and returns data header
-        """
-        return fits.FITS(filename)[1]
+        try:
+            return fits.FITS(filename)[1]
+        except (OSError, IndexError, ValueError) as exc:
+            raise self._load_error("HDU 1", f"could not open the spectrum extension ({exc})") from exc
+
+    def _header_value(self, header, key, kinds):
+        if key not in header:
+            raise self._load_error(key, "required header card is missing")
+        value = header[key]
+        if isinstance(value, bool) or not isinstance(value, kinds):
+            raise self._load_error(key, f"invalid header value {value!r}")
+        if isinstance(value, str) and not value.strip():
+            raise self._load_error(key, "header value is blank")
+        if isinstance(value, (int, float)) and not np.isfinite(value):
+            raise self._load_error(key, "header value must be finite")
+        return value
+
+    def _read_temperature(self, header, key):
+        value = header.get(key)
+        if value is None:
+            return np.nan
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise self._load_error(key, f"expected a numeric temperature, got {value!r}")
+        return value if np.isfinite(value) else np.nan
+
+    def _read_units(self, header, columns):
+        units = set()
+        for name in ("Pol 1", "Pol 2"):
+            key = f"TUNIT{columns.index(name) + 1}"
+            value = header.get(key)
+            if value is None or value == "":
+                key = "BUNIT"
+                value = header.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise self._load_error(key, f"expected an amplitude unit string, got {value!r}")
+            if value.strip():
+                units.add(value.strip())
+        if len(units) > 1:
+            raise self._load_error("polarization units", f"conflicting amplitude units {sorted(units)}")
+        return next(iter(units), None)
+
+    def _validate_polarization_grid(self, header):
+        grid_match = header.get("GRIDMATCH")
+        if grid_match is False:
+            raise self._load_error("GRIDMATCH", "the two polarizations do not share a spectral grid")
+        if grid_match is not None and not isinstance(grid_match, bool):
+            raise self._load_error("GRIDMATCH", "expected a FITS logical value")
+
+        pairs = (
+            ("FREQ", REST_TOLERANCE_HZ),
+            ("FRQ_MIN", REST_TOLERANCE_HZ / 1e6), ("FRQ_MAX", REST_TOLERANCE_HZ / 1e6),
+            ("VEL_MIN", VELOCITY_TOLERANCE_KMS), ("VEL_MAX", VELOCITY_TOLERANCE_KMS),
+        )
+        self._has_polarization_rest = False
+        for key, tolerance in pairs:
+            cards = (f"{key}1", f"{key}2")
+            if all(header.get(card) is not None for card in cards):
+                first, second = (self._header_value(header, card, (int, float)) for card in cards)
+                if abs(first - second) > tolerance:
+                    raise self._load_error("/".join(cards), "polarizations have incompatible spectral coordinates")
+                if key == "FREQ":
+                    self._has_polarization_rest = True
+                    if abs(first - self._rest_frequency_hz) > tolerance:
+                        raise self._load_error("FREQ/FREQ1", "shared and polarization rest frequencies differ")
 
     def read_data_from_header(self, data_section_of_fits_file: Any):
-        """
-        reads data from FITS file header
-        assumes, that data header was read before
-        """
-        header = data_section_of_fits_file.read_header()
-        self.lhc_tab, self.rhc_tab = self.__read_pol_data(data_section_of_fits_file.read())
-        # --- reading key values ---
-        self.sourcename = header['OBJECT']
-        # -- DOPPLER TRACKING --
-        self.v_lsr = header['VSYS']  # systemic velocity
-        self.__freqRang = header['FRQ_RANG']  # frequency range
-        self.__restFreq = header['FREQ'] / 1000000.0  # rest frequency (in FITS file it is in Hz, we convert it to MHz)
+        """Read and validate the RT4 spectral table and its metadata."""
+        hdu = data_section_of_fits_file
+        if hdu.get_exttype() != "BINARY_TBL":
+            raise self._load_error("HDU 1", "expected a binary table")
+        try:
+            header = hdu.read_header()
+            columns = hdu.get_colnames()
+            nrows = hdu.get_nrows()
+        except (OSError, ValueError) as exc:
+            raise self._load_error("HDU 1", f"could not read the binary table metadata ({exc})") from exc
 
-        try:  # TSYS
-            self.__tsys1 = header['TSYS1']
-            self.__tsys2 = header['TSYS2']
-        except KeyError:
-            self.__tsys1 = header['TSYS']
-            self.__tsys2 = header['TSYS']
-        self.tsys = np.mean([self.__tsys1, self.__tsys2])
+        for name in ("Pol 1", "Pol 2"):
+            if columns.count(name) != 1:
+                raise self._load_error(name, "expected exactly one polarization column")
+        if nrows <= 2 * EDGE_CHANNELS:
+            raise self._load_error("NAXIS2", f"{nrows} channels leave no data inside the zeroed edges")
 
-        # ADDITIONAL INFORMATIONS (should be mostly 0.0)
-        self.__dopp_vto = header['DOPP_VTO']
+        self.sourcename = self._header_value(header, "OBJECT", str)
+        self.v_lsr = self._header_value(header, "VSYS", (int, float))
+        self.__freqRang = self._header_value(header, "FRQ_RANG", (int, float))
+        self._rest_frequency_hz = self._header_value(header, "FREQ", (int, float))
+        self.__restFreq = self._rest_frequency_hz / 1000000.0
+        self.__dopp_vto = self._header_value(header, "DOPP_VTO", (int, float))
+        if self._rest_frequency_hz <= 0 or self.__restFreq == 0:
+            raise self._load_error("FREQ", "rest frequency must be positive")
+        if self.__freqRang <= 0:
+            raise self._load_error("FRQ_RANG", "bandwidth must be positive")
+        if abs(self.v_lsr + self.__dopp_vto) >= 299792.458:
+            raise self._load_error("VSYS/DOPP_VTO", "combined velocity must be below the speed of light")
 
-        # -- DATE AND TIME --
-        self.isotime = header['DATE-OBS']
-        t = Time(self.isotime, format='isot', scale='utc')
-        self.mjd = t.mjd
+        self.__epoch = self._header_value(header, "EQUINOX", (int, float))
+        self.__ra = self._header_value(header, "SRC_RA", (str, int, float))
+        self.__dec = self._header_value(header, "SRC_DEC", (str, int, float))
+        self.__azimuth_angle = self._header_value(header, "AZ", (int, float))
+        self.__zenital_distance = self._header_value(header, "Z", (int, float))
+        self.__molecule = self._header_value(header, "MOLECULE", str)
+        self._amplitude_unit = self._read_units(header, columns)
+        self._validate_polarization_grid(header)
 
-        del t  # to save memory
+        self.__tsys1 = self._read_temperature(header, "TSYS1")
+        self.__tsys2 = self._read_temperature(header, "TSYS2")
+        if np.isfinite(self.__tsys1) and np.isfinite(self.__tsys2):
+            self.tsys = np.mean([self.__tsys1, self.__tsys2])
+        else:
+            self.tsys = self._read_temperature(header, "TSYS")
 
-        # -- IV STOKES PARAMS --
+        self.isotime = self._header_value(header, "DATE-OBS", str)
+        try:
+            self.mjd = Time(self.isotime, format="isot", scale="utc").mjd
+        except ValueError as exc:
+            raise self._load_error("DATE-OBS", f"invalid UTC timestamp {self.isotime!r}") from exc
+        if not np.isfinite(self.mjd):
+            raise self._load_error("DATE-OBS", "UTC timestamp must yield a finite MJD")
+
+        try:
+            table = hdu.read()
+        except (OSError, ValueError, TypeError) as exc:
+            raise self._load_error("HDU 1", f"could not decode the polarization table ({exc})") from exc
+        self.lhc_tab, self.rhc_tab = self.__read_pol_data(table, nrows)
+
         self.i_tab, self.v_tab = self.__make_iv_tabs(self.lhc_tab, self.rhc_tab)
-        # -- RMS --
         self.rmsLhc = self.__calculate_rms(self.lhc_tab, [25, 300], [-300, -25])
         self.rmsRhc = self.__calculate_rms(self.rhc_tab, [25, 300], [-300, -25])
         self.rmsIhc = self.__calculate_rms(self.i_tab, [25, 300], [-300, -25])
         self.rmsVhc = self.__calculate_rms(self.v_tab, [25, 300], [-300, -25])
-        # -- doppler tracking --
         self.velocity_table = self.__generate_velocity_tab(self.v_lsr, self.__dopp_vto, self.__restFreq, self.__freqRang)
-
-        # -- coordinates --
-        self.__epoch = header["EQUINOX"]
-        self.__ra = header['SRC_RA']
-        self.__dec = header['SRC_DEC']
-        self.__azimuth_angle = header["AZ"]
-        self.__zenital_distance = header["Z"]
-
-        # -- molecule --
-        self.__molecule = header["MOLECULE"]
-
+        if not np.isfinite(self.velocity_table).all() or not (np.diff(self.velocity_table) > 0).all():
+            raise self._load_error("velocity grid", "header must define finite, strictly increasing channel velocities")
 
     def get_header_data(self) -> dict:
         """
@@ -177,21 +269,22 @@ class FitsSpectrum:
         rms = np.sqrt(suma)
         return rms
 
-    def __read_pol_data(self, header):
-        """
-        Reads polarization data from a .fits file header
-        Typically, Pol 1 decodes LHC and Pol 2 - RHC polarization
-        Edge 25 channels are zeroed to avoid spectral edge data overflow
-        :param header: a header with spectral data
-        :return: lhc and rhc tables
-        """
-        lhc_tab = np.asarray(header['Pol 1'])[::-1]
-        rhc_tab = np.asarray(header['Pol 2'])[::-1]
-        lhc_tab[0:25] = 0.0
-        lhc_tab[-25:] = 0.0
-        rhc_tab[0:25] = 0.0
-        rhc_tab[-25:] = 0.0
-        return lhc_tab, rhc_tab
+    def __read_pol_data(self, table, nrows):
+        polarizations = []
+        for name in ("Pol 1", "Pol 2"):
+            samples = np.asarray(table[name])
+            if samples.shape != (nrows,) or samples.dtype.kind not in "iuf":
+                raise self._load_error(name, f"expected {nrows} scalar real samples, got {samples.dtype} {samples.shape}")
+            finite = np.isfinite(samples)
+            if not finite.all():
+                row = int(np.flatnonzero(~finite)[0]) + 1
+                raise self._load_error(name, f"nonfinite sample at FITS row {row}")
+            polarizations.append(samples[::-1])
+
+        for samples in polarizations:
+            samples[:EDGE_CHANNELS] = 0.0
+            samples[-EDGE_CHANNELS:] = 0.0
+        return polarizations
 
     def __make_iv_tabs(self, lhc_tab: np.ndarray, rhc_tab: np.ndarray):
         """

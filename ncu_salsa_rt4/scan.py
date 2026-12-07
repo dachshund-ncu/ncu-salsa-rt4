@@ -8,15 +8,32 @@ This file is part of the NCU-SALSA-RT4 package
 
 from numpy import exp, int64, sin, cos, asarray, sqrt, mean, pi, radians, zeros, inf, complex128, linspace
 from numpy.fft import fft
-from math import copysign
+from math import copysign, isfinite
 from cmath import sqrt as math_sqrt
 from mpmath import nint
 from astropy.time import Time
 from astropy.coordinates import SkyCoord, FK5
 import astropy.units as u
-from sys import exit
 import numpy as np
 from datetime import datetime
+from os import fspath
+
+class ScanLoadError(ValueError):
+    """A raw scan could not be read or its input could not be parsed."""
+
+    def __init__(self, scan_name, field, reason, archive_name=None):
+        self.scan_name = fspath(scan_name)
+        self.archive_name = fspath(archive_name) if archive_name is not None else None
+        self.field = field
+        self.reason = reason
+        super().__init__(self.scan_name, self.field, self.reason, self.archive_name)
+
+    def __str__(self):
+        location = f"scan {self.scan_name!r}"
+        if self.archive_name is not None:
+            location = f"archive {self.archive_name!r}, {location}"
+        return f"{location}, {self.field}: {self.reason}"
+
 
 class Scan:
     def __init__(self, filename, onOFF=False):
@@ -44,201 +61,212 @@ class Scan:
         self.fname = filename
         self.read_header_and_data()
 
-    def read_header_and_data(self) -> None:
-        """
-        Reads data and metadata from singular scan file
-        :return: None
-        """
-        try:
-            fle = open(self.fname, "r+")
-            file_lines = fle.readlines()
-            fle.close()
-        except FileNotFoundError:
-            print("-----> File \"%s\" does not exist! Exiting..." % self.fname)
-            print("-----------------------------------------")
-            exit()
+    def _input_error(self, field, reason):
+        return ScanLoadError(getattr(self, "fname", "<unknown>"), field, reason)
 
-        # -- reading metadata block --
+    def read_header_and_data(self) -> None:
+        """Read a scan using a read-only handle scoped to the file read."""
+        try:
+            with open(self.fname, "r") as source:
+                file_lines = source.readlines()
+        except OSError as exc:
+            raise self._input_error("file", exc.strerror or str(exc)) from exc
+        except UnicodeError as exc:
+            raise self._input_error("encoding", str(exc)) from exc
+
         self.read_file_metadata(file_lines)
         self.read_data(file_lines[19:])
 
-    def read_data(self, a):
-        # -- deklarujemy kontenery dla konkretnych BBC --
-        self.auto = []
-        self.bbc1I = []
-        self.bbc2I = []
-        self.bbc3I = []
-        self.bbc4I = []
+    def read_data(self, lines):
         self.no_of_channels = 4097
-        # -- zapełniamy BBC --
-        for i in range(self.no_of_channels):
-            tmp = a[i].split()
-            self.bbc1I.append(float(tmp[1]))
-        for i in range(self.no_of_channels, 2 * self.no_of_channels):
-            tmp = a[i].split()
-            self.bbc2I.append(float(tmp[1]))
-        for i in range(2 * self.no_of_channels, 3 * self.no_of_channels):
-            tmp = a[i].split()
-            self.bbc3I.append(float(tmp[1]))
-        for i in range(3 * self.no_of_channels, 4 * self.no_of_channels):
-            tmp = a[i].split()
-            self.bbc4I.append(float(tmp[1]))
+        expected = 4 * self.no_of_channels
+        if len(lines) < expected:
+            bbc, sample = divmod(len(lines), self.no_of_channels)
+            raise self._input_error(
+                f"ACF BBC slot {bbc + 1}, sample {sample + 1}",
+                f"expected {expected} sample rows, got {len(lines)}",
+            )
 
-        # -- wycinamy kanał 1313 --
-        self.bbc4I[1312] = self.bbc4I[1311]
-        self.bbc4I[1313] = self.bbc4I[1311]
-        self.bbc4I[1314] = self.bbc4I[1311]
+        blocks = []
+        for bbc in range(4):
+            start = bbc * self.no_of_channels
+            samples = []
+            for index in range(start, start + self.no_of_channels):
+                columns = lines[index].split()
+                try:
+                    value = float(columns[1])
+                except (IndexError, ValueError) as exc:
+                    field = f"ACF BBC slot {bbc + 1}, sample {index - start + 1}"
+                    raise self._input_error(field, "expected a numeric sample in column 2") from exc
+                if not isfinite(value):
+                    field = f"ACF BBC slot {bbc + 1}, sample {index - start + 1}"
+                    raise self._input_error(field, "sample must be finite")
+                samples.append(value)
+            blocks.append(samples)
 
-        # -- agregujemy do jednej tablicy --
-        self.auto.append(self.bbc1I)
-        self.auto.append(self.bbc2I)
-        self.auto.append(self.bbc3I)
-        self.auto.append(self.bbc4I)
+        # A numeric record immediately following the ACF is another sample row.
+        # Keep accepting blank and opaque text trailers.
+        for line in lines[expected:]:
+            columns = line.split()
+            if not columns:
+                continue
+            if len(columns) >= 2:
+                try:
+                    float(columns[0])
+                    float(columns[1])
+                except ValueError:
+                    pass
+                else:
+                    raise self._input_error("ACF", f"expected exactly {expected} sample rows")
+            break
 
-        # -- zamieniamy na numpy array --
-        self.auto = asarray(self.auto)
-        # ----- Koniec czytania danych --
+        self.bbc1I, self.bbc2I, self.bbc3I, self.bbc4I = blocks
+        self.bbc4I[1312:1315] = [self.bbc4I[1311]] * 3
+        self.auto = asarray(blocks)
+
+    def _header_fields(self, lines, index, field, count, *, exact=False):
+        if index >= len(lines):
+            raise self._input_error(field, f"missing header line {index + 1}")
+        tokens = lines[index].split()
+        if not tokens or tokens[0] != field:
+            raise self._input_error(field, f"expected {field} at header line {index + 1}")
+        values = tokens[1:]
+        if len(values) < count or (exact and len(values) != count):
+            amount = "exactly" if exact else "at least"
+            raise self._input_error(field, f"expected {amount} {count} values, got {len(values)}")
+        return values
+
+    def _number(self, token, field, convert=float):
+        try:
+            value = convert(token)
+        except ValueError as exc:
+            raise self._input_error(field, f"invalid {convert.__name__} value {token!r}") from exc
+        if convert is float and not isfinite(value):
+            raise self._input_error(field, f"value must be finite, got {token!r}")
+        return value
+
+    def _range(self, value, low, high, field):
+        if not low <= value <= high:
+            raise self._input_error(field, f"expected {low} through {high}, got {value}")
 
     def read_file_metadata(self, file_lines: list[str]) -> None:
-        """
-        Reads metadata from scan file
-        :param file_lines: list of strings, represented line by line
-        :return: None
-        """
-        # -- source name --
-        self.sourcename = file_lines[0].split("\'")[1].strip()
-        self.INT = float((file_lines[0].split())[1])
+        """Read required positional metadata and validate values used by reduction."""
+        if len(file_lines) < 19:
+            raise self._input_error("header", f"expected 19 header lines, got {len(file_lines)}")
 
-        # -- coordinates: right ascension --
-        tmp = file_lines[1].split()
-        self.RA = float(tmp[1]) + float(tmp[2]) / 60.0 + float(tmp[3]) / 3600.0
-        self.rah = int(tmp[1])
-        self.ram = int(tmp[2])
-        self.ras = int(tmp[3])
+        integration, *_ = self._header_fields(file_lines, 0, "INT", 1)
+        source = file_lines[0].split("'")
+        if len(source) < 3 or not source[1].strip():
+            raise self._input_error("INT source name", "expected a nonempty single-quoted source name")
+        self.sourcename = source[1].strip()
+        self.INT = self._number(integration, "INT integration time")
 
-        # -- coordinates: declination --
-        if float(tmp[4]) > 0:
-            self.DEC = float(tmp[4]) + float(tmp[5]) / 60.0 + float(tmp[6]) / 3600.0
-        elif float(tmp[4]) == 0.0:
-            if tmp[4][0] == '-':
-                self.DEC = -1.0 * (-1.0 * float(tmp[4]) + float(tmp[5]) / 60.0 + float(tmp[6]) / 3600.0)
-            else:
-                self.DEC = float(tmp[4]) + float(tmp[5]) / 60.0 + float(tmp[6]) / 3600.0
+        ra_h, ra_m, ra_s, dec_d, dec_m, dec_s, epoch, *_ = self._header_fields(
+            file_lines, 1, "RADEC", 7,
+        )
+        self.rah = self._number(ra_h, "RADEC right ascension hours", int)
+        self.ram = self._number(ra_m, "RADEC right ascension minutes", int)
+        self.ras = self._number(ra_s, "RADEC right ascension seconds", int)
+        self._range(self.rah, 0, 23, "RADEC right ascension hours")
+        self._range(self.ram, 0, 59, "RADEC right ascension minutes")
+        self._range(self.ras, 0, 59, "RADEC right ascension seconds")
+        self.RA = float(self.rah) + self.ram / 60.0 + self.ras / 3600.0
+
+        self.decd = self._number(dec_d, "RADEC declination degrees", int)
+        self.decm = self._number(dec_m, "RADEC declination minutes", int)
+        self.decs = self._number(dec_s, "RADEC declination seconds", int)
+        self._range(self.decd, -90, 90, "RADEC declination degrees")
+        self._range(self.decm, 0, 59, "RADEC declination minutes")
+        self._range(self.decs, 0, 59, "RADEC declination seconds")
+        if abs(self.decd) == 90 and (self.decm or self.decs):
+            raise self._input_error("RADEC declination", "minutes and seconds must be zero at a pole")
+        if dec_d.startswith("-"):
+            self.DEC = -1.0 * (-1.0 * float(dec_d) + self.decm / 60.0 + self.decs / 3600.0)
         else:
-            self.DEC = -1.0 * (-1.0 * float(tmp[4]) + float(tmp[5]) / 60.0 + float(tmp[6]) / 3600.0)
-        self.decd = int(tmp[4])
-        self.decm = int(tmp[5])
-        self.decs = int(tmp[6])
+            self.DEC = float(dec_d) + self.decm / 60.0 + self.decs / 3600.0
+        self.epoch = self._number(epoch, "RADEC epoch")
 
-        # -- epoch --
-        self.epoch = float(tmp[7])
-
-        # -- coordinates: azimuth and elevation angles --
-        tmp = file_lines[2].split()
-        self.AZ = float(tmp[1])
-        self.EL = float(tmp[2])
+        az, el, *_ = self._header_fields(file_lines, 2, "AZEL", 2)
+        self.AZ = self._number(az, "AZEL azimuth")
+        self.EL = self._number(el, "AZEL elevation")
+        self._range(self.AZ, -360, 360, "AZEL azimuth")
+        self._range(self.EL, -90, 90, "AZEL elevation")
         self.azd = int(self.AZ)
         self.azm = int(60 * (self.AZ % 1))
         self.eld = int(self.EL)
         self.elm = int(60 * (self.EL % 1))
 
-        # -- time --
-        tmp = file_lines[4].split()
-        # UT
-        self.UTh = float(tmp[1])  # godzina UT
-        self.UTm = float(tmp[2])  # minuta UT
-        self.UTs = float(tmp[3])  # sekunda UT
-        # ST
-        self.STh = int(tmp[4])  # godzina ST
-        self.STm = int(tmp[5])  # minuta ST
-        self.STs = int(tmp[6])  # sekunda ST
-        # decimal year
-        tmp = file_lines[5].split()
-        self.lsec = float(tmp[1])  # sekunda linukskowa
-        self.dayn = float(tmp[2])  # dzień roku
-        self.year = float(tmp[7])  # rok
-        # search for month number - based on string
-        self.monthname = tmp[4]
+        self._read_timestamp(file_lines)
+        self._fill_frequency_tables(file_lines)
+
+    def _read_timestamp(self, file_lines):
+        ut_h, ut_m, ut_s, st_h, st_m, st_s, *_ = self._header_fields(file_lines, 4, "UTST", 6)
+        self.UTh = self._number(ut_h, "UTST UTC hours")
+        self.UTm = self._number(ut_m, "UTST UTC minutes")
+        self.UTs = self._number(ut_s, "UTST UTC seconds")
+        self.STh = self._number(st_h, "UTST sidereal hours", int)
+        self.STm = self._number(st_m, "UTST sidereal minutes", int)
+        self.STs = self._number(st_s, "UTST sidereal seconds", int)
+
+        for value, high, field in (
+            (self.UTh, 23, "UTST UTC hours"), (self.UTm, 59, "UTST UTC minutes"),
+            (self.STh, 23, "UTST sidereal hours"), (self.STm, 59, "UTST sidereal minutes"),
+            (self.STs, 59, "UTST sidereal seconds"),
+        ):
+            self._range(value, 0, high, field)
+            if value != int(value):
+                raise self._input_error(field, f"expected a whole number, got {value}")
+        if not 0 <= self.UTs < 60:
+            raise self._input_error("UTST UTC seconds", f"expected 0 up to 60 (exclusive), got {self.UTs}")
+
+        second, day_of_year, _, month, day, _, year, *_ = self._header_fields(file_lines, 5, "DATE", 7)
+        self.lsec = self._number(second, "DATE Unix seconds")
+        self.dayn = self._number(day_of_year, "DATE day of year")
+        self.year = self._number(year, "DATE year")
+        self.day = self._number(day, "DATE day")
+        self.monthname = month
         self.monthtab = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-        self.month = float(self.monthtab.index(self.monthname)) + 1
-        self.day = float(tmp[5])
+        if month not in self.monthtab:
+            raise self._input_error("DATE month", f"unknown month {month!r}")
+        self.month = float(self.monthtab.index(month)) + 1
+        for value, low, high, field in (
+            (self.year, 1, 9999, "DATE year"), (self.day, 1, 31, "DATE day"),
+        ):
+            self._range(value, low, high, field)
+            if value != int(value):
+                raise self._input_error(field, f"expected a whole number, got {value}")
 
-        # -- rest of date - adjust date format to match ISO 8601 standard --
-        self.isotime = self._format_time_to_iso_8601_new()
+        try:
+            self.isotime = self._format_time_to_iso_8601_new()
+        except ValueError as exc:
+            raise self._input_error("DATE calendar date", str(exc)) from exc
 
-        # -- calculate time using astropy time --
         self.time_of_observation = Time(self.isotime, format="isot", scale="utc")
         self.decimalyear = self.time_of_observation.decimalyear
         self.jd = self.time_of_observation.jd
         self.mjd = self.time_of_observation.mjd
-
-        # -- create << datestring >> for saving in file --
         self.datestring = self._create_datestring()
 
-        # -- frequencies --
-        self.freq = []
-        self.freqa = []
-        self.rest = []
-        self.bbcfr = []
-        self.bbcnr = []
-        self.polnames = []
-        self.bw = []
-        self.vlsr = []
-        self.lo = []
-        self.tsys = []
-        self._fill_frequency_tables(file_lines)
-
     def _fill_frequency_tables(self, file_lines: list[str]) -> None:
-        tmp = file_lines[6].split()
-        for i in range(len(tmp) - 1):
-            self.freq.append(float(tmp[i + 1]))
-
-        tmp = file_lines[7].split()
-        for i in range(len(tmp) - 1):
-            self.freqa.append(float(tmp[i + 1]))
-
-        tmp = file_lines[8].split()
-        for i in range(len(tmp) - 1):
-            self.rest.append(float(tmp[i + 1]))
-
-        tmp = file_lines[9].split()
-        for i in range(len(tmp) - 1):
-            self.bbcfr.append(float(tmp[i + 1]))
-
-        tmp = file_lines[10].split()
-        for i in range(len(tmp) - 1):
-            self.bbcnr.append(int(tmp[i + 1]))
-
-        tmp = file_lines[11].split()
-        for i in range(len(tmp) - 1):
-            self.bw.append(float(tmp[i + 1]))
-
-        tmp = file_lines[12].split()
-        for i in range(len(tmp) - 1):
-            self.polnames.append(tmp[i + 1])
-
-        tmp = file_lines[13].split()
-        for i in range(len(tmp) - 1):
-            self.vlsr.append(float(tmp[i + 1]))
-
-        tmp = file_lines[14].split()
-        for i in range(len(tmp) - 1):
-            self.lo.append(float(tmp[i + 1]))
-
-        tmp = file_lines[15].split()
-        for i in range(len(tmp) - 1):
-            self.tsys.append(float(tmp[i + 1]))
-
-        self.freq = asarray(self.freq)
-        self.freqa = asarray(self.freqa)
-        self.rest = asarray(self.rest)
-        self.bbcfr = asarray(self.bbcfr)
-        self.bbcnr = asarray(self.bbcnr)
-        self.polnames = asarray(self.polnames)
-        self.bw = asarray(self.bw)
-        self.vlsr = asarray(self.vlsr)
-        self.lo = asarray(self.lo)
-        self.tsys = asarray(self.tsys)
+        tables = (
+            ("FREQ", "freq", float), ("FREQA", "freqa", float), ("REST", "rest", float),
+            ("BBCFR", "bbcfr", float), ("BBC", "bbcnr", int), ("BW", "bw", float),
+            ("POL", "polnames", str), ("VLSR", "vlsr", float), ("LO", "lo", float),
+            ("TSYS", "tsys", float),
+        )
+        for index, (field, attribute, convert) in enumerate(tables, start=6):
+            tokens = self._header_fields(file_lines, index, field, 4, exact=True)
+            if convert is str:
+                values = tokens
+            else:
+                values = []
+                for slot, token in enumerate(tokens, start=1):
+                    label = f"{field} BBC slot {slot}"
+                    value = self._number(token, label, convert)
+                    if field in ("REST", "BW") and value == 0:
+                        raise self._input_error(label, "must be nonzero for Doppler tuning")
+                    values.append(value)
+            setattr(self, attribute, asarray(values))
 
     def _create_datestring(self) -> str:
         """

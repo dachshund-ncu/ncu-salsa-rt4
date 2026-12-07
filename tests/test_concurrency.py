@@ -15,6 +15,7 @@ from benchmarks import concurrency_cases as cases
 from benchmarks.concurrency import initialize
 from benchmarks.run import NATIVE_THREADS
 from .regression.environment import load_manifest, reference_astronomy
+from .test_input_validation import make_archive
 
 
 @pytest.fixture(scope="module")
@@ -166,9 +167,12 @@ def _process_load(plan, invalid=None):
     return os.getpid(), cases.checksum(fields)
 
 
-def test_spawned_worker_accepts_next_request_after_archive_failure(tmp_path, monkeypatch):
+def test_spawned_worker_accepts_next_request_after_raw_load_failure(tmp_path, monkeypatch):
+    from ncu_salsa_rt4 import ScanLoadError
+
     invalid = tmp_path / "incomplete.tar.bz2"
     invalid.write_bytes(b"synthetic incomplete archive")
+    malformed = make_archive(tmp_path / "bad-scans.tar.bz2", [("one", b""), ("two", b"")])
     work = tmp_path / "uploads"
     work.mkdir()
     with cases.prepared_cache(tmp_path / "prepared", ("astronomy",)) as plan:
@@ -185,5 +189,10 @@ def test_spawned_worker_accepts_next_request_after_archive_failure(tmp_path, mon
             first = pool.submit(_process_load, plan).result(timeout=60)
             with pytest.raises(tarfile.ReadError):
                 pool.submit(_process_load, plan, str(invalid)).result(timeout=30)
+            assert pool.submit(_process_load, plan).result(timeout=60) == first
+            with pytest.raises(ScanLoadError, match="bad-scans.tar.bz2.*one.*header") as failure:
+                pool.submit(_process_load, plan, str(malformed)).result(timeout=30)
+            assert failure.value.scan_name == "one"
+            assert list(work.iterdir()) == []
             assert pool.submit(_process_load, plan).result(timeout=60) == first
     assert not list(work.iterdir())

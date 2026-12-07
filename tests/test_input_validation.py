@@ -150,12 +150,14 @@ def replace_field(lines, row, field, value):
     lines[row] = " ".join(fields)
 
 
-@pytest.mark.parametrize(("damage", "expected"), [
-    ("empty", IndexError), ("short_header", IndexError), ("bad_number", ValueError),
-    ("short_acf", IndexError), ("empty_acf_value", IndexError), ("bad_acf_value", ValueError),
-    ("bad_month", ValueError), ("bad_day", ValueError), ("bad_time", ValueError),
+@pytest.mark.parametrize(("damage", "field"), [
+    ("empty", "header"), ("short_header", "header"), ("bad_number", "REST BBC slot 1"),
+    ("short_acf", "ACF BBC slot 4, sample 4097"), ("empty_acf_value", "ACF BBC slot 1, sample 2"),
+    ("bad_acf_value", "ACF BBC slot 1, sample 2"), ("bad_month", "DATE month"),
+    ("bad_day", "DATE calendar date"), ("bad_time", "UTST UTC hours"),
 ])
-def test_raw_parser_rejects_malformed_positional_input(raw_lines, damage, expected, tmp_path):
+def test_raw_parser_rejects_malformed_positional_input(raw_lines, damage, field, tmp_path):
+    from ncu_salsa_rt4 import ScanLoadError
     from ncu_salsa_rt4.scan import Scan
 
     if damage == "empty":
@@ -167,94 +169,158 @@ def test_raw_parser_rejects_malformed_positional_input(raw_lines, damage, expect
     elif damage == "empty_acf_value":
         raw_lines[20] = "1"
     else:
-        row, field, value = {
+        row, column, value = {
             "bad_number": (8, 1, "bad"),
             "bad_acf_value": (20, 1, "bad"),
             "bad_month": (5, 4, "Unknown"),
             "bad_day": (5, 5, "30"),
             "bad_time": (4, 1, "24"),
         }[damage]
-        replace_field(raw_lines, row, field, value)
+        replace_field(raw_lines, row, column, value)
     path = tmp_path / "scan.dat"
     path.write_text("\n".join(raw_lines) + ("\n" if raw_lines else ""))
-    with pytest.raises(expected):
-        Scan(str(path))
+    with pytest.raises(ScanLoadError, match="scan.dat") as failure:
+        Scan(path)
+    assert failure.value.field == field
+    assert failure.value.archive_name is None
 
 
-@pytest.mark.parametrize("damage", ["coordinates", "bbc_metadata", "acf_values", "acf_layout"])
-def test_raw_parser_accepts_unchecked_layout_and_values(damage, raw_lines, tmp_path):
+@pytest.mark.parametrize(("row", "column", "value", "field"), [
+    (1, 1, "25", "RADEC right ascension hours"),
+    (1, 2, "60", "RADEC right ascension minutes"),
+    (1, 3, "-1", "RADEC right ascension seconds"),
+    (1, 4, "91", "RADEC declination degrees"),
+    (1, 5, "65", "RADEC declination minutes"),
+    (1, 6, "-1", "RADEC declination seconds"),
+    (2, 1, "361", "AZEL azimuth"),
+    (2, 2, "-91", "AZEL elevation"),
+    (4, 1, "-0.5", "UTST UTC hours"),
+    (4, 2, "1.5", "UTST UTC minutes"),
+    (4, 3, "60", "UTST UTC seconds"),
+    (4, 5, "60", "UTST sidereal minutes"),
+    (5, 5, "12.5", "DATE day"),
+    (9, 1, "inf", "BBCFR BBC slot 1"),
+    (11, 3, "0", "BW BBC slot 3"),
+    (15, 2, "-inf", "TSYS BBC slot 2"),
+    (20, 1, "nan", "ACF BBC slot 1, sample 2"),
+    (21, 1, "inf", "ACF BBC slot 1, sample 3"),
+])
+def test_raw_parser_reports_the_invalid_value(raw_lines, row, column, value, field, tmp_path):
+    from ncu_salsa_rt4 import ScanLoadError
     from ncu_salsa_rt4.scan import Scan
 
-    if damage == "coordinates":
-        replace_field(raw_lines, 1, 1, "25")
-        replace_field(raw_lines, 1, 5, "65")
-        replace_field(raw_lines, 1, 4, "91")
-    elif damage == "bbc_metadata":
-        raw_lines[10] = "BBC 1 1 1"
-        raw_lines[12] = "POL A"
-    elif damage == "acf_values":
-        raw_lines[20] = "1 nan"
-        raw_lines[21] = "2 inf"
-    else:
-        replace_field(raw_lines, 20, 0, "9876")
-        raw_lines.append("extra ACF row")
+    replace_field(raw_lines, row, column, value)
+    path = tmp_path / "scan.dat"
+    path.write_text("\n".join(raw_lines))
+    with pytest.raises(ScanLoadError) as failure:
+        Scan(path)
+    assert failure.value.field == field
+
+
+@pytest.mark.parametrize(("row", "line", "field"), [
+    (0, "INT 31.0 source", "INT source name"),
+    (1, "", "RADEC"),
+    (10, "BBC 1 1 1", "BBC"),
+    (12, "POL A", "POL"),
+    (15, "TSYS 20 21 22 23 24", "TSYS"),
+])
+def test_raw_parser_requires_header_fields_and_four_bbc_slots(raw_lines, row, line, field, tmp_path):
+    from ncu_salsa_rt4 import ScanLoadError
+    from ncu_salsa_rt4.scan import Scan
+
+    raw_lines[row] = line
+    path = tmp_path / "scan.dat"
+    path.write_text("\n".join(raw_lines))
+    with pytest.raises(ScanLoadError) as failure:
+        Scan(path)
+    assert failure.value.field == field
+
+
+def test_raw_parser_preserves_lag_label_and_opaque_trailer_compatibility(raw_lines, tmp_path):
+    from ncu_salsa_rt4.scan import Scan
+
+    replace_field(raw_lines, 20, 0, "9876")
+    raw_lines.append("opaque instrument trailer")
     path = tmp_path / "scan.dat"
     path.write_text("\n".join(raw_lines) + "\n")
-    try:
-        scan = Scan(str(path))
-    except ValueError:
-        return
+    scan = Scan(path)
     assert scan.auto.shape == (4, 4097)
-    if damage == "coordinates":
-        assert scan.RA > 24 and scan.DEC > 90 and scan.decm == 65
-        pytest.xfail("Raw parser accepts out-of-range sexagesimal coordinates")
-    if damage == "bbc_metadata":
-        assert scan.bbcnr.tolist() == [1, 1, 1] and scan.polnames.tolist() == ["A"]
-        pytest.xfail("Raw parser accepts inconsistent BBC metadata lengths")
-    if damage == "acf_values":
-        assert np.isnan(scan.auto[0, 1]) and np.isposinf(scan.auto[0, 2])
-        pytest.xfail("Raw parser accepts nonfinite ACF samples")
     assert scan.auto[0, 1] == float(raw_lines[20].split()[1])
-    # First-column semantics and permitted trailers require instrument documentation.
 
 
-def test_raw_invalid_declination_fails_during_observation_setup(raw_lines, tmp_path):
-    from ncu_salsa_rt4 import ScanSet
+def test_raw_parser_preserves_fractional_utc_and_temperature_fallback_input(raw_lines, tmp_path):
+    from ncu_salsa_rt4.scan import Scan
+
+    replace_field(raw_lines, 4, 3, "39.1234569")
+    raw_lines[15] = "TSYS 20 0 -7 23"
+    path = tmp_path / "scan.dat"
+    path.write_text("\n".join(raw_lines))
+    scan = Scan(path)
+    assert scan.isotime.endswith("39.123456")
+    np.testing.assert_array_equal(scan.tsys, [20, 0, -7, 23])
+    scan.scale_tsys_to_mK()
+    np.testing.assert_array_equal(scan.tsys, [20_000, 0, 1_000_000, 23_000])
+
+
+def test_raw_parser_rejects_surplus_acf_record(raw_lines, tmp_path):
+    from ncu_salsa_rt4 import ScanLoadError
+    from ncu_salsa_rt4.scan import Scan
+
+    path = tmp_path / "scan.dat"
+    path.write_text("\n".join([*raw_lines, "16388 1.0"]))
+    with pytest.raises(ScanLoadError, match="ACF.*exactly 16388"):
+        Scan(path)
+
+
+def test_raw_parser_reports_bad_text_encoding(tmp_path):
+    from ncu_salsa_rt4 import ScanLoadError
+    from ncu_salsa_rt4.scan import Scan
+
+    path = tmp_path / "scan.dat"
+    path.write_bytes(b"INT \xff")
+    with pytest.raises(ScanLoadError, match="scan.dat.*encoding"):
+        Scan(path)
+
+
+def test_raw_invalid_declination_reports_archive_member_and_field(raw_lines, tmp_path):
+    from ncu_salsa_rt4 import ScanLoadError, ScanSet
 
     replace_field(raw_lines, 1, 4, "91")
     body = "\n".join(raw_lines).encode()
-    archive = make_archive(tmp_path / "input.tar.bz2", [("one", body), ("two", body)])
-    with pytest.raises(ValueError, match="Latitude angle"):
-        ScanSet(str(archive))
+    archive = make_archive(tmp_path / "input.tar.bz2", [("nested/one", body), ("two", body)])
+    with pytest.raises(ScanLoadError, match="input.tar.bz2.*nested/one.*declination") as failure:
+        ScanSet(archive)
+    assert failure.value.archive_name == str(archive)
+    assert failure.value.scan_name == str(Path("nested/one"))
 
 
-@pytest.mark.parametrize("damage", ["incompatible_pair", "nonfinite_tsys"])
-def test_raw_reduction_does_not_validate_input_semantics(damage, raw_lines, tmp_path):
+def test_raw_reduction_rejects_nonfinite_tsys(raw_lines, tmp_path):
+    from ncu_salsa_rt4 import ScanLoadError, ScanSet
+
+    first = "\n".join(raw_lines).encode()
+    replace_field(raw_lines, 15, 1, "nan")
+    second = "\n".join(raw_lines).encode()
+    archive = make_archive(tmp_path / "input.tar.bz2", [("first", first), ("second", second)])
+    with pytest.raises(ScanLoadError, match="input.tar.bz2.*second.*TSYS BBC slot 1"):
+        ScanSet(archive)
+
+
+def test_raw_reduction_does_not_validate_pair_semantics(raw_lines, tmp_path):
     from ncu_salsa_rt4 import ScanSet
 
     first = "\n".join(raw_lines).encode()
-    if damage == "incompatible_pair":
-        raw_lines[0] = "INT 31.0 'other_source'"
-        raw_lines[10] = "BBC 4 3 2 1"
-        replace_field(raw_lines, 8, 1, "6035.092")
-        replace_field(raw_lines, 11, 1, "8.0")
-    else:
-        replace_field(raw_lines, 15, 1, "nan")
+    raw_lines[0] = "INT 31.0 'other_source'"
+    raw_lines[10] = "BBC 4 3 2 1"
+    replace_field(raw_lines, 8, 1, "6035.092")
+    replace_field(raw_lines, 11, 1, "8.0")
     second = "\n".join(raw_lines).encode()
     archive = make_archive(tmp_path / "input.tar.bz2", [
-        ("left/G32P74_0001.DAT", first),
-        ("right/" + ("G32P74_0001.DAT" if damage == "incompatible_pair" else "G32P74_0002.DAT"), second),
+        ("left/G32P74_0001.DAT", first), ("right/G32P74_0001.DAT", second),
     ])
-    try:
-        with np.errstate(divide="ignore", invalid="ignore"):
-            observation = ScanSet(str(archive))
-    except ValueError:
-        return
+    with np.errstate(divide="ignore", invalid="ignore"):
+        observation = ScanSet(archive)
     a, b = observation.scans
     pair = observation.mergedScans[0]
-    if damage == "nonfinite_tsys":
-        assert np.isnan(b.spectr_bbc_final[0]).all() and np.isnan(pair.pols[0]).all()
-        pytest.xfail("A nonfinite Tsys silently invalidates one BBC in both the scan and the merged pair")
     assert Path(a.fname).name == Path(b.fname).name
     assert a.sourcename != b.sourcename and a.mjd == b.mjd
     assert a.bbcnr.tolist() != b.bbcnr.tolist() and a.rest[0] != b.rest[0] and a.bw[0] != b.bw[0]
@@ -479,7 +545,7 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
 
 
 def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(raw_lines, tmp_path, monkeypatch):
-    from ncu_salsa_rt4 import FitsCube, FitsSpectrum, ScanSet
+    from ncu_salsa_rt4 import FitsCube, FitsSpectrum, ScanLoadError, ScanSet
     from ncu_salsa_rt4.scan import Scan
 
     scratch = tmp_path / "scratch"
@@ -493,17 +559,20 @@ def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(r
         try:
             load()
         except error as exc:
-            trace = exc.__traceback__
-            while trace is not None:
-                obj = trace.tb_frame.f_locals.get("self")
-                if isinstance(obj, class_to_track):
-                    return exc, weakref.ref(obj)
-                trace = trace.tb_next
+            cause = exc
+            while cause is not None:
+                trace = cause.__traceback__
+                while trace is not None:
+                    obj = trace.tb_frame.f_locals.get("self")
+                    if isinstance(obj, class_to_track):
+                        return exc, weakref.ref(obj)
+                    trace = trace.tb_next
+                cause = cause.__cause__
         pytest.fail("No failed constructor frame was captured")
 
     gc.collect()
     before = process_metrics()
-    error, raw_ref = retain_failure(lambda: ScanSet(str(failed)), IndexError, Scan)
+    error, raw_ref = retain_failure(lambda: ScanSet(str(failed)), ScanLoadError, Scan)
     assert raw_ref() is not None
     assert not list(scratch.iterdir())
     raw_held = process_metrics()
@@ -545,7 +614,7 @@ def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(r
               f"FDs={metrics['fd_count']}")
 
 
-def test_missing_scan_can_exit_process_successfully(tmp_path):
+def test_missing_scan_raises_recoverably_in_child_process(tmp_path):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     missing = tmp_path / "missing.dat"
@@ -555,16 +624,19 @@ import tempfile
 from pathlib import Path
 from benchmarks.run import block_network
 sys.addaudithook(block_network)
+from ncu_salsa_rt4 import ScanLoadError
 from ncu_salsa_rt4.scan import Scan
 
 try:
     with tempfile.TemporaryDirectory(prefix="salsa-phase6-exit-") as directory:
         print("scratch-created", flush=True)
         Scan(sys.argv[1])
-except FileNotFoundError:
+except ScanLoadError as exc:
+    assert isinstance(exc.__cause__, FileNotFoundError)
+    assert exc.field == "file" and exc.scan_name == sys.argv[1]
     print("recoverable-load-failure", flush=True)
 else:
-    print("continued-after-call", flush=True)
+    raise AssertionError("missing scan loaded")
 """
     with prepared_cache(tmp_path / "resources", raw_cases=()) as plan:
         root = Path(plan["root"])
@@ -582,10 +654,7 @@ else:
         )
     assert result.returncode == 0, result.stderr
     assert "scratch-created" in result.stdout and not list(scratch.iterdir()), result.stdout
-    if "recoverable-load-failure" in result.stdout:
-        return
-    assert "does not exist" in result.stdout and "continued-after-call" not in result.stdout
-    pytest.xfail("Missing scan raises uncaught SystemExit(None), ending the child with status 0")
+    assert "recoverable-load-failure" in result.stdout, result.stdout
 
 
 def json_observation(value):
@@ -671,10 +740,7 @@ def test_read_only_raw_scan_but_read_only_archive_and_fits_are_readable(raw_line
         pytest.skip("This identity can write to mode 0444 inputs")
     assert len(extract(archive, tmp_path / "output")) == 2
     assert FitsSpectrum(str(fits_path)).i_tab.size == 2048
-    try:
-        Scan(str(path))
-    except PermissionError:
-        pytest.xfail("The raw scan parser unnecessarily opens its input in read-write mode")
+    assert Scan(path).auto.shape == (4, 4097)
 
 
 def test_unwritable_scratch_and_output_fail_recoverably(tmp_path, monkeypatch):

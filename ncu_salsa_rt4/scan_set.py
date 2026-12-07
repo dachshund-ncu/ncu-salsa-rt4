@@ -16,7 +16,7 @@ from astropy.coordinates import SkyCoord, FK5
 from astropy.time import Time
 
 from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_archive
-from .scan import Scan
+from .scan import Scan, ScanLoadError
 from .scan_merged import MergedScan
 
 
@@ -49,9 +49,13 @@ class ScanSet:
                 archive_filename, tmp_dir
             )
 
-            self.scans = self.read_scans_from_filenames(
-                scan_filenames
-            )
+            try:
+                self.scans = self.read_scans_from_filenames(scan_filenames)
+            except ScanLoadError as exc:
+                raise ScanLoadError(
+                    os.path.relpath(exc.scan_name, tmp_dir), exc.field, exc.reason,
+                    archive_name=archive_filename,
+                ) from exc
 
             self.__make_initial_settings()
             self.__process_data()
