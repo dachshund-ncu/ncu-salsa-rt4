@@ -596,8 +596,7 @@ def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(r
     error, fits_ref = retain_failure(
         lambda: FitsCube(str(tmp_path), [prior, bad_file]), FitsLoadError, FitsSpectrum,
     )
-    paths = list(scratch.iterdir())
-    assert len(paths) == 1 and fits_ref() is not None
+    assert not list(scratch.iterdir()) and fits_ref() is not None
     assert not upload.closed and upload.tell() == len(upload.getvalue())
     assert not prior.closed and prior.tell() == len(prior.getvalue())
     fits_held = process_metrics()
@@ -605,8 +604,7 @@ def test_failed_raw_and_fits_loads_release_resources_and_next_requests_succeed(r
     gc.collect()
     released = process_metrics()
     assert raw_ref() is None and fits_ref() is None and not list(scratch.iterdir())
-    assert raw_held["fd_count"] == released["fd_count"] == before["fd_count"]
-    assert fits_held["fd_count"] == before["fd_count"] + 1
+    assert raw_held["fd_count"] == fits_held["fd_count"] == released["fd_count"] == before["fd_count"]
 
     with np.errstate(divide="ignore", invalid="ignore"):
         observation = ScanSet(str(valid))

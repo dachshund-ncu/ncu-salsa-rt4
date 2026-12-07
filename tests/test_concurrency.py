@@ -1,9 +1,9 @@
 """Isolation checks for independent requests using the frozen astronomy inputs."""
 
-import gc
 import multiprocessing
 import os
 import tarfile
+import tempfile
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Lock
@@ -96,14 +96,16 @@ def test_overlapping_raw_requests_have_independent_outputs_and_storage(request_p
             job.result(timeout=30)
 
 
-def test_concurrent_fits_upload_and_matrix_isolation(request_plan):
+def test_concurrent_fits_upload_and_matrix_isolation(request_plan, tmp_path, monkeypatch):
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     with ThreadPoolExecutor(max_workers=2) as pool:
         jobs = [pool.submit(cases.fits_collection, request_plan) for _ in range(2)]
         left, right = [job.result(timeout=30) for job in jobs]
     for item in (left, right):
         cases.verify_golden("fits", cases.payload(request_plan, "fits", item))
     temporary = [Path(path) for item in (left, right) for path in cases.temporary_paths("fits", item)]
-    assert len(set(temporary)) == 26 and all(path.is_file() for path in temporary)
+    assert len(set(temporary)) == 26 and all(not path.exists() for path in temporary)
+    assert list(tmp_path.iterdir()) == []
     for a, b in zip(left.spectra, right.spectra, strict=True):
         assert a is not b
         for field in ("i_tab", "lhc_tab", "rhc_tab", "v_tab", "velocity_table"):
@@ -127,9 +129,7 @@ def test_concurrent_fits_upload_and_matrix_isolation(request_plan):
                      for item, channel, marker in ((left, 500, -101), (right, 501, -202))]
         for job in mutations:
             job.result(timeout=30)
-    del left, right, jobs, a, b, item
-    gc.collect()
-    assert all(not path.exists() for path in temporary)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_threaded_failure_cleans_its_directory_and_pool_accepts_more_requests(request_plan, tmp_path, monkeypatch):

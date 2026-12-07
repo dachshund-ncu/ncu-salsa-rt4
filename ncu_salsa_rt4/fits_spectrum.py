@@ -8,6 +8,8 @@ import numpy as np
 from astropy.time import Time
 import pandas as pd
 import copy
+from contextlib import ExitStack
+from shutil import copyfileobj
 from typing import BinaryIO, Any
 from werkzeug.datastructures import FileStorage
 import tempfile
@@ -31,8 +33,23 @@ class FitsSpectrum:
         initializes the class instance
         """
         self.fits_original_fname = self._get_original_filename(fits_input)
-        self.fits_input: str = self._preprocess_input(fits_input)
-        self.read_data_from_header(self.__read_data_header(self.fits_input))
+        if isinstance(fits_input, str):
+            self.fits_input = fits_input
+            self._read_fits_file(self.fits_input)
+        else:
+            stream = getattr(fits_input, "stream", fits_input)
+            if not hasattr(stream, "read"):
+                raise TypeError(f"Provided data type ({type(stream)}) is not supported!")
+            stream.seek(0)
+            target = tempfile.NamedTemporaryFile(delete=False, suffix=".fits")
+            filename = self.fits_input = target.name
+            try:
+                # Close the writer before reopening by filename, including on Windows.
+                with target:
+                    copyfileobj(stream, target)
+                self._read_fits_file(filename)
+            finally:
+                os.unlink(filename)
 
     def _get_original_filename(self, fits_input: str | BinaryIO | FileStorage) -> str:
         if hasattr(fits_input, "filename") and fits_input.filename:
@@ -45,30 +62,16 @@ class FitsSpectrum:
             fits_file_name = "spectrum.fits"
         return fits_file_name
 
-    def _preprocess_input(self, fits_input: str | BinaryIO | FileStorage) -> str:
-        if isinstance(fits_input, str):
-            return fits_input
-        # -- handle data stream file (create temporary file) --
-        if hasattr(fits_input, "stream"):
-            fits_input = fits_input.stream
-        if hasattr(fits_input, "read"):
-            fits_input.seek(0)
-            self._tmp_file = tempfile.NamedTemporaryFile(delete=True, suffix=".fits")
-            self._tmp_file.write(fits_input.read())
-            self._tmp_file.flush()
-            fits_path = self._tmp_file.name
-        else:
-            raise TypeError(f"Provided data type ({type(fits_input)}) is not supported!")
-        return fits_path
-
     def _load_error(self, field, reason):
         return FitsLoadError(f"FITS {self.fits_original_fname!r}, {field}: {reason}")
 
-    def __read_data_header(self, filename: str) -> Any:
-        try:
-            return fits.FITS(filename)[1]
-        except (OSError, IndexError, ValueError) as exc:
-            raise self._load_error("HDU 1", f"could not open the spectrum extension ({exc})") from exc
+    def _read_fits_file(self, filename: str) -> None:
+        with ExitStack() as stack:
+            try:
+                hdu = stack.enter_context(fits.FITS(filename))[1]
+            except (OSError, IndexError, ValueError) as exc:
+                raise self._load_error("HDU 1", f"could not open the spectrum extension ({exc})") from exc
+            self.read_data_from_header(hdu)
 
     def _header_value(self, header, key, kinds):
         if key not in header:
@@ -313,22 +316,15 @@ class FitsSpectrum:
         return np.asarray([self.mjd, i_integrated, v_integrated, lhc_integrated, rhc_integrated])
 
     def make_slice(self, indices: np.ndarray):
-        """
-        Returns the slice of a spectrum
-        """
-        new_slice = copy.deepcopy(self)
-        # slice the arrays
-        new_slice.i_tab = new_slice.i_tab[indices]
-        new_slice.v_tab = new_slice.v_tab[indices]
-        new_slice.lhc_tab = new_slice.lhc_tab[indices]
-        new_slice.rhc_tab = new_slice.rhc_tab[indices]
-        new_slice.velocity_table = new_slice.velocity_table[indices]
+        """Return independently writable channels with the original observation metadata."""
+        new_slice = copy.copy(self)
+        for field in ("velocity_table", "i_tab", "v_tab", "lhc_tab", "rhc_tab"):
+            selected = np.atleast_1d(getattr(self, field)[indices])
+            if selected.ndim != 1:
+                raise ValueError("A spectrum slice must select a one-dimensional channel array")
+            setattr(new_slice, field, selected.copy())
         return new_slice
 
     def __str__(self):
         return repr(self.mjd)
-
-    def __del__(self):
-        if getattr(self, "_tmp_file", None) is not None:
-            self._tmp_file.close()
 

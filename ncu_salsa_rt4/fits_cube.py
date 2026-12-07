@@ -1,3 +1,4 @@
+from copy import copy
 from sys import flags
 from typing import Literal, BinaryIO, Any
 import warnings
@@ -100,7 +101,7 @@ class FitsCube:
             return
         reference = self.spectra[0]
         shape = reference.velocity_table.shape
-        if len(shape) != 1 or not shape[0]:
+        if len(shape) != 1:
             raise SpectralGridError(f"{operation}: {reference.fits_original_fname!r} has an invalid velocity array")
 
         counts = {}
@@ -134,7 +135,7 @@ class FitsCube:
                 record("channel counts", f"{name} has {velocity.size} channels vs {shape[0]} in the reference")
             elif not np.isfinite(velocity).all() or not (np.diff(velocity) > 0).all():
                 record("velocity grids", f"{name} has a nonfinite or unordered velocity grid")
-            else:
+            elif velocity.size:
                 delta = np.max(np.abs(velocity - reference.velocity_table))
                 if delta > VELOCITY_TOLERANCE_KMS:
                     record("velocity grids", f"{name}, maximum offset {delta:.6g} km/s")
@@ -181,7 +182,7 @@ class FitsCube:
         returns the 2D container, containing data from the loaded spectra
         """
         if len(self.spectra) == 0:
-            return np.ndarray([])
+            return np.empty((0, 0))
         field = {"V": "v_tab", "LHC": "lhc_tab", "RHC": "rhc_tab"}.get(pol, "i_tab")
         self._check_channel_compatibility("spectral matrix", (field,))
         z_array = np.empty((len(getattr(self.spectra[0], field)), len(self.spectra)))
@@ -211,6 +212,9 @@ class FitsCube:
         """
         Returns the mean spectrum as a data frame
         """
+        columns = ["Velocity", "I", "V", "LHC", "RHC"]
+        if not self.spectra:
+            return pd.DataFrame(np.empty((0, len(columns))), columns=columns)
         self._check_channel_compatibility("mean spectrum")
         velocity = self.get_vel_array()
         i_mean = np.mean(np.asarray([sp.i_tab for sp in self.spectra]), axis=0)
@@ -225,7 +229,7 @@ class FitsCube:
                     v_mean,
                     lhc_mean,
                     rhc_mean)),
-            columns=["Velocity", "I", "V", "LHC", "RHC"])
+            columns=columns)
 
     def get_integrated_flux_density(
             self,
@@ -235,7 +239,7 @@ class FitsCube:
         """
         Returns the integrated flux density for whole time series
         """
-        array = np.asarray([sp.get_integrated_flux_density(min_chan, max_chan) for sp in self.spectra])
+        array = np.asarray([sp.get_integrated_flux_density(min_chan, max_chan) for sp in self.spectra]).reshape(-1, 5)
         if df:
             return pd.DataFrame(array, columns=["MJD", "I", "V", "LHC", "RHC"])
         else:
@@ -245,26 +249,15 @@ class FitsCube:
             self,
             velocities: tuple,
             epochs: tuple):
-        """
-        Returns a slice of the current object, constrained by the values in the arguments
-        TODO: change slicing from indices to velocity calculated indepedently for every spectrum
-        """
-        # failsafes
-        if epochs[1] < epochs[0]:
-            epochs[0], epochs[1] = epochs[1], epochs[0]
-        if velocities[0] > velocities[1]:
-            velocities[0], velocities[1] = velocities[1], velocities[0]
-
-        # -- create new SetOfFitsSpectra --
-        new_slice = FitsCube(self.data_catalog, load_on_creation=False)
-        new_slice.flagged_obs = self.flagged_obs
-
-        # -- populate new objects with sliced spectra --
-        vels = self.get_vel_array()
-        velocity_indices = np.logical_and(vels >= velocities[0], vels <= velocities[1])
+        """Return an independent cube selected by inclusive velocity and MJD bounds."""
+        velocity_min, velocity_max = sorted(velocities)
+        epoch_min, epoch_max = sorted(epochs)
+        new_slice = copy(self)
+        new_slice.flagged_obs = self.flagged_obs.copy()
         new_slice.spectra = [
-            sp.make_slice(velocity_indices) for i, sp in enumerate(self.spectra) if
-            epochs[0] <= sp.mjd <= epochs[1]]
+            spectrum.make_slice((spectrum.velocity_table >= velocity_min) & (spectrum.velocity_table <= velocity_max))
+            for spectrum in self.spectra if epoch_min <= spectrum.mjd <= epoch_max
+        ]
         return new_slice
 
     def get_light_curve(self, velocity: float, df= True) -> np.ndarray | pd.DataFrame:

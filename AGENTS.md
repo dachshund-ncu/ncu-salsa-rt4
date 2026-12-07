@@ -661,3 +661,52 @@ The complete SALSA suite gave **162 passed and two expected failures** with the 
 The frozen science suite gave **22 passed**. All **868 arrays** across the 14 snapshot checks matched the Phase 7C control and the earlier Phase 7C fingerprints byte-for-byte, and met the original frozen tolerances. The same 854 arrays from both builds matched the historical snapshot files bitwise on this host. SHA-256 checks passed for all 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Matched control](benchmarks/results/phase7d-control-science.log) · [Candidate](benchmarks/results/phase7d-science.log)
 
 All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the commit-pinned Phase 7A fork. The historical revision remains unavailable. The on-off archive and two boundary sources in the available checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7d-ssddr.log)
+
+## Phase 7E FITS ownership and slicing
+
+`FitsSpectrum` now owns its fitsio/CFITSIO handle in a context and closes it as soon as the spectrum's data and metadata are materialized. A filesystem path goes directly to fitsio. The installed filename-based fitsio interface requires staging for a Python binary stream or Werkzeug `FileStorage`. The loader rewinds the caller's stream, copies it in bounded chunks to one private named file, closes the writer before CFITSIO opens the file, and unlinks the staged file on return or exception. It leaves successfully copied streams open at EOF, including when FITS validation subsequently fails. Failed copies leave the stream open where the copy stopped. Cleanup does not require the spectrum or exception to be discarded. A stream-backed spectrum's `fits_input` still records the internal pathname, which has expired when construction returns. `fits_original_fname` remains the display name for either input form. [Reader ownership](ncu_salsa_rt4/fits_spectrum.py)
+
+### Slicing
+
+- `FitsSpectrum.make_slice(indices)` selects channels by NumPy indexing and produces independent, writable copies of the four polarization and Stokes arrays and the velocity axis. An empty selection produces zero-length arrays. Original observation metadata, including the full-spectrum RMS, is retained. The slice needs neither the original file nor an open caller stream.
+- `FitsCube.make_slice(velocities, epochs)` accepts bounds in either order. Both ranges are inclusive. It filters by MJD and selects the velocity range independently on each retained epoch's own axis. The result retains chronological order, catalog metadata, an independent copy of the flags and the original `strict` setting. Phase 7D diagnostics still apply when a later operation combines the selected channels. An independently selected window on different grids can produce different channel counts, and a matrix or mean still requires equal counts.
+- With no selected epochs, the matrix has shape `(0, 0)`, the mean has zero rows and its usual columns, and the integrated-flux series has shape `(0, 5)`. Velocity and MJD access and the light curve retain the no-data `BufferError`. When epochs match and all have zero selected channels, the matrix has shape `(0, epochs)`, the mean is empty, the epochs remain readable, and the light curve raises `SpectralGridError` because no channel can be selected. [Spectrum slicing](ncu_salsa_rt4/fits_spectrum.py) · [Cube slicing and result shapes](ncu_salsa_rt4/fits_cube.py)
+
+### Matched FITS measurements
+
+The existing Phase 4 FITS workloads were repeated on the same host and interpreter used for Phase 7D. The inputs were the compatible 13 Cep A AVR files, repeated for larger cubes, with warm filesystem pages, preloaded stream contents, five measured repetitions and one native numerical thread. The table shows median cube construction wall time in milliseconds. [Existing workload](benchmarks/workloads.py) · [Phase 7D samples](benchmarks/results/phase7e-before.json) · [Phase 7E samples](benchmarks/results/phase7e-after.json)
+
+| Spectra | Paths | BytesIO | FileStorage |
+|---|---:|---:|---:|
+| 1 | 0.65 → 0.70 | 0.70 → 0.77 | 0.72 → 0.70 |
+| 4 | 2.19 → 2.25 | 2.35 → 2.59 | 2.40 → 2.64 |
+| 13 | 6.94 → 6.56 | 7.80 → 7.82 | 7.57 → 7.91 |
+| 52 | 25.77 → 25.00 | 29.40 → 28.84 | 29.28 → 28.88 |
+| 130 | 63.46 → 65.00 | 73.26 → 74.58 | 73.48 → 73.73 |
+
+Construction latency stayed close to the baseline on these workloads. The 130-epoch run took approximately 0.25–1.54 ms longer, depending on input form.
+
+An instrumented 130-epoch load per input form measured open descriptors and scratch files immediately after each FITS extension opened, and again while the complete cube was retained. Each fresh process began with three descriptors. Scratch was on tmpfs. The table shows Phase 7D → Phase 7E values. RSS is in MiB and temporary allocated space is in KiB. [Resource probe](benchmarks/fits_resources.py) · [Phase 7D resources](benchmarks/results/phase7e-resource-before.json) · [Phase 7E resources](benchmarks/results/phase7e-resource-after.json)
+
+| Input | Max descriptors during | Descriptors with cube live | Max temporary files during | Temporary files with cube live | Max allocated scratch, KiB | Allocated scratch with cube live, KiB | Peak / live RSS, MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Path | 4 → 4 | 3 → 3 | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 113.44 / 113.44 → 113.42 / 113.42 |
+| BytesIO | 134 → 4 | 133 → 3 | 130 → 1 | 130 → 0 | 3640 → 28 | 3640 → 0 | 114.41 / 114.41 → 113.33 / 113.33 |
+| FileStorage | 134 → 4 | 133 → 3 | 130 → 1 | 130 → 0 | 3640 → 28 | 3640 → 0 | 114.61 / 114.61 → 113.45 / 113.45 |
+
+Peak logical scratch for both stream forms fell from 3,290.625 KiB to 25.3125 KiB. All forms returned to three descriptors after discard. These measurements cover a local filesystem and resident inputs. Each concurrently active stream constructor can have its own staged file, and eager cube loading still retains materialized arrays. Aggregate request sizing and process termination remain deployment concerns.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.run --section fits --reps 5 --output benchmarks/results/phase7e-replay.json
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.fits_resources --count 130
+```
+
+### Verification
+
+The complete SALSA suite gave **176 passed and two expected failures** with frozen offline astronomy. The lifecycle tests hold the CFITSIO owner and failure traceback while checking closure, exercise a partially read stream failure and successful recovery, and keep three 130-epoch upload cubes live with no extra descriptors or scratch files. The concurrent upload test checks that each cube remains independently writable and that scratch is empty before either cube is discarded. Slicing tests cover both input forms, reversed inclusive bounds, independent sample arrays, empty results and Phase 7D warnings or errors on the selected data. [Lifecycle and slicing tests](tests/test_fits_lifecycle.py) · [Concurrent isolation](tests/test_concurrency.py) · [Full SALSA log](benchmarks/results/phase7e-salsa.log)
+
+The frozen science suite gave **22 passed**. All **868 arrays** matched the Phase 7D fingerprints byte-for-byte and met the original frozen tolerances. The same 854 arrays from both builds matched the historical snapshots bitwise on this host. SHA-256 checks passed for the 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Science log](benchmarks/results/phase7e-science.log)
+
+All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the commit-pinned Phase 7A fork. The historical revision remains unavailable. The on-off archive and two boundary sources in this checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7e-ssddr.log)
