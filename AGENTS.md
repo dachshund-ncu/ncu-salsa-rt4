@@ -741,3 +741,183 @@ The complete SALSA suite gave **183 passed and two expected failures** with froz
 The frozen science suite gave **22 passed**. All **868 arrays** matched the Phase 7E fingerprints byte-for-byte and met the original tolerances. The same 854 arrays from both builds matched the historical snapshots bitwise on this host. SHA-256 checks passed for the 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Science log](benchmarks/results/phase7f-science.log)
 
 All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the commit-pinned Phase 7A fork. The historical revision remains unavailable. The on-off archive and two boundary sources in this checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7f-ssddr.log)
+
+## Phase 7G explicit RAW astronomy readiness
+
+`initialize_astronomy()` is an optional, offline worker startup API. The Phase 7A fork still imports at the first barycentric correction on the automatic RAW path, with its existing named DE430 selection and IERS B getter. An application can continue to construct `ScanSet` directly. FITS reads require neither initialization nor a prepared astronomy cache. [Initializer and diagnostics](ncu_salsa_rt4/astronomy.py) · [Automatic correction path](ncu_salsa_rt4/scan.py)
+
+The initializer resolves prepared, local files before publishing process-wide state. It reads the IERS A input and merges it through Astropy's `IERS_Auto` implementation, loads the pinned fork's separate polar-motion and pole-offset table from IERS B, and installs the chosen leap-second data in ERFA. The leap-second setup retains ERFA's earlier offsets where the supplied list starts later. Astropy's one-time UTC check runs offline before installation of the selected table. DE430 must match the SHA-256 of NAIF's full official file. The initializer opens and closes it for validation and obtains coverage for the segments used by the correction. Explicit RAW calls pass the validated local pathname for that same kernel. The ordinary per-call SPK ownership remains in Astropy.
+
+IERS B supplies both PINT and the IERS A merge by default. Some reproducibility setups use two distinct B files. An explicit `ut1_iers_b` selects the merge input in that case, as in the Phase 2 test environment. The startup adapter supplies the selected polar-motion table to the pinned fork's existing private table slot. It does not change the fork source, its interpolation, or the correction formulas. The initializer rejects a process whose fork has already bound an automatic table. [Fork pin](pyproject.toml) · [Phase 2 astronomy setup](tests/regression/environment.py)
+
+### Deployment and recovery
+
+Set the Astropy cache location before starting the process. A read-only prepared cache works for the no-argument call. Installation looks for the configured `iers_auto_url` and `iers_leap_second_auto_url`, Astropy's `IERS_B_URL`, and the canonical NAIF `de430.bsp` URL. Each omitted path uses only that exact cache key. The deployment can supply absolute or relative local paths in any combination with cached inputs. Keep the kernel and any required RAW scratch paths available to the worker. Prepare, verify and roll out resources outside request processing.
+
+```python
+from ncu_salsa_rt4 import ScanSet, initialize_astronomy
+
+# Use a prepared read-only Astropy cache selected at process startup.
+diagnostics = initialize_astronomy()
+observation = ScanSet("observation.tar.bz2")
+print(diagnostics.ut1_mjd, diagnostics.polar_motion_mjd)
+```
+
+With a deployment-managed directory, the alternative is to call the initializer with the local files.
+
+```python
+from pathlib import Path
+from ncu_salsa_rt4 import initialize_astronomy
+
+resources = Path("/srv/rt4/astronomy")
+diagnostics = initialize_astronomy(
+    iers_a=resources / "finals2000A.all",
+    iers_b=resources / "eopc04.1962-now",
+    leap_seconds=resources / "Leap_Second.dat",
+    de430=resources / "de430.bsp",
+)
+```
+
+Run initialization once at startup, before any RAW request, thread pool or other code using mutable astronomy settings. It disables Astropy internet access and automatic IERS downloads process-wide. The same normalized configuration returns the same immutable report. A different configuration requires a fresh process. Missing, unreadable or invalid resources raise `AstronomyInitializationError` with the resource and failed lookup or path. The initializer leaves inputs unbound on preflight failure, so deployment can fix the missing or invalid file and retry. A worker spawned independently runs its own initializer. A POSIX worker may inherit the initialized state from a single-threaded pre-fork master after initialization returns, with no live kernel handle. The report's `initialized_pid` then identifies the master. Avoid forking while threads are running or initialization is in progress.
+
+The report includes IERS coverage in UTC MJD, the IERS A predictive threshold and age setting, leap-list expiration, and DE430 coverage in TDB JD. Use a representative reduction to check readiness at the dates the deployment will admit. Coverage is diagnostic. PINT still uses endpoint values outside its B table, Astropy retains its IERS interpolation and predictive-age checks, and DE430 still errors outside its usable segments. The initializer performs no background updates or live resource replacement. Its pinned-fork table-slot integration and the selected Astropy cache URL keys require re-verification if those dependencies change.
+
+### Verification
+
+The complete SALSA suite gave **189 passed and two expected failures** with frozen offline astronomy. The focused initialization and lifecycle run gave **nine passed**. Fresh processes covered offline FITS startup, explicit preparation from a read-only cache and from local paths with an empty cache, missing or corrupt resources and retry, idempotence, configuration rejection, and single-threaded POSIX preload. A matched 20-scan reduction produced the same fingerprint in independent automatic and explicitly initialized workers using the same prepared resources. Network calls were blocked in the new probes. [Initialization tests](tests/test_astronomy_initialization.py) · [Automatic lifecycle tests](tests/test_astronomy_lifecycle.py) · [Focused log](benchmarks/results/phase7g-focused.log) · [Full SALSA log](benchmarks/results/phase7g-salsa.log)
+
+The frozen science suite gave **22 passed**. All **868 arrays** matched the Phase 7F fingerprints byte-for-byte and met the original tolerances. The same 854 arrays from both builds matched the historical snapshots bitwise on this host. SHA-256 checks passed for the 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Science log](benchmarks/results/phase7g-science.log)
+
+All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the unchanged Phase 7A fork. The historical revision remains unavailable. The on-off archive and two boundary sources in this checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7g-ssddr.log)
+
+## Phase 7H dependency cleanup and packaging boundaries
+
+The default SALSA wheel continues to install both RAW and FITS support. Runtime metadata now lists Astropy once, drops the unused `validators` dependency, and declares PyERFA and jplephem directly because the Phase 7G initializer imports them. Pytest and pandas-stubs are in the `dev` dependency group. That group requires Astropy 7.2 or newer for repository diagnostics that use newer cache-path helpers. This development floor is separate from the wheel's runtime requirement. The exact barycorrpy fork pin remains `3251953265fe65344a8fa3e4e8ee374ce883a955`. SciPy and astroquery remain dependencies of the fork. SALSA still imports mpmath for legacy rounding and Werkzeug for the FITS input API. [Dependency declarations](pyproject.toml) · [Worker imports](ncu_salsa_rt4/astronomy.py) · [FITS imports and integration](ncu_salsa_rt4/fits_spectrum.py)
+
+The runtime floors are Python 3.11, NumPy 2.0 for `np.trapezoid`, Astropy 6.1, pandas 2.2.2, fitsio 1.3, PyERFA 2.0.1.3 and jplephem 2.24. The Astropy, pandas and PyERFA floors account for NumPy 2 compatibility. Fitsio 1.3.0 was verified with its binary wheel. An exploratory fitsio 1.2.3 install attempted a source build, whose bundled CFITSIO failed on this host's GCC 16. The jplephem floor is the verified version for the initializer's context-managed SPK read. Existing reference and SSDDR environments satisfy all floors. [NumPy integration API](https://numpy.org/doc/2.2/reference/generated/numpy.trapezoid.html) · [Astropy NumPy 2 compatibility](https://docs.astropy.org/en/stable/whatsnew/6.1.html) · [pandas NumPy 2 compatibility](https://pandas.pydata.org/pandas-docs/version/2.2/whatsnew/v2.2.2.html) · [PyERFA releases](https://github.com/liberfa/pyerfa/releases)
+
+### Installation boundaries
+
+Phase 7F isolates imports, so RAW and FITS can execute independently. Standard extras add dependencies to a single wheel's base requirements. Installing the full set on a bare install while allowing an extra to omit one branch requires default extras, which are still a draft. The wheel therefore keeps the full default and SSDDR's existing bare dependency declaration, with no separate installation profiles. A selective profile can be revisited once the packaging tools used by downstream clients support default extras. Runtime-only installations omit the development group. [PyPA extras specification](https://packaging.python.org/en/latest/specifications/pyproject-toml/#dependencies-optional-dependencies) · [PEP 771 status](https://peps.python.org/pep-0771/)
+
+```sh
+python3 -m pip install .
+uv sync --no-dev
+uv sync
+```
+
+The first two commands install the full runtime package. The last includes the development group for testing. A FITS process still starts with an empty astronomy cache, and RAW workers can opt into [explicit initialization](#phase-7g-explicit-raw-astronomy-readiness).
+
+### Clean installs and regressions
+
+Built the wheel from a scratch copy of the source tree. Its contents were the SALSA package, license and distribution metadata. Three isolated non-editable Python 3.11 environments passed `uv pip check`: the recorded Phase 7G versions, the declared numerical dependency floors, and a fresh unconstrained full resolution. The floor run used NumPy 2.0.0, Astropy 6.1.0, fitsio 1.3.0, pandas 2.2.2, PyERFA 2.0.1.3 and jplephem 2.24. The unconstrained smoke run resolved NumPy 2.4.6 and Astropy 8.0.3 in its disposable environment. All three checks imported from the installed wheel outside the checkout, confirmed the exact fork commit, verified that pytest, pandas-stubs and validators were absent, integrated a FITS spectrum with an isolated empty cache, and explicitly initialized and reduced the 20-scan RAW archive with network calls blocked. These are installation and smoke checks, with scientific comparisons performed in the recorded Phase 7G environment. [Recorded-version install](benchmarks/results/phase7h-full-install.log) · [Floor install](benchmarks/results/phase7h-minimum-install.log) · [Unconstrained install](benchmarks/results/phase7h-default-install.log)
+
+The complete SALSA suite gave **189 passed and two expected failures** with frozen offline astronomy. The science suite gave **22 passed**, with all **868 arrays** matching Phase 7G byte-for-byte and meeting the frozen tolerances. SHA-256 verification covered 12 scientific NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with the unchanged fork. The historical revision remains unavailable. Its on-off archive and two boundary sources matched the manifest hashes in the available checkout. [SALSA log](benchmarks/results/phase7h-salsa.log) · [Science log](benchmarks/results/phase7h-science.log) · [SSDDR log](benchmarks/results/phase7h-ssddr.log)
+
+## Phase 7I RAW ACF text parsing
+
+The parser uses a mapped split, second-column selection and Python `float()` conversion for each of the four 4,097-row blocks. This avoids a Python-level validation loop on valid input and checks finiteness once on the resulting NumPy array. A lexical failure retains the successfully converted prefix. The parser checks that prefix for nonfinite values before reporting the failed token, preserving the first invalid sample and its one-based BBC slot and row. It validates counts and sample values before the historical BBC 4 replacement. The four lists of Python floats remain available separately from the NumPy array. Direct calls with byte-string rows fall back to their own `split()` method. Header parsing, decoding, time precision, accepted extra columns, and the existing opaque-trailer rule retain their Phase 7C semantics. [ACF parser](ncu_salsa_rt4/scan.py) · [Parser equivalence tests](tests/test_raw_parser.py)
+
+A single-scan microbenchmark on the 20-scan February 26 archive measured about 2.17 ms for the Phase 7H converter, 1.78 ms for mapped Python conversion and validation, 1.98 ms for joining the sample tokens for `np.fromstring`, and 1.07 ms for unchecked column selection with `np.loadtxt`. The latter two matched the test scan bitwise but rejected valid Python numeric tokens such as `1_000` and Unicode digits. `np.fromstring` also parsed `nan(payload)` differently from Python, and its incomplete-parse behavior cannot serve as row validation. A guarded `np.loadtxt` prototype with a Python float converter, ASCII framing checks and a count check took about 2.32 ms. A plain list comprehension with NumPy validation was close to mapped conversion but did not retain the successfully converted prefix for diagnostics. These alternatives were kept out of production. [Parser experiments](benchmarks/results/phase7i-parser-alternatives.log) · [Guarded experiment](benchmarks/results/phase7i-guarded-parser.log) · [Python loop comparison](benchmarks/results/phase7i-python-parser.log)
+
+### Matched profile
+
+Each archive ran in five fresh CPython 3.11.18 processes per build on the Phase 7H Fedora host, with one native numerical thread, identical frozen astronomy resources and warm input pages. The instrumentation measures text `readlines()`, header parsing outside the timestamp method, DATE/UTST parsing plus time initialization, ACF conversion and validation, the complete parser, and the complete constructor. These spans are nested, so their times should not be added together. The table shows median wall / process CPU milliseconds, Phase 7H → Phase 7I. [Runner](benchmarks/raw_parsing.py) · [Phase 7H samples](benchmarks/results/phase7i-before.json) · [Phase 7I samples](benchmarks/results/phase7i-after.json)
+
+| Scans | File read | Other headers | Timestamp and time metadata | ACF parsing | Complete parser | Complete constructor |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 | 6.70 / 6.70 → 6.53 / 6.47 | 0.77 / 0.75 → 0.76 / 0.76 | 3.98 / 3.94 → 3.86 / 3.86 | 45.80 / 45.67 → 38.53 / 38.36 | 60.34 / 59.38 → 52.13 / 51.89 | 282.01 / 280.86 → 273.84 / 272.30 |
+| 30 | 9.61 / 9.55 → 9.54 / 9.48 | 1.11 / 1.10 → 1.12 / 1.11 | 7.22 / 7.18 → 7.17 / 7.17 | 68.13 / 67.67 → 58.10 / 57.95 | 89.70 / 89.16 → 80.23 / 79.82 | 423.07 / 421.63 → 416.11 / 414.63 |
+| 40 | 12.73 / 12.65 → 13.17 / 13.15 | 1.45 / 1.44 → 1.45 / 1.44 | 8.96 / 8.94 → 8.74 / 8.73 | 89.75 / 89.49 → 76.74 / 76.53 | 117.71 / 117.37 → 105.20 / 104.89 | 577.89 / 570.50 → 547.25 / 545.30 |
+| 60 | 19.02 / 18.85 → 18.97 / 18.94 | 2.21 / 2.19 → 2.07 / 2.06 | 12.89 / 12.67 → 11.82 / 11.81 | 138.16 / 136.78 → 114.66 / 114.36 | 179.50 / 177.50 → 154.72 / 154.33 | 874.94 / 866.09 → 828.81 / 825.94 |
+
+| Scans | ACF wall speedup | Complete parser speedup | Constructor speedup | Peak / retained RSS, MiB |
+|---|---:|---:|---:|---:|
+| 20 | 1.19× | 1.16× | 1.03× | 179.95 / 179.95 → 179.91 / 179.91 |
+| 30 | 1.17× | 1.12× | 1.02× | 198.69 / 198.69 → 198.65 / 198.65 |
+| 40 | 1.17× | 1.12× | 1.06× | 217.38 / 217.38 → 217.41 / 217.41 |
+| 60 | 1.21× | 1.16× | 1.06× | 255.20 / 255.20 → 255.23 / 255.23 |
+
+Constructor ranges overlapped for the 20- and 30-scan cases. Results reflect the tested archives, host and five samples per build. File, timestamp and reduction differences outside the parser are measurement variation. RSS includes the prepared worker and live observation, and stayed essentially the same. Intermediate-buffer lifetime is outside Phase 7I.
+
+The malformed diagnostics returned identical fields and reasons in all matched runs. Each worker timed batches of 25 calls on in-memory invalid rows. The typical second-row lexical failure rose from about 1.7–1.8 µs to 3.7–3.9 µs in wall time. Final-row lexical failures fell from 1.90–1.96 ms to 1.82–1.86 ms, and final-row nonfinite failures fell from 1.88–1.95 ms to 1.80–1.83 ms. A truncated block remained about 1 µs. Process CPU timings are in the raw samples.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.raw_parsing --reps 5
+```
+
+### Verification
+
+An independent Python `float(row.split()[1])` oracle matched **7,210,720 ACF samples across 440 scans** bitwise, before and after the BBC 4 replacement. This covered all bundled RAW archives and the 40-scan SSDDR on-off archive. The focused cases cover signed zero, subnormal and rounding-boundary values, accepted Unicode and underscore tokens, byte-string rows, extra fields and ordered failures. All four profiled constructor fingerprints also matched across builds. [Archive bit audit](benchmarks/results/phase7i-acf-bits.log) · [Focused parser tests](tests/test_raw_parser.py)
+
+The complete SALSA suite gave **195 passed and two expected failures** with frozen offline astronomy. The scientific suite gave **22 passed**, with all **868 arrays** matching Phase 7H bit-for-bit and passing the original tolerances. The SHA-256 checks verified 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Complete suite log](benchmarks/results/phase7i-salsa.log) · [Scientific comparison](benchmarks/results/phase7i-science.log) · [Phase 2 manifest](tests/data/regression/manifest.json)
+
+All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with the unchanged fork. The historical revision remains unavailable. The on-off input and two boundary sources in the available checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7i-ssddr.log)
+
+## Phase 7J RAW intermediate-buffer ownership
+
+`ScanSet` retains its existing diagnostic attributes by default. Callers that need the reduced observation can opt in to compact memory on each construction. Both scalar and optimized reduction support the option, including the existing threaded scan processing.
+
+```python
+from ncu_salsa_rt4 import ScanSet
+
+observation = ScanSet("observation.tar.bz2", compact_memory=True)
+observation.save_to_file_json("spectra.json")
+```
+
+| Buffer | Default ownership | Compact lifetime |
+|---|---|---|
+| `bbc1I` through `bbc4I` | Four lists of Python floats per scan, separate from the parsed ACF ndarray | Released after parsing and validation. |
+| `auto` | Parsed, corrected and windowed arrays replace one another. The final windowed `(4, 4097)` float64 array remains live. | Released after temperature calibration, the last stage that reads it. |
+| `auto0tab`, `zero_lag_auto`, `zero_lag_auto_raw` | In the optimized path, the column views keep the full bias-subtracted ACF allocation live. The two zero-lag views alias the same values. | The optimized path copies the two distinct columns into a 64-byte parent and keeps the aliases. Scalar stats retain their original storage. |
+| `auto_prepared_to_fft`, `spectr_bbc` | The `(4, 8192)` complex128 FFT input and `(4, 8192)` float64 output remain live. | Released when the FFT stage returns. |
+| `spectr_bbc_final` | The selected half is copied into its own `(4, 4096)` float64 buffer before calibration. | Retained with independent storage in both modes. |
+| `MergedScan.pols`, `backupPols`, `tsys` | The two polarization buffers are separate writable arrays. The pair's temperature list refers to its constituent scans' arrays. | Same ownership in both modes. |
+
+After compact construction, the four parsed lists, `auto`, `auto_prepared_to_fft` and `spectr_bbc` are absent. Use the default mode for post-reduction access to those diagnostics or workflows that inspect intermediate scan stages on a retained object. Final spectra, scan and pair metadata, archive order, pair timestamps, JSON export and pair editing remain available. The SSDDR observation adapter, FITS export and pair editing code use the retained products and metadata. The private extraction and per-scan hook signatures are unchanged. The scientific capture harness snapshots the requested stages before release, including parsed, corrected and windowed ACF, rotated FFT input and both FFT outputs. [RAW reduction](ncu_salsa_rt4/scan_set.py) · [Pair ownership](ncu_salsa_rt4/scan_merged.py) · [Scientific capture](tests/regression/capture.py) · [SSDDR observation adapter](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/observation.py) · [SSDDR pair edits](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/dataClass.py)
+
+### Matched memory and latency measurements
+
+The Phase 7I source copy and Phase 7J compact mode ran in five fresh processes per archive and mode. Runs alternated control and compact on CPU 6 of the same Fedora i7-13650HX host, with CPython 3.11.18, one native numerical thread, identical checksum-verified offline astronomy files and warm input pages. Constructor time includes extraction, parsing, reduction and merging. Linux RSS was sampled before construction, with the completed observation still live, and immediately after discarding it. The benchmark reset the process RSS high-water mark before construction. The prepared worker began at about 152 MiB RSS in both modes. Values are medians, Phase 7I → Phase 7J compact. [Interleaved samples](benchmarks/results/phase7j-interleaved.json) · [Benchmark runner](benchmarks/raw_memory.py)
+
+| Scans | Unique NumPy buffers, MiB | Shallow Python containers, MiB | Parsed ACF lists and floats, MiB | Peak / live RSS, MiB | Post-discard RSS, MiB | Constructor wall / CPU, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 | 25.02 → 5.02 | 2.59 → 0.07 | 10.02 → 0 | 180.00 / 180.00 → 155.09 / 155.09 | 158.77 → 155.09 | 419.44 / 413.11 → 443.34 / 436.73 |
+| 30 | 37.53 → 7.53 | 3.89 → 0.11 | 15.03 → 0 | 198.82 / 198.82 → 155.09 / 155.09 | 163.80 → 155.09 | 617.41 / 610.67 → 652.13 / 644.37 |
+| 40 | 50.03 → 10.03 | 5.19 → 0.14 | 20.05 → 0 | 217.61 / 217.61 → 155.04 / 155.04 | 161.19 → 155.04 | 875.42 / 861.46 → 829.64 / 820.39 |
+| 60 | 75.05 → 15.05 | 7.78 → 0.22 | 30.07 → 0 | 255.26 / 255.26 → 159.33 / 159.33 | 167.12 → 159.45 | 1,708.14 / 1,690.40 → 1,651.48 / 1,634.82 |
+
+For 60 scans, the compact option releases 30 MiB of complex FFT inputs, 15 MiB of full FFT outputs and 15 MiB across windowed ACF and the optimized statistic parents. The retained spectral arrays account for 15 MiB across final scans, merged spectra and independent pair backups. The buffer audit counts directly held NumPy allocations once, following array bases. Container bytes count shallow dictionaries, lists and tuples on the observation, scan and pair objects. The parsed ACF list estimate overlaps the shallow list count and includes the float objects, with three repeated references per scan after the BBC 4 replacement. These figures are partial object-graph measurements. RSS also includes allocator pages, dependencies and astronomy state. Compact and control timing ranges overlap, and median wall changes range from about 6% slower to 5% faster across the cases.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  taskset -c 6 .venv/bin/python -m benchmarks.raw_memory --reps 5 --control-source /path/to/phase7i
+```
+
+### Repeated requests and disposal
+
+The existing natural-GC lifecycle mixed 20- and 30-scan RAW reductions, FITS cubes and intentionally broken RAW archives. The benchmark opened and discarded one observation at a time in each warm worker. RSS and weak references were sampled after each request. The final explicit collection and glibc trim were benchmark-only diagnostics, run after the last sample. Values are Phase 7I → Phase 7J compact, in MiB. [60-request control](benchmarks/results/phase7j-before-60.json) · [60-request compact](benchmarks/results/phase7j-compact-60.json) · [300-request control](benchmarks/results/phase7j-before-300.json) · [300-request compact](benchmarks/results/phase7j-compact-300.json)
+
+| Requests | Worker peak RSS | Highest post-discard RSS | Final post-discard RSS | After diagnostic GC | After diagnostic trim |
+|---|---:|---:|---:|---:|---:|
+| 60 | 203.25 → 176.14 | 161.30 → 159.84 | 156.62 → 154.50 | 156.62 → 154.50 | 148.61 → 134.00 |
+| 300 | 203.35 → 178.50 | 201.29 → 158.35 | 201.29 → 154.70 | 201.29 → 154.70 | 150.09 → 135.72 |
+
+Every request left three open descriptors and zero live weak references to the tracked observation, scan and pair objects or FITS spectra. All 55 successful requests in each 60-request run and all 275 in each 300-request run matched their worker's first-product checksums bitwise. Five and 25 malformed requests respectively raised the expected recoverable archive error and subsequent requests succeeded. Extraction scratch paths were removed. The final collection had no measurable effect on RSS, while trimming returned pages. These runs point to allocator retention as a contributor to post-discard RSS on this host. They exercise sequential disposal and provide a snapshot of allocator behavior under the tested mix. Compact mode still parses all ACF arrays before reduction and retains required final spectra and backups for the application's chosen observation lifetime.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.concurrency --section lifecycle --lifecycle-policy natural \
+    --requests 300 --compact-memory --output /tmp/salsa-compact-lifecycle.json
+```
+
+### Verification
+
+Three focused ownership cases passed across scalar, optimized and threaded reduction. They verify bitwise final products, independent observations, the optimized zero-lag alias and its small parent allocation, shared pair temperatures, writable pair rows, backup restoration and JSON export. [Ownership tests](tests/test_raw_compact_memory.py) · [Test log](benchmarks/results/phase7j-focused.log)
+
+The complete SALSA suite gave **198 passed and two expected failures** with frozen offline astronomy. The expected failures cover RAW pairing metadata and concurrent writes to a shared JSON destination. [Complete SALSA log](benchmarks/results/phase7j-salsa.log)
+
+The scientific suite gave **22 passed in each mode**. All **868 reference arrays** matched Phase 7I byte-for-byte in both default and compact mode, including diagnostic arrays captured before release. Both modes met the frozen tolerances and reproduced the same 854 bitwise matches to the historical goldens. SHA-256 checks verified 21 immutable inputs, 12 reference NPZ files, four decompressed astronomy snapshots and DE430. [Manifest](tests/data/regression/manifest.json) · [Default science log](benchmarks/results/phase7j-science.log) · [Compact science log](benchmarks/results/phase7j-compact-science.log)
+
+All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with the Phase 7A fork. Eight focused SSDDR cases also passed with compact mode enabled through the test harness, covering both observation modes, archive reference products and concurrent extraction instrumentation. The historical SSDDR checkout remains unavailable. Its on-off archive and two boundary sources matched the manifest hashes in the available checkout. [Complete SSDDR log](benchmarks/results/phase7j-ssddr.log) · [Compact SSDDR log](benchmarks/results/phase7j-compact-ssddr.log)

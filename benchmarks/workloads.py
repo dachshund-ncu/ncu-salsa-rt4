@@ -85,10 +85,15 @@ def retained_arrays(items):
 
 def raw_details(observation):
     scans = observation.scans
-    arrays = retained_arrays([*scans, *observation.mergedScans])
-    parsed = [getattr(scan, f"bbc{slot}I") for scan in scans for slot in range(1, 5)]
+    items = [observation, *scans, *observation.mergedScans]
+    arrays = retained_arrays(items)
+    parsed = [row for scan in scans for slot in range(1, 5)
+              if (row := getattr(scan, f"bbc{slot}I", None)) is not None]
+    containers = {id(value): value for item in items for value in (vars(item), *vars(item).values())
+                  if isinstance(value, (dict, list, tuple))}
     return {
         "array_bytes_by_field": arrays, "array_bytes": sum(arrays.values()),
+        "python_container_bytes": sum(map(sys.getsizeof, containers.values())),
         "parsed_acf_list_bytes": sum(sys.getsizeof(row) + sum(map(sys.getsizeof, row)) for row in parsed),
         "remaining_extracted_paths": sum(Path(scan.fname).exists() for scan in scans),
         "distinct_barycentric_inputs": len({(s.isotime, s.RA, s.DEC) for s in scans}),

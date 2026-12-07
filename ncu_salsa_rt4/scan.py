@@ -16,6 +16,8 @@ from astropy.coordinates import SkyCoord, FK5
 import astropy.units as u
 import numpy as np
 from datetime import datetime
+from itertools import islice
+from operator import itemgetter, methodcaller
 from os import fspath
 
 class ScanLoadError(ValueError):
@@ -81,28 +83,20 @@ class Scan:
         self.no_of_channels = 4097
         expected = 4 * self.no_of_channels
         if len(lines) < expected:
-            bbc, sample = divmod(len(lines), self.no_of_channels)
-            raise self._input_error(
-                f"ACF BBC slot {bbc + 1}, sample {sample + 1}",
+            raise self._acf_sample_error(
+                len(lines),
                 f"expected {expected} sample rows, got {len(lines)}",
             )
 
-        blocks = []
-        for bbc in range(4):
-            start = bbc * self.no_of_channels
-            samples = []
-            for index in range(start, start + self.no_of_channels):
-                columns = lines[index].split()
-                try:
-                    value = float(columns[1])
-                except (IndexError, ValueError) as exc:
-                    field = f"ACF BBC slot {bbc + 1}, sample {index - start + 1}"
-                    raise self._input_error(field, "expected a numeric sample in column 2") from exc
-                if not isfinite(value):
-                    field = f"ACF BBC slot {bbc + 1}, sample {index - start + 1}"
-                    raise self._input_error(field, "sample must be finite")
-                samples.append(value)
-            blocks.append(samples)
+        try:
+            blocks = self._convert_acf_blocks(lines, str.split)
+        except TypeError:
+            # Direct callers may supply Python byte strings instead of decoded file rows.
+            blocks = self._convert_acf_blocks(lines, methodcaller("split"))
+        auto = asarray(blocks)
+        nonfinite = np.flatnonzero(~np.isfinite(auto))
+        if nonfinite.size:
+            raise self._acf_sample_error(int(nonfinite[0]), "sample must be finite")
 
         # A numeric record immediately following the ACF is another sample row.
         # Keep accepting blank and opaque text trailers.
@@ -122,7 +116,33 @@ class Scan:
 
         self.bbc1I, self.bbc2I, self.bbc3I, self.bbc4I = blocks
         self.bbc4I[1312:1315] = [self.bbc4I[1311]] * 3
-        self.auto = asarray(blocks)
+        auto[3, 1312:1315] = auto[3, 1311]
+        self.auto = auto
+
+    def _acf_sample_error(self, index, reason):
+        bbc, sample = divmod(index, self.no_of_channels)
+        return self._input_error(f"ACF BBC slot {bbc + 1}, sample {sample + 1}", reason)
+
+    def _convert_acf_blocks(self, lines, split):
+        rows = iter(lines)
+        column = itemgetter(1)
+        blocks = []
+        for bbc in range(4):
+            samples = []
+            blocks.append(samples)
+            tokens = map(column, map(split, islice(rows, self.no_of_channels)))
+            try:
+                # Extend retains the successfully converted prefix if a token is malformed.
+                samples.extend(map(float, tokens))
+            except (IndexError, ValueError) as exc:
+                for slot, block in enumerate(blocks):
+                    nonfinite = np.flatnonzero(~np.isfinite(block))
+                    if nonfinite.size:
+                        index = slot * self.no_of_channels + int(nonfinite[0])
+                        raise self._acf_sample_error(index, "sample must be finite") from None
+                index = bbc * self.no_of_channels + len(samples)
+                raise self._acf_sample_error(index, "expected a numeric sample in column 2") from exc
+        return blocks
 
     def _header_fields(self, lines, index, field, count, *, exact=False):
         if index >= len(lines):
@@ -495,6 +515,7 @@ class Scan:
             observatory_height_m_asl: float) -> None:
         # Keep barycorrpy's astronomy setup on the raw reduction path.
         import barycorrpy
+        from .astronomy import _ephemeris_options
 
         # -- barycentric velocity of the observatory (variable with time) --
         # NOTE: we use nominal coordinates here, because barycorrpy performs precession on its own
@@ -506,7 +527,8 @@ class Scan:
             lat=observatory_lattitude,
             longi=observatory_longitude,
             alt=observatory_height_m_asl,
-            epoch=2000)
+            epoch=2000,
+            **_ephemeris_options())
         self.baryvel = bar[0][0] / 1000.0
         # -- velocity in the local standard of the rest - projected into the observation direction --
         # (depedent only on the observation direction)

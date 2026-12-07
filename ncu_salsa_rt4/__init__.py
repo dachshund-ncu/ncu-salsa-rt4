@@ -4,6 +4,11 @@ from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .astronomy import (
+        AstronomyDiagnostics as AstronomyDiagnostics,
+        AstronomyInitializationError as AstronomyInitializationError,
+        initialize_astronomy as initialize_astronomy,
+    )
     from ._raw_archive import ArchiveLimitError as ArchiveLimitError, ArchiveLimits as ArchiveLimits
     from .scan import ScanLoadError as ScanLoadError
     from .scan_set import ScanSet as ScanSet
@@ -15,6 +20,9 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS = {
+    "AstronomyDiagnostics": "astronomy",
+    "AstronomyInitializationError": "astronomy",
+    "initialize_astronomy": "astronomy",
     "ArchiveLimitError": "_raw_archive",
     "ArchiveLimits": "_raw_archive",
     "ScanLoadError": "scan",

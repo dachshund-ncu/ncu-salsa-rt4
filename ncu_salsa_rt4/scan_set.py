@@ -30,11 +30,14 @@ class ScanSet:
         use_multithreaded_utils: bool = False,
         *,
         archive_limits: ArchiveLimits | None = None,
+        compact_memory: bool = False,
     ):
+        """Reduce an observation, optionally releasing per-scan diagnostic buffers."""
         self.isOnOff = on_off
         self.debug = debug
         self.use_optimized_methods = use_optimized_methods
         self.use_multithreaded_utils = use_multithreaded_utils
+        self.compact_memory = compact_memory
         self._archive_limits = archive_limits if archive_limits is not None else DEFAULT_ARCHIVE_LIMITS
 
         self.archive_directory = os.path.dirname(archive_filename)
@@ -86,10 +89,14 @@ class ScanSet:
         )
 
     def read_scans_from_filenames(self, list_of_filenames):
-        return [
-            Scan(filename, self.isOnOff)
-            for filename in list_of_filenames
-        ]
+        scans = []
+        for filename in list_of_filenames:
+            scan = Scan(filename, self.isOnOff)
+            if self.compact_memory:
+                # The parsed ndarray is independent of these four diagnostic lists.
+                del scan.bbc1I, scan.bbc2I, scan.bbc3I, scan.bbc4I
+            scans.append(scan)
+        return scans
 
     def __make_initial_settings(self):
         """
@@ -154,6 +161,12 @@ class ScanSet:
         # Signal processing
         if self.use_optimized_methods:
             scan.correct_auto_optimized()
+            if self.compact_memory:
+                # Retain both diagnostic columns and preserve the zero-lag alias.
+                stats = np.column_stack((scan.auto0tab, scan.zero_lag_auto))
+                scan.auto0tab = stats[:, 0]
+                scan.zero_lag_auto = stats[:, 1]
+                scan.zero_lag_auto_raw = stats[:, 1]
         else:
             scan.correct_auto()
 
@@ -176,7 +189,12 @@ class ScanSet:
         scan.do_statistics()
         scan.scale_tsys_to_mK()
         scan.perform_fourier_transform()
+        if self.compact_memory:
+            # The selected half was copied into its own array by the transform.
+            del scan.auto_prepared_to_fft, scan.spectr_bbc
         scan.calibrate_in_tsys()
+        if self.compact_memory:
+            del scan.auto
 
         return scan
 

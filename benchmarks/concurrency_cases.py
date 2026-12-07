@@ -131,7 +131,8 @@ def raw_observation(plan, case, nested=False):
     from ncu_salsa_rt4 import ScanSet
 
     path, info = plan["raw"][case]
-    return ScanSet(path, on_off=info["on_off"], use_multithreaded_utils=nested)
+    options = {"compact_memory": True} if plan.get("compact_memory") else {}
+    return ScanSet(path, on_off=info["on_off"], use_multithreaded_utils=nested, **options)
 
 
 def fits_collection(plan):

@@ -39,14 +39,18 @@ uv sync
 ```
 
 For an existing Python environment, run `python3 -m pip install .` from the checkout.
-The installation fetches a commit-pinned barycorrpy 0.5.0 fork that fixes scalar time
-promotion. This is a temporary downstream dependency until those fixes are accepted
-and released upstream.
+The default installation includes both RAW and FITS support. NumPy 2.0 or later
+is required for FITS flux integration. Use `uv sync --no-dev` for a runtime-only
+environment, or `uv sync` to include pytest and typing stubs for development.
+
+The full installation fetches a commit-pinned barycorrpy 0.5.0 fork that fixes
+scalar time promotion. This is a temporary downstream dependency until those
+fixes are accepted and released upstream.
 
 FITS loading works offline with an empty astronomy cache. The first raw reduction
 initializes barycorrpy and loads IERS B on demand. For offline raw processing, prepare
 the Astropy cache with the Earth-orientation and leap-second data for the observation
-epochs and the JPL DE430 kernel. See the [offline worker setup](AGENTS.md#proposed-offline-worker-contract)
+epochs and the JPL DE430 kernel. See the [offline worker setup](AGENTS.md#phase-7g-explicit-raw-astronomy-readiness)
 and [verified regression resources](AGENTS.md#astronomy-and-external-fixtures).
 
 ## 📖 Quick start

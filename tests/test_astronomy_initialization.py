@@ -1,0 +1,182 @@
+"""Fresh-process tests for explicit RAW astronomy readiness."""
+
+import os
+
+import pytest
+
+from benchmarks.concurrency_cases import prepared_cache
+from .regression.environment import FIXTURES, find_de430, load_manifest
+from .test_import_isolation import run_python
+
+
+@pytest.fixture
+def prepared(tmp_path):
+    with prepared_cache(tmp_path / "prepared", ("astronomy",)) as plan:
+        yield plan
+
+
+def run_prepared(plan, code, *args, cache=None):
+    root = plan["root"]
+    run_python(code, root, plan["raw"]["astronomy"][0], *args,
+               XDG_CACHE_HOME=cache if cache is not None else f"{root}/cache",
+               XDG_CONFIG_HOME=f"{root}/config")
+
+
+OFFLINE = """
+import sys
+import warnings
+from pathlib import Path
+
+def block_network(event, args):
+    if event in {"socket.connect", "socket.getaddrinfo"}:
+        raise AssertionError(f"Network operation in offline worker: {event}")
+
+sys.addaudithook(block_network)
+warnings.filterwarnings("ignore", category=RuntimeWarning)
+root, archive = Path(sys.argv[1]), sys.argv[2]
+"""
+
+
+def test_initializer_import_keeps_cold_fits_independent(tmp_path):
+    run_python("""
+import sys
+from pathlib import Path
+from ncu_salsa_rt4 import initialize_astronomy
+
+assert not {"barycorrpy", "astropy", "ncu_salsa_rt4.scan"} & sys.modules.keys()
+
+def block_network(event, args):
+    if event in {"socket.connect", "socket.getaddrinfo"}:
+        raise AssertionError(event)
+
+sys.addaudithook(block_network)
+from ncu_salsa_rt4 import FitsSpectrum
+assert FitsSpectrum(sys.argv[1]).mjd > 0
+assert not {"barycorrpy", "ncu_salsa_rt4.scan"} & sys.modules.keys()
+assert not any(item.is_file() for item in Path(sys.argv[2]).rglob("*"))
+""", FIXTURES / "fits_files/cepa_58341422_AVR.fits", tmp_path,
+        XDG_CACHE_HOME=str(tmp_path), XDG_CONFIG_HOME=str(tmp_path))
+
+
+@pytest.mark.parametrize("mode", ["cache", "paths"])
+def test_prepared_offline_initialization_is_idempotent(prepared, tmp_path, mode):
+    kernel = find_de430(load_manifest()["astronomy"]["resources"]["DE430"])
+    empty = tmp_path / "empty-cache"
+    empty.mkdir()
+    run_prepared(prepared, OFFLINE + """
+import os
+from astropy.coordinates import solar_system_ephemeris
+from astropy.utils import data, iers
+from ncu_salsa_rt4 import AstronomyInitializationError, ScanSet, initialize_astronomy
+
+paths = {}
+if sys.argv[3] == "paths":
+    paths = dict(iers_a=root / "IERS_A", iers_b=root / "IERS_B",
+                 leap_seconds=root / "leap_seconds", ut1_iers_b=root / "IERS_B_bundled",
+                 de430=Path(sys.argv[4]))
+elif os.geteuid() != 0:
+    assert not os.access(Path(os.environ["XDG_CACHE_HOME"]), os.W_OK)
+
+report = initialize_astronomy(**paths)
+assert report.initialized_pid == os.getpid()
+assert report is initialize_astronomy(**paths)
+assert not data.conf.allow_internet and not iers.conf.auto_download
+assert not solar_system_ephemeris._kernel
+assert report.ut1_mjd[0] < 61097 < report.ut1_mjd[1]
+assert report.polar_motion_mjd[1] == 61031.0
+assert report.de430_tdb_jd[0] < 2461097 < report.de430_tdb_jd[1]
+assert report.leap_seconds_expires
+assert report.ut1_iers_b == (paths["ut1_iers_b"] if paths else report.iers_b)
+
+if paths:
+    from benchmarks.concurrency_cases import science_arrays, verify_golden
+    verify_golden("astronomy", science_arrays(ScanSet(archive)))
+else:
+    assert ScanSet(archive).noOfScans == 20
+assert initialize_astronomy(**paths) is report
+
+try:
+    initialize_astronomy(iers_a=root / "another-A")
+except AstronomyInitializationError as exc:
+    assert exc.resource == "configuration"
+else:
+    raise AssertionError("Reconfiguration was accepted")
+""", mode, kernel, cache=str(empty) if mode == "paths" else None)
+
+
+def test_cache_worker_matches_automatic_reduction_with_same_resources(prepared, tmp_path):
+    for mode in ("automatic", "initialized"):
+        output = tmp_path / mode
+        run_prepared(prepared, OFFLINE + """
+from ncu_salsa_rt4 import ScanSet, initialize_astronomy
+from benchmarks.workloads import fingerprint
+
+if sys.argv[3] == "initialized":
+    initialize_astronomy()
+Path(sys.argv[4]).write_text(fingerprint(ScanSet(archive)))
+""", mode, output)
+    assert (tmp_path / "automatic").read_text() == (tmp_path / "initialized").read_text()
+
+
+def test_missing_resources_and_bad_de430_can_recover(prepared, tmp_path):
+    cache = tmp_path / "recovery"
+    cache.mkdir()
+    run_prepared(prepared, OFFLINE + """
+from astropy.config.paths import set_temp_cache
+from astropy.utils import data, iers
+from ncu_salsa_rt4 import AstronomyInitializationError, ScanSet, initialize_astronomy
+
+recovery = Path(sys.argv[3])
+resources = ((iers.conf.iers_auto_url, "IERS A"),
+             (iers.IERS_B_URL, "IERS B"),
+             (iers.conf.iers_leap_second_auto_url, "leap seconds"),
+             ("https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp", "DE430"))
+cached = data.cache_contents()
+original_offline = data.conf.allow_internet
+
+def assert_failed(label, **settings):
+    try:
+        initialize_astronomy(**settings)
+    except AstronomyInitializationError as exc:
+        assert exc.resource == label, str(exc)
+    else:
+        raise AssertionError(f"Missing failure for {label}")
+    assert data.conf.allow_internet == original_offline
+    assert "barycorrpy" not in sys.modules
+
+with set_temp_cache(recovery):
+    for url, label in resources:
+        assert_failed(label)
+        data.import_file_to_cache(url, cached[url])
+    corrupt = recovery / "bad.bsp"
+    corrupt.write_bytes(b"not DE430")
+    assert_failed("DE430", de430=corrupt)
+    assert_failed("IERS B", iers_b=recovery / "missing.dat")
+    assert initialize_astronomy().de430.is_file()
+    assert ScanSet(archive).noOfScans == 20
+""", cache)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="POSIX preload")
+def test_preloaded_fork_worker_inherits_resources_without_live_kernel(prepared):
+    run_prepared(prepared, OFFLINE + """
+import os
+from astropy.coordinates import solar_system_ephemeris
+from ncu_salsa_rt4 import ScanSet, initialize_astronomy
+
+report = initialize_astronomy()
+assert report.initialized_pid == os.getpid()
+assert not solar_system_ephemeris._kernel
+pid = os.fork()
+if pid == 0:
+    try:
+        assert initialize_astronomy() is report and os.getpid() != report.initialized_pid
+        assert ScanSet(archive).noOfScans == 20
+        assert not solar_system_ephemeris._kernel
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        os._exit(1)
+    os._exit(0)
+assert os.waitpid(pid, 0) == (pid, 0)
+""")

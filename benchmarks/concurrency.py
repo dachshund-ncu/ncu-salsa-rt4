@@ -229,6 +229,7 @@ def lifecycle(plan, policy, count):
         broken.write_bytes(b"synthetic incomplete archive")
         for i in range(count):
             paths = None
+            bitwise_match = None
             start = perf_counter()
             if i % 12 == 5:
                 from ncu_salsa_rt4 import ScanSet
@@ -242,7 +243,8 @@ def lifecycle(plan, policy, count):
                 case = ("astronomy", "frequency_switch", "fits")[i % 3]
                 item = cases.open_case(plan, case)
                 fields = cases.payload(plan, case, item)
-                if cases.checksum(fields) != plan["fingerprints"][case]:
+                bitwise_match = cases.checksum(fields) == plan["fingerprints"][case]
+                if not bitwise_match:
                     cases.verify_golden(case, fields)
                 del fields
                 paths = cases.temporary_paths(case, item)
@@ -253,6 +255,7 @@ def lifecycle(plan, policy, count):
             assert not any(Path(path).exists() for path in paths or ())
             assert not list(Path(os.environ["TMPDIR"]).glob("ncu_salsa_rt4_*"))
             rows.append({"case": case, "wall_s": perf_counter() - start, "process": process_metrics(),
+                         "bitwise_match": bitwise_match,
                          "live_weakrefs": sum(ref() is not None for ref in tracked)})
     gc.collect()
     after_gc = {"process": process_metrics(), "live_weakrefs": sum(ref() is not None for ref in tracked)}
@@ -284,6 +287,8 @@ def run(args):
     with TemporaryDirectory(prefix="salsa-phase5-") as directory:
         root = Path(directory)
         with cases.prepared_cache(root) as plan:
+            plan["compact_memory"] = args.compact_memory
+            result["compact_memory"] = args.compact_memory
             result["input"] = {"raw": plan["raw"], "fits": list(plan["fits"]), "cache": "shared read-only Phase 2"}
             plan_path = root / "plan.json"
             plan_path.write_text(json.dumps(plan))
@@ -332,7 +337,7 @@ def run(args):
                 for missing in ("IERS_B", "DE430"):
                     result["startup"][missing] = launch("startup", missing=missing)
             if args.section in ("all", "lifecycle"):
-                for policy in ("natural", "collect", "epochs"):
+                for policy in args.lifecycle_policy or ("natural", "collect", "epochs"):
                     result["lifecycle"].append(launch("lifecycle", policy=policy, count=args.requests))
     args.output.parent.mkdir(exist_ok=True, parents=True)
     with args.output.open("x") as target:
@@ -346,6 +351,8 @@ def main():
     parser.add_argument("--workers", type=int, nargs="+", choices=COUNTS, default=COUNTS)
     parser.add_argument("--waves", type=int, default=1)
     parser.add_argument("--requests", type=int, default=60)
+    parser.add_argument("--lifecycle-policy", choices=("natural", "collect", "epochs"), action="append")
+    parser.add_argument("--compact-memory", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("benchmarks/results/phase5.json"))
     parser.add_argument("--child", help=argparse.SUPPRESS)
     args = parser.parse_args()

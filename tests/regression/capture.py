@@ -23,7 +23,7 @@ SCAN_FIELDS = """
 """.split()
 
 
-def load_raw(manifest, case_name, mode):
+def load_raw(manifest, case_name, mode, *, compact_memory=False):
     from ncu_salsa_rt4 import ScanSet
     from ncu_salsa_rt4.scan import Scan
 
@@ -38,6 +38,8 @@ def load_raw(manifest, case_name, mode):
 
     unpack = ScanSet._ScanSet__unpack_archive
     correct = getattr(Scan, method)
+    window = Scan.hanning_smooth
+    rotate = Scan.doppset
     fourier = Scan.perform_fourier_transform
 
     def remember_extraction(scan_set, filename, directory):
@@ -57,14 +59,27 @@ def load_raw(manifest, case_name, mode):
     def capture_selected_fft(scan):
         fourier(scan)
         if scan in stages:
+            stages[scan]["full_fft"] = scan.spectr_bbc.copy()
             stages[scan]["selected_fft"] = scan.spectr_bbc_final.copy()
+
+    def capture_window(scan):
+        window(scan)
+        if scan in stages:
+            stages[scan]["windowed_acf"] = scan.auto.copy()
+
+    def capture_rotation(scan, *args):
+        rotate(scan, *args)
+        if scan in stages:
+            stages[scan]["rotated_acf"] = scan.auto_prepared_to_fft.copy()
 
     with (
         patch.object(ScanSet, "_ScanSet__unpack_archive", remember_extraction),
         patch.object(Scan, method, capture_acf),
+        patch.object(Scan, "hanning_smooth", capture_window),
+        patch.object(Scan, "doppset", capture_rotation),
         patch.object(Scan, "perform_fourier_transform", capture_selected_fft),
     ):
-        observation = ScanSet(str(archive), on_off=case["on_off"], **kwargs)
+        observation = ScanSet(str(archive), on_off=case["on_off"], compact_memory=compact_memory, **kwargs)
 
     with tarfile.open(archive, "r:bz2") as stream:
         members = [member.name for member in stream if member.isfile()]
@@ -99,14 +114,8 @@ def load_raw(manifest, case_name, mode):
         source_galactic_deg=np.asarray([observation.source_L, observation.source_B]),
     )
     selected = [scans[index] for index in case["stage_scans"]]
-    for field in ("raw_acf", "corrected_acf", "selected_fft"):
+    for field in ("raw_acf", "corrected_acf", "selected_fft", "windowed_acf", "rotated_acf", "full_fft"):
         arrays[field] = np.stack([stages[scan][field] for scan in selected])
-    for label, field in (
-        ("windowed_acf", "auto"),
-        ("rotated_acf", "auto_prepared_to_fft"),
-        ("full_fft", "spectr_bbc"),
-    ):
-        arrays[label] = np.stack([getattr(scan, field) for scan in selected])
     return observation, arrays
 
 
