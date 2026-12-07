@@ -710,3 +710,34 @@ The complete SALSA suite gave **176 passed and two expected failures** with froz
 The frozen science suite gave **22 passed**. All **868 arrays** matched the Phase 7D fingerprints byte-for-byte and met the original frozen tolerances. The same 854 arrays from both builds matched the historical snapshots bitwise on this host. SHA-256 checks passed for the 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Science log](benchmarks/results/phase7e-science.log)
 
 All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the commit-pinned Phase 7A fork. The historical revision remains unavailable. The on-off archive and two boundary sources in this checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7e-ssddr.log)
+
+## Phase 7F RAW and FITS import isolation
+
+The Phase 7E package entry point imported both feature stacks. The RAW branch leads from `scan_set` to `scan`, `scan_merged` and `_raw_archive`. The FITS branch leads from `fits_cube` to `fits_spectrum`. Neither branch needs to import the other. NumPy and Astropy are shared dependencies. Phase 7A already deferred barycorrpy and its astronomy initialization until the first RAW correction. A FITS reduction already worked offline with an empty astronomy cache, although importing its entry point also loaded the RAW Python modules.
+
+The package now resolves top-level classes and exceptions on first access through module `__getattr__` and keeps the resolved objects in its namespace. Top-level and direct submodule imports return the original classes. Public names remain visible to `dir()`, star imports and static type checkers. Star imports request both feature stacks by design. A FITS spectrum import leaves even the FITS cube module unloaded until requested. A RAW reduction in a fresh process left the SALSA FITS modules, fitsio, pandas and Werkzeug unloaded. A FITS read loaded neither the SALSA RAW modules nor mpmath or barycorrpy. RAW and FITS constructors worked in both orders in one process. This changes import timing within one installed package. The dependency list and astronomy initialization policies are unchanged. [Entry point](ncu_salsa_rt4/__init__.py) · [Isolation tests](tests/test_import_isolation.py) · [Offline lifecycle tests](tests/test_astronomy_lifecycle.py)
+
+### Fresh-process measurements
+
+Five fresh CPython 3.11.18 processes per scenario and build ran on the Phase 7E Linux host with one native numerical thread and socket access denied. Package-only and FITS processes had an empty astronomy cache. The FITS constructor read one historical Cep A spectrum. RAW processes loaded the 20-scan February 26 archive using the verified Phase 2 cache. The harness pinned the UT1 table after timing the import and before the first RAW constructor. That separate preparation left barycorrpy and DE430 unopened. The first RAW constructor therefore includes the normal lazy correction setup. The warmed constructor sample is an immediate second load of the same input. Times below are medians, and RSS is the resident process footprint at the stage boundary. Module counts include everything added since the harness entered the worker, including dependencies. [Runner](benchmarks/import_isolation.py) · [Phase 7E samples](benchmarks/results/phase7f-before.json) · [Phase 7F samples](benchmarks/results/phase7f-after.json)
+
+| Scenario | Import wall, ms | Import RSS, MiB | Modules added on import | First constructor, ms | Subsequent constructor, ms |
+|---|---:|---:|---:|---:|---:|
+| Package only | 322.70 → 1.67 | 102.95 → 13.54 | 956 → 5 | — | — |
+| FITS only | 315.31 → 224.77 | 102.91 → 84.43 | 956 → 685 | 1.25 → 1.34 | 0.61 → 0.66 |
+| RAW only | 325.79 → 222.16 | 102.98 → 67.65 | 956 → 574 | 643.48 → 625.53 | 274.56 → 285.24 |
+
+Importing only the package defers both stacks. Clients that use both eventually load both. A dedicated FITS client avoids importing the RAW stack entirely. Its measured median from import entry through the first spectrum fell from 316.55 to 226.11 ms, and RSS after that read fell from 104.76 to 86.68 MiB. For RAW, median UT1 preparation was 294.86 → 310.95 ms, and median elapsed time across import, preparation and first reduction fell from 1,260.84 to 1,170.55 ms. RAW RSS after first reduction was **175.30 → 182.57 MiB** despite only 908 modules added by that point, down from 1,282. The measured improvement is startup latency and pre-reduction footprint. These runs did not establish a lower post-reduction RAW RSS or a gain in repeated reduction speed.
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.import_isolation --reps 5
+```
+
+### Verification
+
+The complete SALSA suite gave **183 passed and two expected failures** with frozen offline astronomy. The focused run gave **10 passed**, including direct and top-level imports, class identity and pickling, FITS-only startup with an empty cache and blocked sockets, the existing astronomy lifecycle cases, and both orders of mixed RAW and FITS construction. [Focused log](benchmarks/results/phase7f-focused.log) · [Full SALSA log](benchmarks/results/phase7f-salsa.log)
+
+The frozen science suite gave **22 passed**. All **868 arrays** matched the Phase 7E fingerprints byte-for-byte and met the original tolerances. The same 854 arrays from both builds matched the historical snapshots bitwise on this host. SHA-256 checks passed for the 12 reference NPZ files, 21 immutable inputs, four decompressed astronomy snapshots and DE430. [Phase 2 manifest](tests/data/regression/manifest.json) · [Science log](benchmarks/results/phase7f-science.log)
+
+All **94 available SSDDR integration cases** passed on revision `11a901936af2901e91baa877381b234e0df34176` with CPython 3.12.13 and the commit-pinned Phase 7A fork. The historical revision remains unavailable. The on-off archive and two boundary sources in this checkout matched the manifest hashes. [SSDDR integration log](benchmarks/results/phase7f-ssddr.log)
