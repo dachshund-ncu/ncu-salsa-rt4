@@ -1,5 +1,23 @@
 # NCU SALSA RT4 maintainer notes
 
+## Permanent scientific preservation constraint
+
+Architecture, storage, API, performance and dependency work must preserve
+established scientific algorithms, numerical precision, coordinate and
+polarization conventions, masking, RMS and uncertainty estimators, RAW
+processing, FFT/rotation/folding, and the numerical outputs of existing
+scientific pipelines. Audit findings, historical discrepancies, proposed
+formulas, analytical models and compatibility recommendations **do not
+authorize scientific corrections**. Any intentional scientific change
+requires a separate, explicit maintainer decision with independently
+validated evidence, named/versioned semantics and regression coverage.
+Do not regenerate historical references to hide numerical changes. S.1
+does not alter reconstruction, Hanning, Stokes, RMS, resampling or RAW
+science. The separately approved informational amplitude-unit policy
+permits diagnostics but no unit-based rejection, exclusion, inference
+or conversion, and does not authorize changing arithmetic.
+
+
 ## Phase 1 audit baseline
 
 The Phase 1 audit covered SALSA `0.1.4` at commit `401ff26360ce2358d5ebc1b7147a6e92bcafdb09`. Findings below describe that revision. The sibling SSDDR checkout used for compatibility review was at `c44cf546474b50a7046ab2fc8a2011c7e494dffd` and pinned that SALSA revision. Treat observed behavior as a regression reference. Scientific validity requires independent evidence.
@@ -1033,3 +1051,1497 @@ Each installed environment ran from outside the checkout with sockets blocked. F
 - SSDDR's declared and locked dependency still targets `401ff26360ce2358d5ebc1b7147a6e92bcafdb09`. Integration requires an explicit candidate pin, a refreshed SSDDR lock and an installed-environment smoke on the target deployment. Keep compact mode opt-in through that rollout. Use prepared astronomy resources before starting long-lived RAW workers. Set archive and upload budgets at admission and bound concurrent work against scratch and memory capacity. Cleanup after abrupt worker termination remains the deployment's responsibility. The four-worker spawn result provides a measured starting point for the throughput and memory trade-off. [SSDDR pin](../simpleSingleDishDataReductor/pyproject.toml#L36) · [SSDDR lock](../simpleSingleDishDataReductor/uv.lock#L652)
 
 **Verdict.** Ready for SSDDR integration testing at the candidate pin. Refresh the SSDDR lock and run its installed-environment smoke before rollout. The reviewed reduction and FITS contracts passed both mode suites, the frozen scientific comparisons and the clean installation checks.
+
+## Phase S.0 — scientific and architectural audit (9 December 2026)
+
+**Subsequent decision:** [Phase S.0.1](#phase-s01--spectral-coordinate-verification-9-december-2026) supersedes S.0 recommendations about rejecting missing or conflicting amplitude units and resolves nominal bandwidth versus center-span spacing. Preserve the following S.0 historical findings and measurements as recorded.
+
+**Status: audit complete; stop for maintainer review before S.1.** This is a new
+baseline, not a replacement for Phases 1–8. SALSA 0.2.0 at
+`4be8bd2bdfc1f549493a51cc616b4959abb8ff22` was compared with RT4SV++ Desktop
+2.0 at `5f90fe98564a672da874307a522ab8088f883bed` (the dereferenced
+`v2.0` tag). SSDDR was inspected at
+`421f70b80b619b5427fa7eeb2994cce332c99934`; the Online checkout,
+`../rt4-simple-fits-viewer`, was inspected at
+`7401a7dcad54fb6aea198a1ad65d2e0eb8484c9b`. Desktop is the workflow and
+historical numerical reference, not an authority that overrides physical
+coordinate metadata or independent science. No implementation, dependency,
+version, original observation, historical audit documentation, or sibling
+checkout was changed. All new generated material is in ignored
+[`build/s0/`](build/s0/) (about 1 GiB, mostly disposable FITS copies).
+The [audit manifest](build/s0/audit-manifest.json) identifies revisions,
+fixture hashes and captured artifacts. Earlier tracked numerical and
+performance references were left intact.
+
+### S.0 architecture and public API inventory
+
+SALSA should be usable from an ordinary Python program without a GUI,
+web request, model, archive service or user session. Its domain is ingest,
+validation, observation identity/metadata, native spectral data and datasets,
+scientific selection, computation, reduction, calibration and scientific
+serialization. Local input resolution and scientific quality-mask application
+are domain utilities; deployment-wide storage, selection authorization, archive
+catalogs, resource quotas, HTTP/binary transport, session/transaction ownership,
+visualization, model discovery/download/inference and automatic segmentation
+are application responsibilities. Consume explicit validated masks, proposals
+and plans, not model objects. Do not make Qt, Flask, ONNX Runtime, a database,
+or an application server dependencies of the scientific core.
+
+| Current surface | Contract and ownership |
+|---|---|
+| [Package exports](ncu_salsa_rt4/__init__.py) | Lazy `ScanSet`, `FitsSpectrum`, `FitsCube`; `initialize_astronomy`, `AstronomyDiagnostics`, `AstronomyInitializationError`; `ArchiveLimits`, `ArchiveLimitError`, `ScanLoadError`, `FitsLoadError`, `SpectralGridError`, `SpectralGridWarning`. Direct submodule imports also work. |
+| [RAW observation](ncu_salsa_rt4/scan_set.py) | Eager path constructor, ordered scans and mergedScans, on/off flag, optimized/scalar and threaded/sequential settings, keyword-only archive limits and compact memory. `read_scans_from_filenames`, `proceed_scans`, `proceed_scans_sequential`, `merge_scans`, `save_to_file_json`. Context-managed per-observation extraction; source paths in scans point to released scratch. JSON is per-scan four BBC arrays in mK (no physical axis), caller should supply unique destination. |
+| [Scan](ncu_salsa_rt4/scan.py) / [MergedScan](ncu_salsa_rt4/scan_merged.py) | Fixed-position headers and four ACF blocks; staged mutable correction, taper, rotation, statistics, temperature, FFT and calibration. Pair arithmetic in K, pair time second raw scan, observation MJD mean raw times. Retain pair order, `pols`, independent `backupPols`, aliased constituent Tsys and metadata; `fit_cheby`, `remove_channels`, `cancel_remove` are existing edit APIs (polynomial, not Chebyshev). No safe idempotent general-purpose rerun contract. Compact mode removes intermediate arrays, not final pair arrays. |
+| [Reduced FITS](ncu_salsa_rt4/fits_spectrum.py) | HDU 1 scalar real Pol 1/2, RT4-specific required cards, eager string-path or seekable stream/FileStorage input; explicit close/unlink, stream remains caller-owned at EOF. Independent observations own mutable LHC, RHC, I, V, velocity arrays. L/R are reversed views of whole decoded table backing allocation; I/V are separate and may become inconsistent after caller edits. Filename only, string-valued rounded `get_header_data`, public `read_data_from_header`, `get_dataframe` (Velocity, I, LHC, RHC, V), `get_integrated_flux_density` ([MJD,I,V,LHC,RHC]), `make_slice` copies selected arrays but preserves original RMS/metadata. No AVR reader, generic FITS WCS ingestion, frequency-array public getter, typed metadata record, or FITS writer. |
+| [Dataset](ncu_salsa_rt4/fits_cube.py) | `FitsCube(cat_with_source=".", fits_files=None, *, strict=False)`, catalog glob or ordered input list, basename flags for paths only, stable ascending MJD, duplicate entries retained. Exposed mutable spectra list, first live velocity array, MJD array, `get2_ddata_array` (channels × observations, Float64), `get_mean_spectrum` (Velocity,I,V,LHC,RHC), per-epoch integrated array or DataFrame, `get_light_curve` (MJD followed by I,V,LHC,RHC each with RMS), inclusive physical/time `make_slice` copies data. Empty handling differs by operation; strict validation checks live mutable arrays at joint use rather than admission. No AOV interval, peak, VI/FI/χ², configurable RMS, typed uncertainties or transactional dataset replacement API. |
+| [Astronomy](ncu_salsa_rt4/astronomy.py) / [archive budgets](ncu_salsa_rt4/_raw_archive.py) | Explicit checksum-prepared offline resource initialization and diagnostics, lazy RAW dependency, validated bounded archive extraction. Preserve the known RAW astronomy and pairing limitations in historical notes; science regression is still behavior characterization. |
+
+Current dependencies are NumPy >=2.0, Astropy >=6.1, fitsio >=1.3, jplephem
+>=2.24, PyERFA >=2.0.1.3, pandas >=2.2.2, mpmath, Werkzeug and the
+commit-pinned barycorrpy fork. setuptools >=61 and Python >=3.11 are
+declared; pytest and pandas-stubs are development-only. NumPy, CFITSIO
+(fitsio), Astropy/PyERFA and transitive SciPy use native code. Pandas belongs
+at result adaptation, Werkzeug at stream adaptation rather than the model.
+Retain installer compatibility and offline FITS startup. No new runtime
+dependency is justified by this audit.
+
+**Desktop architecture to learn from.** [Observation](../rt4svpp/data/observation.h)
+is a record of native rows, typed metadata, exact double axes, RMS,
+normalization and file identity. [SampleRow/SharedAxis](../rt4svpp/data/spectral_storage.h)
+keep unscaled E circular samples compact, promote edits and science to
+double, and share immutable identical axes. [Observation IO](../rt4svpp/data/observation_io.cpp)
+decodes direct CFITSIO handles or fixed-format AVR, resolves lists relative
+to their source and stages verified edits; [spectral_container](../rt4svpp/data/spectral_container.cpp)
+loads and validates into a separate vector (bounded parallel decoding only
+if CFITSIO reentrant), stably sorts records and publishes on success. Its
+const scientific API is separated from GUI plot buffers. Native
+[VelocityGrid](../rt4svpp/data/velocity_grid.h) describes midpoint bin
+edges, nearest covered centers and inclusive center intervals without
+rectangular resampling. Preserve these useful separations in Python, not
+Desktop GUI state, QSettings, dialogs, calibration-download code, plot
+caches or file-writeback defaults. Desktop has Qt-independent
+spectral_analysis and time_series_analysis (GLS, spectral window, FAP,
+phase/model; dedup only for prepared periodogram inputs). Scientific
+period analysis can be a later library module with separate references.
+
+**Downstream compatibility.** Online pins the audited SALSA commit
+`4be8bd2b...` in its [pyproject](../rt4-simple-fits-viewer/pyproject.toml). Online's
+[datasets.py](../rt4-simple-fits-viewer/src/rt4_simple_fits_viewer/datasets.py)
+constructs individual spectra, records original metadata separately,
+freezes arrays, owns a tuple in a dataset revision, and creates a strict
+empty cube then assigns a subset of spectra without redecoding. Preserve
+native arrays, filenames, timestamps, stable ordering, error types,
+string header fields and legacy matrix/DataFrame schemas until a migration
+adapter is adopted. [services.py](../rt4-simple-fits-viewer/src/rt4_simple_fits_viewer/api/services.py)
+adds source-label warnings and stronger known/unknown unit guards,
+converts an already-created Float64 matrix to Float32 for transport,
+reports selected channels, and rejects out-of-range velocities.
+[analysis.py](../rt4-simple-fits-viewer/src/rt4_simple_fits_viewer/api/analysis.py)
+calls SALSA mean and exclusive integration, uses a private compatibility
+check, and implements independent-noise errors with the duplicate Desktop
+RMS routine in [desktop.py](../rt4-simple-fits-viewer/src/rt4_simple_fits_viewer/api/desktop.py).
+Some Online light curves still use SALSA RMS. Move these scientific
+calculations behind a public SALSA result API only after parity fixtures
+exist; leave RT4B, HTTP, resource reservations, revision IDs, archive
+publication and authorization in Online. Native ragged grids will require
+an explicit per-epoch representation or chosen regrid policy, not a hidden
+matrix substitution. Preserve old clients and avoid exposing raw mutable
+datasets across users. The Online [historical architecture audit](../rt4-simple-fits-viewer/docs/architecture_audit.md)
+was read and not modified; current code, not its historical route sketches,
+defines current behavior.
+
+### S.0 method and differential scientific findings
+
+Compiled a fresh Qt-independent C++17 executable with GCC 16.2.1, -O2,
+directly from the Desktop 2.0 data sources (CFITSIO 4.6.3, local CCfits).
+The old existing prebuilt Desktop executable reported 1.53 and was not
+used as a reference. [Reference harness](build/s0/desktop.cpp) emits
+17-digit native values, metadata, integrated values/errors, AOV/nearest
+native selection, AOT, peaks and variability; a
+[second harness](build/s0/desktop_extra.cpp) exercised actual exporters.
+[Fixtures](build/s0/fixture-manifest.json) include five copied real Cep A
+observations, deterministic asymmetric rows of 1,024/2,048/8,192/22,000
+channels, E and D precision, stable duplicate timestamps, shifted grids,
+unknown/Jy/K/partial declarations, missing interior/edge/RMS samples,
+modern per-BBC mismatch, short spectra and calendar boundaries. Each
+case has [Desktop TSV, SALSA NPZ, analytical NPZ and diagnostic JSON](build/s0/reference/).
+Additional [probes](build/s0/extra-probes.json) cover finite Float32 overflow,
+absent Tsys and a same-length shifted grid. The analytical fixtures are
+computed from stored FITS rows using independent axis, arithmetic, time,
+trapezoid-weight and noise expectations. They separately describe each
+historical convention; agreement with either is not proof of physical
+correctness. [Analytical checks](build/s0/analytical-verification.json)
+matched both readers' intended arrays and RMS, homogeneous real and
+synthetic AOT, native AOV and integration, selected peaks and independent
+vector expressions for the historical variability calculations. No
+standards or uncertainty changes were applied.
+
+Severity: **critical** incorrect physical pairing/unit or unsafe scientific
+result; **high** potentially material scientific or lifecycle effect;
+**medium** compatibility/metadata/estimator/policy issue. Classification:
+**D** implementation defect, **C** intentional convention, **H** historical
+compatibility, **A** scientifically ambiguous/maintainer decision.
+
+| Topic | Actual differences, evidence and disposition |
+|---|---|
+| Frequency/velocity and Doppler — high, A/H; explicit-card mismatch D | Both reconstruct a relativistic center from `VSYS+DOPP_VTO` using `fc=f0*sqrt((1-beta)/(1+beta))` and radio velocity `c(1-f/f0)`, with FREQ Hz, FRQ_RANG MHz, km/s, c=299792.458. SALSA centers run from `fc-B/2` to `fc+B/2` inclusive (B/(N−1)); Desktop starts at `fc-B/2` and takes N centers spaced B/N, ending one step short of upper edge. Both reverse rows, so their largest velocity is equal and low-velocity endpoints differ by one Desktop channel, not a constant half-channel shift. At 6,668.518 MHz, B=2 MHz, N=2,048, max difference 0.043902719 km/s; N=1,024: 0.087805438; N=8,192: 0.010975680; N=22,000: 0.004086944. DFT sample spacing naturally B/N for full sampled bandwidth, but SSDDR explicitly exports FRQ_BEG/END as first/last row centers and FRQ_RANG as their difference: B/(N−1) exactly reconstructs those grids. Neither reader uses those endpoint cards as authoritative WCS; neither validates RESTFRQ vs FREQ or checks FRQ_BEG/END against reconstructed centers. Do not blindly replace denominator; define semantics by product provenance, use explicit validated coordinates where available, and separately decide legacy fallback and true instrument channel-center placement. RAW Doppler is a different stage (radio shift with barycentric/LSR corrections); no applying the raw corrections again to already corrected FITS. |
+| Metadata — medium, C/A | Both use equivalent source cards, UTC DATE-OBS, positive FREQ/BW, arithmetic TSYS1/2 with TSYS fallback. Desktop also reads FRQ_BEG/END, DOPP_VSU/VOB, retains JD/decimal year/elevation; SALSA reads modern per-pol FREQ/FRQ/VEL mismatch and GRIDMATCH, Desktop ignores them. Desktop defaults absent AZ/Z and Tsys to 0; SALSA requires AZ/Z, missing Tsys NaN, fallback for nonfinite. Missing Tsys fixture reproduced NaN vs 0 K; zero is not a measured physical system temperature. Define typed nullable metadata, preserve original header values and time roles. SSDDR uses first-raw ISO for DATE-OBS, not observation mean MJD. |
+| Polarization and edges — high, C/H/A | Both reverse Pol 1→LHC, Pol 2→RHC and compute I=(L+R)/2, V=(R−L)/2. SALSA zeroes exactly 25 each end; Desktop 24 (AVR has 2,000 recorded values padded to 2,048 and retains independent I/V, milli-units divided by 1,000). Thus channels 25 and N−24 differ in 1-based output. Edge zeros are synthetic masks, not valid measured zeros; new model should keep raw stored values plus quality mask and legacy masked view. Do not assume the historical circular-sign convention is independently physically verified; consult instrument and IAU convention before changing it. SSDDR currently exposes V=R−L in its combined view, twice reader V, a high-priority cross-application convention decision, not justification to double reader V. |
+| Arithmetic — high, D/H | SALSA uses input dtype for arithmetic (E big-endian Float32, D Float64, integers admitted); I/V, squares and means on E can round or overflow *before* promotion to Float64 in result frame. Real common unmasked rows deviated by up to 3.05176e−5 from double science. Finite E L=R≈2.55424e38 produced infinite I and RMS in SALSA; Desktop double I≈2.55424e38 and finite RMS. Integer sums/products can similarly wrap. Desktop stores circular E in Float32 losslessly where possible, but promotes to double for science. Adopt Float64 calculation in new API, keep native storage only after scale/offset/null/exactness validation; freeze legacy dtype and numerical differences until approved migration. |
+| RMS — high, D/C/H/A | SALSA `[25:300]` and `[-300:-25]`: 550 values, divides sum squares by 549. Desktop inclusive one-based 100–400 and 1648–1948 for shortest width ≥1948: 602 values, denominator 601; scales both windows from shortest width otherwise. Neither subtracts mean: this is zero-baseline noise estimate, not conventional sample standard deviation. For wider grids Desktop fixed windows may land far from right edge; heterogeneous shortest-grid windows do not represent identical physical noise intervals. Five real spectra show I residual RMS differences −0.02994 to +0.00633 in undeclared amplitude units. For 100 channels SALSA accepts, windows each contain 75 values with 50 overlapping, zeros included, fixed denominator 549; example I RMS 1.286 versus 3.043 on actual 50 disjoint unmasked values with denominator 49. Desktop scaled windows entirely within masked edges yield 0. Both are invalid noise choices for that example. Support explicit nonoverlapping valid windows, actual count, mask and estimator identity. Choosing absolute, fractional or physical bounds, about-zero vs centered RMS and denominator is a decision, not a performance optimization. |
+| Units — critical, D/H | Neither performs K/Jy conversion. Desktop demands identical per-pol declared units (actual named column TUNITn, BUNIT fallback) and rejects known/unknown mixture at dataset admission. SALSA reduces declarations to a set, loses per-pol unknown status and accepts known/unknown or one known plus one undeclared even in strict mode; K/Jy warns permissively, rejects strict joint operations, but per-scan Stokes already computed. Fixtures reproduced all three. Historical all-unknown is legitimate, not evidence of Jy; all 18 checked-in FITS have no TUNIT/BUNIT. Preserve declarations per row, normalize only verified equivalent units and prohibit combining incompatible/unknown-vs-known without explicit policy; no guessing calibration. |
+| Missing/invalid samples — high, C/D/A | SALSA rejects any NaN/Inf even in masked edges. Desktop CFITSIO maps null to NaN, masks 24 edges, accepts interior missing outside RMS, rejects invalid RMS/support, carries NaN through interval means and AOT; peak and variability wrapper reject incomplete observations. Edge-null and interior-null fixtures reproduced differences; RMS-null rejected both. SALSA only validates stored pol finiteness, not derived overflow; later mutations invalidate earlier checks. Distinguish missing, flagged, structural edge and out-of-coverage masks, define operation-specific reject/propagate/exclude policy plus valid counts and coverage; never implicitly replace missing with zero or nanmean. Integer TNULL/scaled FITS, Inf and negative/zero Tsys need explicit policy and tests. |
+| Observation order and duplicate MJD — medium, C/H | Both stable sort MJD and retain duplicates (fixture input later, duplicate, first becomes duplicate, first, later). No implicit merge or de-dup; Desktop unique MJD cells display first stable record, but all original observations remain selectable and AOT/AOV use all. Periodogram dedup first valid exact MJD is analysis-specific. SALSA identity is list position plus basename; Desktop absolute path and file revision, Online revision+observation ID. New scientific observation identity must not be time or basename alone. Coordinate precision can turn nearly simultaneous observations into ties. |
+| Heterogeneous and incompatible grids — critical, D/C/H | Native heterogeneous records load in both. SALSA rectangular matrix and AOT reject different sizes, but same-size shifted grids are index-paired with a warning by default; strict rejects. SALSA light curve resolves one first-axis index, reuses it at every epoch, can clamp out-of-range or fail for short epoch, warns in permissive mode. It does not find native nearest channels. Whole-cube integration bypasses strict compatibility even for GRIDMATCH=False or conflicting units. Desktop uses native midpoint bins/per-epoch nearest (higher physical midpoint tie, missing outside half-bin extents), inclusive physical center ranges and local-channel AOV; AOT, peak and variability require matching counts/coordinates (tolerance min(1e−6 km/s, 0.001 local spacing)). SALSA uses 1e−6 km/s fixed plus rest-card tolerances (100 Hz for legacy, 1e−5 Hz modern); stronger modern mismatch checks detect cases Desktop accepts. Matched 1 km/s shift, 4-width ragged and GRIDMATCH=False fixtures reproduced. Use explicit native or strict shared-grid operation; no implicit index pairing/resampling, no velocity clamping masquerading as coverage. Define grid identity/frame/rest policy and separate physical/source identity from FITS OBJECT. |
+| AOV — high, C/A | SALSA has only nearest-index light curve and slice, no AOV mean. Desktop local inclusive bounds valid on shortest grid, or inclusive per-epoch native centers within velocity interval, or interval derived from chosen reference epoch/channel centers. Equal sample mean, not width-weighted, partial coverage accepted and native provenance returned; no coverage yields NaN. RMS column is *input per-epoch channel RMS*, not standard error of AOV. Native interval and nearest tests matched analytical selections and means. Need approval for per-channel vs width weighting, coverage threshold and distinct uncertainty label. |
+| AOT — medium/high, C/A | SALSA equal epoch-weight arithmetic mean, typed temporary stack per pol; result no uncertainty, uses first grid. Desktop equal epoch mean in double, propagated independent-epoch noise `sqrt(sum sigma_i²)/M` and no missing exclusion. For overlapping/repeated observations independent-epoch noise may be false. Both retain duplicate epochs; weighting by Tsys, exposure, uncertainty or inverse variance is a new explicitly named method, not a default change. Verify original masks and grid before aggregation. |
+| Integration and bounds — high, C/H/D | Both trapezoidal using actual center spacing. Desktop inclusive 1-based bounds a..b, positive widths even for descending axis; SALSA strictly excludes a/b (101..120 samples 102..119, Desktop samples 101..120). SALSA silently returns zero if fewer than two selected samples/reversed/outside bounds, integrates native grids separately, signed width if mutable slice reverses axis. Desktop validates exact ascending channel ordinals, singleton zero, per-pol uncertainty sigma × Euclidean norm of trapezoid weights (independent channels). Online currently exposes exclusive bounds, adds independent-noise propagation. Keep old schema and bounds explicitly versioned; choose inclusive public scientific convention and documented Python half-open indexing for new methods only after review. Separate physical interval integration and cell-weighted quantities from center trapezoid. |
+| Peak light curve — medium/high, H/A | No SALSA API. Desktop sorts Stokes I samples using historical pairwise swaps, selects up to three brightest (not necessarily adjacent), averages their velocities and all four pol values on same channels. O(k²) range sort; preserve tied selection or define intentional new deterministic tie behavior before optimizing. Rejects heterogeneous/incomplete spectra at wrapper boundary. Reports input RMS, not peak mean uncertainty; selected top samples are biased order statistics, independent-average formula would not describe it. |
+| Variability — high, H/A | No SALSA API. Desktop VI lower/upper emission-only extrema adjusted by error `hypot(RMS,r·flux)`, max >3σ and corrected difference >0.1 (amplitude-unit-dependent), otherwise zero. FI uses historical weighted moment `sum(w f(f−mean))`, excess `(moment/(M−1)−1)M/sum(w)`, sqrt/positive arithmetic mean, requires mean≥3 mean RMS and positive excess. Reduced χ² uses arithmetic (not weighted fitted) mean and residual/error, divides M−1; e.g. f=(1,3), σ=(1,2) gives 1.25 rather than χ²=0.8 for weighted fitted mean. Zero error disables FI/χ²; singleton or nonfinite result may be indistinguishable from physical zero, negative V ignored by VI. These are reproducible historical definitions, not universal correctness, and fixed 0.1 is not unit-invariant. Preserve named compatibility profile; require scientific review of estimator, signed signals, thresholds, missing/error states, calibration correlations and weighting. |
+| Time and decimal year — high, D/H | SALSA Astropy Time UTC MJD, ISO original card; RAW also decimalyear; no FITS decimal year result. Desktop JD arithmetic ordinary fractional 86400-day and historical Julian/Gregorian switch, ISO preserved for FITS, AVR ISO truncates fractional seconds. On ordinary real dates Desktop MJD differed from Astropy by ≤23.3 μs (JD then subtract large offset). Leap fixture 2016-12-31T23:59:60 differs by ≈0.999988 s; historical desktop UTC arithmetic places it at next midnight. Desktop legacy decimal formula counts Jan 1 as day one, uses 365.25/366.25 and incorrect century predicate `year%4==0 && (year%100!=0 || year%400!=0)`. Jan 1 2000 is already ~0.9993 day ahead of Astropy decimalyear in 365-day equivalent; March 1 1900 ~1.79 days ahead. Presentation top axis in Desktop 2.0 uses correct Gregorian zero-based year fraction, independent from export legacy value. New authoritative time should use explicit scale, Astropy UTC with fractional/leap handling, distinguish acquisition/aggregate timestamp, retain old decimal export only in legacy profile. |
+| Exports — medium, H | SALSA returns DataFrames/raw arrays and RAW JSON; not a Desktop scientific file-export equivalent. Desktop DAT/TXT/CSV in classic locale, one-based inclusive bounds, MJD/year, optional ISO, alternating I,V,LHC,RHC value/error and declared unit (integrated unit × km/s); AOV provenance includes reference/native bounds, actual coverage/mean velocity, observation number/path, mode. Actual captured [exports](build/s0/export-reference/) include AOV/AOT, integration, peak, VI/FI/χ², RMS, Tsys, single-spectrum and legacy DAT. Desktop fixed text often 7 decimal digits; internal numeric fixtures retain 17. AVR write-back edits verified files, FITS preserves other HDUs and masked original edges; no automatic write-back in new SALSA. SSDDR FITS exporter uses reversed Float32 circular rows and modern LHC-reference metadata, explicit per-pol grid and calibration provenance. Preserve byte/text compatibility where needed and expose typed results plus optional explicitly requested export; never modify archives in place by default. |
+
+Additional architectural risks: mutable aliases make cached grid/RMS and Stokes
+validity unreliable, and repeated per-operation validation costs O(total
+samples). String headers and unit sets are lossy, stages mix decoding,
+calculation and presentation, path flags depend on CWD even with explicit list,
+large FITS loads have no library-level allocation admission estimate,
+and eager copies/stacks/rectangular matrices create avoidable working memory.
+A new dataset should be an immutable validated native-record snapshot with
+controlled transformations returning independent results, read-only views and
+explicit ownership; don't quietly freeze the writable compatibility class
+used by clients. Preserve atomic replace/failure semantics at calling layer.
+Resolve path/list/flags explicitly (Desktop flags beside first input vs
+SALSA default CWD); input order/record identity stable within ties. No
+process-global observation store.
+
+### S.0 Hanning and spectral-response audit
+
+[RAW stage order](ncu_salsa_rt4/scan_set.py#L161) calls
+[`Scan.hanning_smooth`](ncu_salsa_rt4/scan.py#L471) once after Van Vleck
+correction (both paths), before fractional linear-phase rotation,
+Hermitian reflection, FFT real-part and half selection. It multiplies
+`auto[:,1:]` by `cos²(pi*(j-1)/8192)`, j=1..4096. The omitted raw
+index 0 is not the first FFT lag. With k=0..4095 placed in the FFT input,
+zero Nyquist lag at index 4096, conjugate mirror for negative lags, the
+effective full periodic weight is exactly
+`w[k]=cos²(pi*k/8192)=1/2+1/2*cos(2*pi*k/8192)`. The real even
+periodic weight commutes with the phase rotation on the full mirrored
+array. Its normalized DFT has only `W[0]=1/2, W[±1]=1/4`.
+Multiplication in ACF domain is therefore circular convolution in the
+full 8,192-bin spectral domain with `(1/4,1/2,1/4)`, **not an
+additional smoothing pass on the final 4,096 or folded 2,048 bins**.
+The actual Scan window was exercised on an isolated ACF, and a fractional
+phase reflected FFT was compared to the convolution: max absolute
+difference 7.11e−14, off-kernel weight ~1.11e−17. [Derivation replay](build/s0/actual-taper-verification.json).
+The selected-half endpoints have neighbors from outside that half;
+do not blindly use zero padding, circular roll within the half, or
+renormalized endpoints. Folding, interpolation, baseline subtraction and
+pair arithmetic are downstream of this operation.
+
+For an ideal white independent equal-variance full spectral input
+`sigma0² I`, this kernel has amplitude response to a bin-centered
+line (0.25,0.5,0.25); Hann lag-window equivalent noise bandwidth 1.5
+native FFT bins (`N*sum(w²)/sum(w)²`), nominal amplitude half-maximum
+width two bin spacings (not equal to channel spacing or ENBW). Actual
+instrument resolution requires full analog/digital instrumental response,
+Doppler and fold convention; don't infer it solely from FITS N and BW.
+For independent input noise away from boundary effects, the convolution
+covariance at lags 0,1,2,>2 is `sigma0²*(3/8,1/4,1/16,0)`;
+normalized correlations 1, 2/3, 1/6. Noise samples are not independent.
+Mean/integral/profile uncertainties depend on `wᵀ C w` (where w are
+analysis weights); assuming diagonal C is not generally valid. For a
+long uniform average, using measured post-taper RMS as if independent
+would underestimate ideal standard error by approximately sqrt(8/3).
+This is a conditional mathematical model, not a measured covariance
+matrix for RT4 observations. Hermitian dependence, digitization, switching,
+baseline fit (longer-range correlations), flag interpolation, spectral
+fold, calibration and correlated epochs all affect real covariance.
+Future profile fits should accept response kernel and covariance model,
+require provenance, and test simulated line widths/flux recovery and
+noise before altering reported uncertainties. No uncertainty formulas
+were changed or reapplied in S.0.
+
+SSDDR's [numerics](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/numerics.py)
+fits a polynomial on explicit continuum support (mandatory default 1%
+baseline-edge exclusion, not a taper), subtracts and folds frequency-switch
+halves `(first−second)/2`, leaves on-off unfolded, stacks equal-weight
+accepted pairs, interpolates selected channels and final-fits/calibrates.
+No second Hann or spectral smoothing found in this path. Desktop and SALSA
+reduced readers only mask edges; they do not apply Hann. All 18 bundled
+historical FITS lack explicit applied-window/kernel/resolution provenance
+(MYLOVE SOFTWARE, version or placeholder, SCAN_TYP=FINAL are insufficient).
+Current SSDDR exports calibration and grid provenance but no explicit
+lag-taper history. **Do not smooth archival reduced observations again.**
+Propose explicit per-product/per-pol provenance states: `applied`
+(verified processing stage/algorithm/version, lag N, parameters, order,
+response and nominal spacing, upstream hashes), `not_applied` (verified
+chain omits taper), `assumed_applied` (documented reduction-history
+evidence, not proof, assumption source and author), `unknown` (default
+for historic products without evidence). Keep applied edge masking separate,
+record folding and interpolation, and attach response/covariance model with
+assumptions and limitations; provenance must travel through averaging,
+physical selection and export. Never promote assumption to verified
+application automatically.
+
+### S.0 performance baseline
+
+[Environment](build/s0/benchmark-environment.json): Fedora 44 x86-64,
+Linux 7.3.7, glibc 2.43, i5-11400F (6 physical cores/12 logical CPUs),
+31.2 GiB RAM (~22 GiB available at setup), NVMe workspace; CPython
+3.11.18, NumPy 2.4.2, Astropy 7.2.0, fitsio 1.4.2, pandas 3.0.5,
+barycorrpy 0.5.0, mpmath 1.4.0, jplephem 2.24, PyERFA 2.0.1.5,
+Werkzeug 3.1.8, SciPy 1.17.1, pytest 9.0.2. Single native numerical
+thread, fresh process per case, 12-CPU affinity, performance governor
+observed, no concurrent benchmark during SALSA sweep. This is a new
+host/workload, not a matched comparison with Phase 8. One sample per
+case/cache mode (not a median/p95); wall stage instrumentation overhead
+included. Explicit path selection, one extra flagged file per synthetic
+load, unique physical files copied from deterministic templates, equal
+MJD duplicate epochs intentional. Heterogeneous cycle 1024/2048/8192/22000
+channels (average 8,316 at multiples of four); real series = first 128/512
+distinct Desktop Cep A paths copied and hash-verified, plus five SALSA
+real Cep A files. Warm: pre-read all files. Evict: POSIX_FADV_DONTNEED
+on each input before opening; best-effort cold input-page-cache proxy
+(no guarantee of cold filesystem metadata/device cache, no global cache
+flush). Replacement is naturally warm; no cache configuration changes
+to host. Fixture creation, process/import startup, explicit path-list
+creation and cache preparation are excluded from constructor spans.
+[Runner](build/s0/bench.py), [30 completed JSON cases](build/s0/measurements/),
+[fixture hashes](build/s0/audit-manifest.json), [checkpoint](build/s0/benchmark-checkpoint.json).
+
+All timings in milliseconds; RSS MiB. Construction times are warm / advisory
+eviction. Live, lifetime peak (including replacement with old dataset
+alive) and released RSS are warm case point samples/high-water mark
+(Linux getrusage can slightly underreport relative to /proc point RSS).
+AOT and matrix on heterogeneous shapes reject, not successful science.
+Heterogeneous light curve is existing permissive **invalid physical
+index reuse**, not a performance target for new native science. Integration
+uses exclusive 101..120 on each epoch. Mean, curve, matrix and integration
+were timed separately without serialization.
+
+| Workload, epochs | Construct warm / evict | Live / peak / released RSS | Replacement | AOT mean | Integrate | Light curve | Matrix |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Real 5 | 5.3 / 14.2 | 96.6 / 97.1 / 97.4 | 4.4 | 0.43 | 0.52 | 0.13 | 0.09 |
+| Real 128 | 130.2 / 135.8 | 103.1 / 110.0 / 106.3 | 122.2 | 4.32 | 13.63 | 3.07 | 3.22 |
+| Real 512 | 469.3 / 590.3 | 122.9 / 149.5 / 125.1 | 417.4 | 13.97 | 51.77 | 9.14 | 15.21 |
+| Homogeneous 5 | 6.0 / 14.7 | 98.4 / 98.9 / 99.2 | 4.8 | 0.58 | 0.66 | 0.33 | 0.11 |
+| Homogeneous 128 | 105.1 / 124.8 | 104.5 / 110.9 / 107.4 | 109.5 | 4.00 | 13.13 | 2.34 | 3.90 |
+| Homogeneous 512 | 437.5 / 548.7 | 124.0 / 149.5 / 125.2 | 420.4 | 14.77 | 52.33 | 9.48 | 17.05 |
+| Homogeneous 1,000 | 859.4 / 1141.7 | 148.2 / 200.9 / 201.2 | 941.4 | 29.01 | 106.82 | 19.67 | 23.30 |
+| Homogeneous 3,600 | 2740.0 / 3370.5 | 284.4 / 470.8 / 471.2 | 2585.5 | 90.49 | 345.79 | 63.86 | 76.32 |
+| Homogeneous 10,000 | 7302.0 / 8858.0 | 617.7 / 1135.4 / 1129.7 | 7111.7 | 249.83 | 910.43 | 170.96 | 198.80 |
+| Heterogeneous 5 | 5.2 / 14.5 | 99.2 / 100.2 / 100.3 | 4.3 | reject | 1.26 | 0.12 | reject |
+| Heterogeneous 128 | 110.6 / 137.1 | 124.1 / 148.8 / 129.0 | 98.9 | reject | 34.85 | 0.86 | reject |
+| Heterogeneous 512 | 414.1 / 542.5 | 198.1 / 297.2 / 295.9 | 401.2 | reject | 141.20 | 3.42 | reject |
+| Heterogeneous 1,000 | 796.2 / 1076.6 | 292.9 / 489.6 / 297.1 | 768.2 | reject | 267.35 | 6.70 | reject |
+| Heterogeneous 3,600 | 2863.2 / 3931.3 | 803.2 / 1507.6 / 814.5 | 2738.2 | reject | 950.21 | 25.34 | reject |
+| Heterogeneous 10,000 | 8309.3 / 11677.3 | 2057.6 / 4013.9 / 4002.3 | 8077.6 | reject | 2883.38 | 87.42 | reject |
+
+Exclusive nested constructor stages (not additive with inclusive parent
+timings); metadata includes header read/validation, typed-card access,
+Astropy timestamp, unit/temperature checks and remaining glue. FITS
+decode is table read, open/close includes extension selection; polar
+validation/reversal/masking measured independently. Flag read and list
+filter separate; stage JSON has all calls and remaining overhead.
+[Catalog glob resolution](build/s0/path-resolution.json) alone took
+~9.7–10.6 ms over 10,001 entries and ~0.50–0.81 ms over 513
+(5 warm samples, no decoder). Explicit-list construction does not
+canonicalize/stat paths; actual I/O resolves them at FITS open.
+
+| Warm stage, ms | 128 homogeneous | 1,000 homogeneous | 10,000 homogeneous | 10,000 heterogeneous |
+|---|---:|---:|---:|---:|
+| Flag read + list filtering | 0.8 | 5.1 | 35.7 | 38.9 |
+| FITS open/close | 17.5 | 139.6 | 1141.1 | 1208.0 |
+| FITS table decode | 6.0 | 50.9 | 393.3 | 513.0 |
+| Metadata/validation remainder | 66.5 | 544.5 | 4741.4 | 4978.5 |
+| Coordinate reconstruction | 4.4 | 36.9 | 305.3 | 608.1 |
+| Stokes | 2.3 | 19.2 | 150.5 | 339.5 |
+| RMS (four calls/epoch) | 5.0 | 40.8 | 356.6 | 374.7 |
+| Stable sort | <0.1 | 0.3 | 1.7 | 2.1 |
+
+Per-observation metadata/time processing dominates, not FFT or
+matrix science. Prioritize separating decode, typed metadata and
+derived calculations, then profile specific timestamp/header costs;
+batch only equivalent timestamp parsing with leap/fractional validation.
+At 10,000 homogeneous E spectra the five logical arrays total 468.75 MiB;
+retained process ~618 MiB, operation peak ~777 MiB. At 10,000
+heterogeneous E spectra logical arrays 1903.38 MiB, ~2058 MiB live,
+~2060 MiB operation peak. Replacement peaks ~1.11/3.92 GiB
+respectively. Every case's old/released weakref count is zero and
+release is timed separately in JSON; GC did not lower large retained RSS
+(~1129.7/4002.3 MiB). This indicates allocator retention after object
+disposal rather than proof of live dataset leakage; no malloc_trim
+diagnostic or multi-cycle long-lived stress at these sizes in S.0.
+Do not count freed Python objects as immediately returned OS memory.
+Current mean builds full typed stacks, matrix allocates Float64
+rectangle, integration creates Python range/boolean masks per epoch,
+compatibility scans full coordinate arrays each call. Preserve scientific
+semantics while considering immutable axis interning, lazy/explicitly
+computed derived rows, blockwise Float64 accumulation, contiguous
+layout chosen by usage, per-record interval indices and memory-bounded
+results. Admission/replacement sizing must account for old plus new
+snapshot and transient arrays; do not choose a fixed server/file-count
+limit from these desktop measurements.
+
+SALSA AOV intervals, peak and variability are **not implemented**; their
+baseline entries are explicitly unavailable (not zero-cost operations).
+For useful non-equivalent comparison, direct Desktop C++ core, same warm
+synthetic inputs, one decoder worker, no GUI/export, separate measurements
+of all six counts per workload. [Desktop measurements](build/s0/desktop-measurements/)
+are illustrative single samples; not matched whole-app performance or
+a promise for Python. AOT/peak/variability include grid validation,
+peak/variability include full missing-sample check; peak bounds 101..120,
+relative calibration error 0.05 for variability. Heterogeneous
+AOT/peak/variability reject; native AOV succeeds. Values below ms.
+
+| Homogeneous epochs | Desktop load | Local-channel AOV | Physical AOV | AOT | Peak | VI/FI/χ² |
+|---|---:|---:|---:|---:|---:|---:|
+| 5 | 1.17 | <0.01 | <0.01 | 0.05 | 0.04 | 0.50 |
+| 128 | 17.61 | 0.03 | 0.06 | 1.25 | 1.19 | 14.37 |
+| 512 | 72.64 | 0.14 | 0.27 | 5.08 | 5.05 | 63.43 |
+| 1,000 | 142.65 | 0.38 | 0.52 | 9.70 | 10.25 | 126.31 |
+| 3,600 | 531.88 | 1.47 | 2.21 | 38.80 | 37.39 | 811.09 |
+| 10,000 | 1385.88 | 3.60 | 5.20 | 96.70 | 98.02 | 2620.92 |
+
+Desktop heterogeneous 10,000: load 2890.21 ms, local AOV 4.44 ms,
+physical AOV 13.20 ms. This identifies useful native-selection performance
+headroom, not requirements to port C++ wholesale. Profile matched
+scientific operations after a new API exists. Preserve and rerun on
+same host and fixture bytes with repeated randomized warm/evict cases
+before asserting speedup. Stress 10,000 × 22,000 all-wide was not
+necessary: the required heterogeneous mix already exercised ~4 GiB
+replacement peak, and target workload choices should be memory-aware.
+
+### S.0 verification and checkpoints
+
+The existing SALSA suite covers frozen RAW stages, scalar/optimized edge
+branches, current FITS products/path/stream parity, strict/permissive
+grid diagnostics, malformed inputs, archive budgets/recovery,
+astronomy lifecycle, concurrency, slicing and compact memory. Desktop
+has standalone observation, numerical, velocity-aware, CLI and
+time-series tests (including independent Astropy time-series fixtures)
+and modernization/parallel-loading/velocity/time-series benchmark
+runners in [tests](../rt4svpp/tests/). Online has analysis, binary,
+resource, API and browser tests and measurements; SSDDR has integration
+and unit tests for manual/programmatic/automatic workflows, calibration
+and exports. The previous SALSA regression suite remains the RAW
+migration gate. No new tracked tests were added in audit-only S.0; the
+ignored analytical fixtures and harnesses establish the candidate test
+scope for S.1+.
+
+Full SALSA run using `PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1
+OMP_NUM_THREADS=1 .venv/bin/python -m pytest -q -o addopts= -p
+no:cacheprovider`: 196 passed, 2 xfailed, 2 failures in 120.98 s (73
+warnings, principally existing ACF warnings). Both failures are
+manifest checksum verification of the *current* SSDDR observation.py
+against historical pinned bytes, not a numerical mismatch. The exact
+`c44cf546...` source blobs are now available locally; recovered two
+historical files via read-only git show into ignored
+`build/s0/historical-ssddr`, validated hashes against the unchanged
+manifest and copied the matching on-off input. Ran only the failed
+boundary tests using `SALSA_SSDDR_ROOT` pointing at that directory:
+2 passed (12 existing warnings) in 2.76 s. Thus all 198 non-xfail
+cases passed across the original and corrected-input replay, not a
+claim of one clean full run with current SSDDR source. Two xfails remain
+RAW pairing identity and shared JSON destination. [Original run](build/s0/salsa-tests.log),
+[historical source replay](build/s0/historical-boundaries.log). The
+current SSDDR revision is not the historical boundary; future migration
+needs fresh tests against that revision, not a golden reset.
+
+Resumption: [milestone checkpoint](build/s0/checkpoints.json),
+[reference checkpoint](build/s0/reference-checkpoint.json),
+[benchmark checkpoint](build/s0/benchmark-checkpoint.json),
+[real-series checkpoint](build/s0/additional-checkpoint.json),
+[Desktop comparison checkpoint](build/s0/desktop-extra-checkpoint.json)
+and [test checkpoints](build/s0/tests-checkpoint.json) identify completed
+work. Each expensive benchmark wrote a start checkpoint, atomically
+published a case JSON after completion, then wrote a completion checkpoint.
+Reference case summary is the completion marker. Existing valid cases
+are skipped by runners. The manifest verifies input bytes and hashes
+reference/result artifacts; do not rerun fixture creation on valid
+observations or replace historical results. All synthetic files are
+disposable. For replay in a new directory copy the scripts, use the
+recorded toolchain and hashes, and set PYTHONPATH to SALSA root
+(`PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1`).
+Use the source commits recorded above, not future Desktop or SSDDR tips.
+
+### S.0 SSDDR reduction migration boundaries
+
+Current pinned SALSA `9aeeb15dc6bbd3adba2a7e074186ffa2877d7a7f` in
+[SSDDR pyproject](../simpleSingleDishDataReductor/pyproject.toml);
+[observation](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/observation.py)
+constructs compact ScanSet, provides per-BBC diagnostics, inclusive
+frequency grid and radio velocities; [dataClass](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/dataClass.py)
+owns a mutable Qt-independent reduction session, per-pol/BBC selection,
+edited scan state, accepted residuals and final/calibration revisions.
+[numerics](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/numerics.py)
+is isolated pure computation. [programmatic](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/programmatic.py)
+uses explicit plans/providers, [review](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/review.py)
+defines proposals, [automation](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/automation.py)
+interprets classifier results and proposals; ML and model repository
+are outside SALSA. [exports](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/exports.py)
+constructs FITS and JSON, stages output and handles publication. Move
+science only, in small independently verified functions: native RAW
+metadata/grid/diagnostics, validated one-based range/mask adapter,
+interpolation with finite anchors, polynomial baselines with edge
+exclusion and rank check, residual/fold, stack/mean/RMS, final baseline,
+calibration factor application/table interpolation, I/V derivation,
+typed reduction results and science FITS/JSON serialization. Keep explicit
+calibration method/checksum/coverage, temperature units, on-off vs
+frequency-switch, both BBC slots and reported hardware IDs, calibration
+reversibility, backup and scan-edit semantics. Maintain currently
+exposed arrays and scalar compatibility in adapters. Validate mixed
+grid and per-pol intensity provenance before combination; do not
+silently align or convert. The current SSDDR FITS writer's endpoint,
+per-pol grid, first-scan DATE-OBS and Float32 export contract deserves
+a round-trip fixture. Do not move display, workspace/revision/publication
+policy, decision thresholds from ML, ONNX inference, segmentation,
+download/authentication, model-bundle management, cache ownership or
+application orchestration. Externally supplied plans/masks are data,
+validate their units, shape, coefficients, coordinate system, index
+convention, version, support and origin at the boundary. Use
+checksum-pinned science fixtures for both modes and separate current
+SSDDR integration tests; avoid simultaneous downstream migrations.
+
+### S.0 implementation sequence and decisions for review
+
+Recommended staged sequence (not implementation authorization):
+
+1. **S.1** public model and input contracts: immutable scientific
+   observation record, typed units/time/axes/masks/provenance and
+   dataset storing native records with stable identity, explicit input
+   resolution/flags and failures; separate reader and calculations
+   behind compatibility adapters. Add tests for identity, release,
+   stream ownership, metadata, dtype, unit declarations, invalid samples
+   and ragged/explicit-grid geometry. Initially preserve existing
+   numerical outputs in the legacy API and require explicit named
+   scientific policy for changed values. No web, UI or ML dependency.
+2. **S.2** scientifically reviewed reading/precision/RMS profiles:
+   authoritative explicit coordinate cards and legacy fallback,
+   Float64 calculations, missing/edge masks and independent scientific
+   fixtures. AVR support only with representative original AVR samples
+   and unit/header verification. Keep legacy products stable and
+   quantify every changed value.
+3. **S.3** native velocity-aware nearest and AOV, AOT, trapezoid
+   integration, peak and variability as validated pure functions with
+   typed result units, selection provenance, counts, and explicit
+   uncertainty method. Validate incompatible grids before shared
+   arithmetic. Separate historical Desktop/SALSA policy from
+   independently validated physical expectations. No blanket regrid.
+4. **S.4** spectral-response and covariance-aware operations, controlled
+   fitting and optional time-series analysis; validate against independent
+   synthetic truth and measured/instrument evidence. No additional
+   smoothing of reduced measurements.
+5. **S.5** performance and lifecycle: profile metadata path, compact
+   lossless storage, share only immutable exact axes, bounded decoder
+   concurrency, streaming/blocked reductions and predictable replacement
+   footprint. Rerun S.0 cases without overwriting them; enforce numerical
+   parity and long-lived resource tests before deployment. Performance
+   is a constraint throughout, not a reason to reorder science.
+6. **S.6** migrate discrete deterministic SSDDR scientific steps and
+   writers with on-off/frequency-switch and calibration/round-trip
+   goldens, then explicit-plan APIs. Integrate Online scientific
+   adapters separately, retain old contracts until consumer tests and
+   versioned migrations pass. Runtime dependency and packaging review
+   only when supported by measurements and maintainer decision.
+
+**Approvals needed before implementing changed science** (do not conflate
+agreement with Desktop and scientific correctness):
+
+- Choose coordinate authority per product: explicit row centers/valid
+  WCS versus inferred legacy B, actual center alignment and
+  N vs N−1 fallback; establish instrument-side rest/velocity conventions,
+  modern per-pol mismatch, tolerances and source/transition identity.
+- Decide whether 24 or 25 edge channels (or validated mask from provenance)
+  and whether masked channels may contribute to any result; confirm
+  Stokes V definition/sign and SSDDR factor-of-two migration.
+- Approve Float64 calculation with compact verified native storage and
+  separately named legacy dtypes/tolerances; define integer/scaled/null
+  FITS and overflow validation; choose known/unknown/unit-equivalence
+  combination policy and whether explicitly documented assumptions are
+  allowed. Do not invent unit conversions.
+- Choose RMS windows per observation or common physical interval,
+  zero-baseline vs centered estimator, divisor/count and invalid-window
+  behavior. Decide whether missing values reject, propagate or are
+  excluded for each operation, including how to report valid coverage.
+- Approve native interval/nearest midpoint, local channel, epoch and
+  physics selection conventions (new inclusive one-based external,
+  internal zero-based half-open recommended; legacy exclusive retained),
+  out-of-coverage behavior and duplicate epoch handling; whether
+  regridding is ever allowed and under what explicit physical/flux-
+  conservation contract.
+- Confirm AOV/AOT weighting, integration units/endpoints/orientation,
+  peak sample/tie/line definition, variability significance/negative
+  flux/zero-error meaning, weighted vs legacy χ². Distinguish input
+  per-channel RMS from uncertainty of an estimate; independent-noise
+  formulas must be labeled, not silently applied to correlated Hann or
+  baseline residuals. Approve provenance states and independent
+  instrument/response/covariance validation before formula changes.
+- Choose authoritative UTC/MJD and observation timestamp roles (first
+  scan/mean/midpoint and leap seconds), Gregorian decimal year for new
+  outputs vs legacy export. Preserve versioned text/CSV/FITS contracts
+  and units, explicit reference/native ranges and original header/time
+  information, no write-back without authorization.
+- Approve the new observation/dataset ownership model, compatibility
+  adapters, optional read-only shares, explicit masks/plans and staged
+  consumer migrations. Resolve RAW pairing identity/phase rules,
+  astronomy coverage and other earlier instrument questions separately;
+  S.0 found no new instrument evidence to close them.
+
+**Exact first action after maintainer review (S.1):** record the accepted
+decisions above in AGENTS.md, then promote a minimal subset of the S.0
+matched fixtures and independent assertions to a repeatable test matrix
+in the repository (or deterministic generation for large data), with
+source/fixture hashes. Add typed immutable observation metadata and
+native-grid/quality-mask records, a read-only dataset snapshot and
+adapters for existing FitsSpectrum/FitsCube without changing their
+legacy numerical behavior. Start with the homogeneous 2,048 E fixture,
+one 1,024 + 2,048 ragged pair, known/unknown polarizations, edge/null,
+duplicate MJD and differing explicit centers. Require that legacy
+regression and the new metadata/ownership/physical-coordinate tests
+pass before refactoring any numerical estimator or changing a
+scientific default. Stop S.0 here; review and approval are required
+before beginning implementation.
+
+## Phase S.0.1 — spectral coordinate verification (9 December 2026)
+
+**Status: complete; stop for maintainer review before S.1.** This
+follow-up supplements S.0; its confirmed sample-count/spacing facts and
+amplitude-unit decision supersede the earlier open questions on those
+specific subjects. The remaining absolute instrument-frequency conventions
+are explicitly unresolved. SALSA and SSDDR revisions remain
+`4be8bd2bdfc1f549493a51cc616b4959abb8ff22` and
+`421f70b80b619b5427fa7eeb2994cce332c99934`. Desktop is now **2.0.1**
+at `6ac7a4c23c1f1b0e5df9cde60612580f7ce216f8`. Its
+[coordinate generator](../rt4svpp/data/observation_io.cpp#L183) is unchanged
+from 2.0, but its amplitude-unit behavior has changed. This is an audit,
+not an implementation or release. All new artifacts are under ignored
+[`build/s01/`](build/s01/); S.0 artifacts and original observations are
+preserved. See [manifest](build/s01/manifest.json) and
+[checkpoints](build/s01/checkpoint.json).
+
+### S.0.1 confirmed sampling geometry
+
+The maintainer confirms the MYLOVE DAT layout: 4,097 values per BBC are
+one auxiliary amplitude-related value followed by 4,096 genuine ACF
+samples, including lag zero. The first recorded index is therefore not
+the zero lag. This agrees with `correct_auto` and the FFT input
+construction; a comment describing the optimized first and second
+values as tau=0 and tau=1 is misleading.
+[Parser and preprocessing](ncu_salsa_rt4/scan.py#L82) ·
+[Scalar preprocessing](ncu_salsa_rt4/scan.py#L352) ·
+[Optimized preprocessing](ncu_salsa_rt4/scan.py#L422).
+
+Let H=4096, L=2H=8192, B be the nominal selected-half bandwidth
+(from raw BW, in MHz), M be the reduced channel count, and d=B/H
+be the **native channel spacing**. The nominal width of a reduced
+M-channel band is Md; the center-to-center span is (M−1)d. Folding
+pairs bins separated by H/2; it does not average neighboring bins,
+decimate the grid spacing, or create a new FFT. In ordinary frequency
+switching M=H/2; on-off M=H.
+
+| Mode | FFT length | Native half | Reduced M | Raw nominal B | Native d (Hz) | Reduced nominal Md (MHz) | Center span (MHz) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Standard frequency-switch | 8192 | 4096 | 2048 | 4 MHz | 976.5625 | 2 | 1.9990234375 |
+| Reviewed on-off fixture | 8192 | 4096 | 4096 | 8 MHz | 1953.125 | 8 | 7.998046875 |
+
+This resolves **the spacing denominator**: use B/H before or after
+folding, equivalently nominal reduced bandwidth/M, or actual first-to-last
+channel-center span/(M−1). The two expressions agree when the
+numerator has the right meaning. The remaining issue is the absolute
+location of those centers, not the denominator alone. With an even M,
+the geometric midpoint of the first/last sample centers is between
+two channels; it need not be the reference frequency.
+
+### S.0.1 FFT order, rotation and independent reference-tone derivation
+
+The [stage order](ncu_salsa_rt4/scan_set.py#L161) is correction, lag
+taper, Doppler rotation, FFT, calibration and adjacent-pair difference.
+Neither the mode flag nor the temperature scaling changes channel
+order. Define H and L as above, T=1024, and use zero-based **selected
+array index j** consistently in the derivation. FITS row numbers and
+public legacy channels are separately one-based.
+
+1. SALSA reads nominal raw LO, BBCFR, BW, FREQ, FREQA, REST, VLSR.
+   It substitutes certain rest-frequency templates by integer-MHz
+   matching, computes barycentric and solar-LSR terms Vdop=baryvel+lsrvel,
+   and defines the desired **topocentric tracking frequency**
+   Ftop=R[1−(Vsys−Vdop)/c], R=matched rest MHz, c=299792.458 km/s.
+   This is a linear radio-frequency convention, not the fully
+   relativistic Doppler formula. FREQ and FREQA are parsed but are
+   not used to derive the rotation; the inputs are REST, VLSR,
+   Vdop, LO, BBCFR and BW.
+2. The implementation takes LO[0] for all four BBCs, subtracts
+   BW[0]/4, and uses I=Ftop−LO_adjusted,
+   Vvideo=I−copysign(BBCFR,I). Here Vvideo is a signed
+   **frequency**, not velocity. Define the signed continuous bin
+   coordinate x=Vvideo/d. This computed reference x describes the
+   software's assumed mixer model; the true oscillator settings of
+   each acquisition are not independently recorded in these headers.
+3. The rotation multiplies the genuine lag samples k=0..H−1 by
+   exp(−2πi A k/L), where A=fcBBC+1.
+   For x≥0 the q formula gives A=H−x−T; for x<0 it gives
+   A=−x−T+1. The remaining L−H−1 negative lags are conjugate
+   mirrors (lag −H is represented by the zero at FFT index H).
+   With NumPy's negative-exponent FFT, a real cosine at sampled
+   signed bin x_s contributes shifted components centered at
+   full FFT bins (−x_s−A) mod L and (+x_s−A) mod L.
+   The former is the component targeted by the existing rotation.
+   The latter is the other image of the real ACF; it is not in
+   general removed by Hermitian reflection or by a half selection.
+4. For x>0 SALSA returns full bins H..L−1, in that order
+   (signed FFT bins −H..−1, no fftshift or reversal).
+   For x≤0 it returns bins 0..H−1. Substituting x_s=x gives:
+
+   | Computed reference video | Continuous intended full bin | Actual selected j | One-based selected channel | Folded FITS row (M=2048) |
+   |---|---:|---:|---:|---:|
+   | Positive | H+T = 5120 | **1024** | **1025** | 1024 |
+   | Negative | T−1 = 1023 | **1023** | **1024** | 1025 |
+   | Exactly zero | H+T = 5120 | not in selected lower half | undefined | undefined |
+
+   **One-channel branch asymmetry confirmed.** At a fractional
+   reference tuning the same result holds; A is continuous, not
+   rounded. Zero is a separate confirmed branch inconsistency:
+   q uses the nonnegative expression while the FFT selector uses
+   the lower half. Do not assign a valid reference location at
+   this boundary. For signed video −3072 bins, the non-target
+   image also appears in the selected lower half at j=3071;
+   near zero both components can overlap. Half selection alone
+   is not a guarantee of an isolated physical sideband.
+   For real data outside the validated interior band, treat image
+   overlap, aliasing and coverage as scientific validation issues.
+   The 480 BBC scan slots in the four frozen observations all
+   exercise positive video; the negative and zero cases are synthetic.
+5. For a physical tone displaced by δ MHz from the same reference,
+   assuming a fixed mixer sign and no alias/crossing, x_s=x+δ/d.
+   Its intended peak coordinate is j=j_ref−δ/d. Thus both
+   branches give **decreasing RF frequency and increasing radio
+   velocity in selected-array order**. Fractional displacements
+   can lie between channel centers; nearest sampled maximum is not
+   proof of an integer-channel reference. `kanalf`, `kanalv`,
+   `v1024f` and `v1024v` use historically rounded channel
+   estimates (including the floor/int and one-based reversal),
+   not an independently valid coordinate axis. In particular,
+   `targetChan=1024` does not establish that the positive-branch
+   line lands at one-based channel 1024.
+
+[Rotation implementation](ncu_salsa_rt4/scan.py#L548) ·
+[FFT implementation](ncu_salsa_rt4/scan.py#L635).
+
+**Independent analytical verification.** [Synthetic harness](build/s01/synthetic.py)
+constructs an auxiliary sentinel followed by sampled cosine lag values
+with integer or fractional input oscillator frequencies. It exercises
+the actual SALSA taper, private rotation stage and FFT after correction
+(the tests deliberately bypass Van Vleck and live astronomical
+calculation to isolate coordinate physics). An independent finite
+cosine/Dirichlet sum predicts the complete L-bin response: sum over
+lags −4095..+4095 with zero Nyquist lag, evaluate the two shifted
+components and apply the mathematically verified Hann convolution.
+Across **98** full-FFT cases (positive/negative video, exactly zero,
+near zero, image overlap, positive/negative first IF, several half-bin
+and full-bin offsets, 4 and 8 MHz), maximum absolute difference
+7.83e−10 in uncalibrated synthetic FFT units. In the unambiguous
+interior cases the selected peak agrees with the predicted continuous
+index to within half a bin; exact half-bin ties may choose either
+adjacent bin. The zero-video tone is outside the selected half, as
+predicted, not a successful tracking case. Synthetic arrays are kept
+in [NPZ](build/s01/synthetic_spectra.npz) with
+[diagnostics](build/s01/synthetic.json).
+
+### S.0.1 switching, raw metadata and absolute frequency
+
+A real pair in SALSA is (first_mK/1000−second_mK/1000)/2. SSDDR
+[fits a baseline and folds](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/numerics.py#L83)
+the residual as (first half−second half)/2 in frequency-switch
+mode; it retains all H channels in on-off. A frequency-switch
+model where the same physical tone appears in the two acquisitions
+at signed sampled frequencies separated by −B/2 (−2048 bins)
+places the tone at j_ref in the first and j_ref+2048 in the second
+with the shared software rotation. Their positive/negative pair
+features become a single aligned feature after folding. Folding
+does not reverse either half. The physical axis of the folded
+result is the common aligned spectral coordinate, not the average
+of two distinct RF axes of one acquisition.
+
+Verified **16** synthetic folds through actual MergedScan and SSDDR
+baseline/fold, including offsets ±1 and +0.5 bin and both signs.
+For zero offset positive video: peaks at 1024, 3072 and folded
+1024. For negative video: 1023, 3071 and folded 1023.
+The fold agrees with the independent half-difference of the pair,
+to 1e−10 absolute tolerance; constant baseline cancels. This is a
+valid synthetic frequency-switch convention, not proof of instrument
+phase labels. The second phase is encoded in synthetic sampled
+frequencies, not in a fabricated instrument flag.
+
+**Real tuning evidence.** Reused hash-verified optimized frozen
+captures for g30p398 (30 scans), g111p25 (40), g23p207 (30) and
+g32p74 (20). In all 120 scans and four BBC slots, recomputed Ftop,
+signed video and continuous rotation from recorded tuning/corrections
+agree with reference arrays. In every capture:
+- FREQA = LO[0] + BBCFR + BW/2 exactly at the recorded precision;
+  this is strong evidence for the nominal tuning center on the
+  reviewed positive first-IF configurations.
+- Matching adjacent scans have identical FREQ, FREQA, LO, BBCFR,
+  REST, BW and VLSR. Headers alone do not reveal actual switched
+  LO, RF signal path or on/off phase. The software's 1/4-BW
+  adjustment makes the nominal reference about 3/4 of B in video
+  frequency, even for on-off. FREQ is close to the computed
+  topocentric tracking frequency (approximately −1.90 to +1.46 kHz
+  across observations/epochs); its precision and meaning are not
+  adequate to resolve half-channel alignment.
+- In the 4 MHz g32p74 observation the raw REST=6668.519 MHz is
+  replaced by 6668.518 MHz, about one native channel. Confirming
+  rest-frequency calibration is distinct from confirming the FFT
+  spacing. Do not silently change template matching in this phase.
+- The uncalibrated coordinate proof uses the reference arrays,
+  not an assumed line centroid. Mean raw-pair spectra of g32p74
+  show positive features at j1091, negative at j3139 (separation
+  2048). The labelled 8 MHz on-off g111p25 case also has strong
+  features separated by about 2048 in some BBCs (e.g. BBC1 j909 and
+  2957). They do not establish the mode or absolute RF of the
+  features; they could be switching-like features, additional
+  lines, baseline structure or interference. The repository
+  integration suite labels that archive on-off and exercises
+  the 4096-channel path, but it is not an independent instrument
+  mode log or RF calibration source.
+
+[Raw metadata and observed features](build/s01/raw-metadata.json).
+Under the existing additive radio convention, a physical Ftop
+tracking tone corresponds to the **absolute LSR reference model**
+Fref = Ftop − R·Vdop/c = R(1−Vsys/c). This follows from
+v_radio=c(1−f/R) and v_LSR=v_top+Vdop, not from either reduced
+reader's choice of band center. Combining the independent FFT
+bin derivation and this relation gives:
+
+`f_LSR(j) = Fref + (j_ref − j)d` (decreasing-frequency array order),
+`v_radio(j) = Vsys + (j − j_ref)c d/R`.
+
+For the first g30p398 raw scan, R=6668.518 MHz,
+Vsys=98.2 km/s, Vdop≈36.61956894 km/s, LO=5900 MHz,
+BBCFR=765.150 MHz. Ftop=6667.14821833 MHz, adjusted LO=5899,
+computed video=2.99821833 MHz (x≈3070.17557), A≈1.82443 bins.
+Assuming that signed effective mixer frequency actually applies to
+the positive tracking phase, reference j=1024 and
+**Fref=6666.333660634131 MHz** in the folded array; the high and
+low center frequencies are Fref+1 MHz and
+Fref−0.9990234375 MHz. This is not the midpoint of these
+endpoints. With this same model the physical band midpoint of
+center coordinates is Fref+d/2; a symmetric nominal edge-centered
+grid would instead place Fref between two central samples.
+Negative video gives j=1023 and the center midpoint Fref−d/2.
+For the standard folded grid, a half-step is 488.28125 Hz and
+a full step 976.5625 Hz; for the reviewed on-off grid these
+are 976.5625 and 1953.125 Hz. Neither is a reason to apply a
+half-channel shift to every FITS product. These are independently derived **conditional** coordinates,
+not a measurement of MYLOVE's absolute RF standard.
+
+**On-off is an important unresolved anchor question.** The
+quarter-band LO subtraction and T=1024 occur without a mode
+conditional in SALSA. Suppose the actual effective sampled
+frequency in the on phase is that calculated with the adjusted
+LO. Then the reference remains j=1024 (positive) / 1023 (negative)
+of 4096, not at the middle. Alternatively, suppose the true
+on-off acquisition uses the unadjusted reported LO. Provided
+the first-IF sign is unchanged, its signed sampled frequency is
+x−1024, and the same phase rotation puts the reference at
+j=2048 / 2047. That latter model is compatible with approximately
+central on-off coordinates. Eight synthetic on-off residuals
+(4 integer/fractional tunings × 2 oscillator-origin models) produced
+exactly these predicted reference channels and retained 4096
+channels. No folding or other smoothing applied. For the 8 MHz
+g111p25 first scan, R=22235.080 MHz, Vsys=−38.5 km/s,
+Vdop≈2.10188106 km/s, LO=21525, BBCFR=709.090;
+Ftop=22238.09137020 MHz, Fref=22237.93547737162 MHz.
+The two origin hypotheses differ by **1024 bins = 2 MHz =
+26.965719 km/s** at this rest frequency. Neither the identical
+tuning cards nor the real observed feature locations establish
+which model applies. Require instrument LO/phase and acquisition
+mode logs or injected reference-tone records before changing
+this origin. Do not assume that an on-off T of 2048 in code,
+omitting the quarter-band correction, or changing B alone will
+fix all on-off observations.
+
+For all of these absolute frequencies, verify the actual
+VLSR definition (radio, optical or relativistic speed) and
+Doppler correction convention with instrument evidence. The
+additive model reproduces the current RAW tracking algorithm.
+It is not a new general relativistic velocity correction.
+Changing this convention would require a consistent upstream
+rotation and downstream frame conversion, not just a different
+formula in the reader.
+
+### S.0.1 FITS reconstruction and measured discrepancies
+
+[Current SSDDR grid](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/observation.py#L72)
+uses the first scan's per-BBC rest and VSYS, sets reduced nominal
+width W=B for on-off or B/2 for folded, and generates
+`linspace(C−W/2, C+W/2, M)` in increasing FITS row order.
+Here C=R sqrt((1−β)/(1+β)), β=Vsys/c. Working velocities reverse
+the frequency rows, giving ascending radio velocities. The current
+[writer](../simpleSingleDishDataReductor/src/simpleSingleDishDataReductor/data/exports.py#L69)
+reverses the working data to match those rows and stores scalar
+Float32 circular columns. This orientation is verified, but the
+current SSDDR grid is not derived from the actual rotated bin
+anchor. It uses W as a center span even though W was obtained
+as nominal bandwidth.
+
+| Header card(s) | Current interpretation / finding |
+|---|---|
+| FREQ, RESTFRQ | Both rest frequency in Hz (SSDDR writes identical values); do not treat as tracking/sky/center frequency. Readers use FREQ; preserve both declarations and diagnose disagreement. |
+| VSYS | Systemic km/s. RAW treats it by a linear radio shift; existing reduced grid interprets VSYS+DOPP_VTO through a relativistic frequency ratio, then labels radio velocity. At Vsys=98.2 the relative-vs-radio center offset is +357.633882 Hz (−0.016078 km/s); at −38.5 and 22.235 GHz it is +183.376855 Hz (−0.002472 km/s). This is independent of the channel count issue. |
+| FRQ_BEG/END/MID | Modern SSDDR describes first/last FITS row centers and their arithmetic mean in MHz. Historical headers have the same numeric full-width span but no demonstrated row-center semantics. Both SALSA and Desktop reconstruct instead of using these cards. Desktop retains BEG/END as metadata. |
+| FRQ_RANG | Modern writer computes last minus first center, but these endpoints generated from nominal width have an artificially large span. Historical cards all examined have 2.0, the nominal folded width. No unconditional interpretation based on name alone. |
+| DOPP_VOB/VSU | First raw scan barycentric and solar projection km/s, retained as provenance; not a residual correction to be applied to an already aligned LSR spectrum. |
+| DOPP_VTO | Current SSDDR writes zero, describing the residual on already reconstructed LSR grid. Legacy readers use VSYS+DOPP_VTO in the relativistic center, not VOB+VSU. All real historical FITS checked have VTO=0, so nonzero historical residual semantics remain unverified. S.0 synthetic nonzero VTO semantics characterize the current readers, not instrument truth. |
+| VEL_BEG/END and FREQ1/2, FRQ_MIN/MAX1/2, VEL_MIN/MAX1/2, GRIDMATCH | Modern writer documents LHC reference and separate settings, frequency/velocity bounds and grid-match status, including explicit non-match histories. These can describe an incompatible pair; never treat shared LHC coordinates as verified RHC coordinates. SALSA currently diagnoses some mismatch cards, Desktop does not use them for reconstruction. |
+
+[Historical header inventory](build/s01/historical-fits.json): all 18
+SALSA FITS and 512 already-copied S.0 distinct Desktop Cep A samples
+have M=2048 and FRQ_RANG=2 MHz; FRQ_END−FRQ_BEG=2 MHz exactly at
+stored precision, endpoint midpoint matches the relativistic center
+to <2e−6 Hz, and no VEL_BEG/END. They do not encode the expected
+1.9990234375 MHz center span. Therefore the headers alone cannot
+distinguish nominal edges, historical endpoint interpretation or
+a genuine centered grid. No historical product was reinterpreted.
+
+Both current readers use C from VSYS+DOPP_VTO, W=FRQ_RANG.
+In their increasing-velocity array order the assigned frequencies are:
+- SALSA: `f(j)=C+W/2−j W/(M−1)`.
+- Desktop 2.0.1: `f(j)=C+W/2−(j+1) W/M`.
+Their endpoints differ by one nominal channel at j=0 and
+agree at j=M−1 (a linear ramp in difference, not a uniform
+shift). Desktop uses the native step if W is nominal, but puts
+the exact relativistic center at j=M/2−1, so misses the positive
+reference by a full bin; conversely it is aligned to the
+negative-branch reference under the relativistic, not radio,
+center convention. SALSA has the relativistic center between
+the two middle bins and distributes a one-bin span error over
+M−1 intervals. A symmetric edge-based reference grid with d/2
+offset has yet another anchor; it is not the verified FFT
+reference at an integer j. If W really is the center span,
+SALSA has the correct spacing, Desktop's W/M is too small, and
+both still reconstruct the anchor from other cards.
+
+| Current nominal W, M | SALSA/SSDDR step (Hz) | Desktop step (Hz) | Step error SALSA (Hz) | Maximum SALSA–Desktop difference |
+|---|---:|---:|---:|---:|
+| 2 MHz, 2048 | 977.039570 | 976.562500 | +0.477070 | 976.5625 Hz / 0.043902719 km/s at 6.668518 GHz |
+| 8 MHz, 4096 | 1953.601954 | 1953.125000 | +0.476954 | 1953.125 Hz / 0.026333710 km/s at 22.235080 GHz |
+
+Actually reduced both representative RAW archives with frozen
+checksum-verified astronomy and asserted complete optimized
+Phase 2 snapshots. Used the **current** SSDDR observation grid,
+baseline/fold and FITS writer on the selected first two scan
+pairs (BBC slots 3 and 2); wrote disposable round-trip files.
+Also passed synthetic folded/on-off tones through the real writer
+and actual SALSA and Desktop 2.0.1 FITS readers. Desktop scientific
+coordinate reader was compiled directly from 2.0.1 C++ sources,
+not reused from an older executable. Both readers agreed with
+their analytical formulas. Six native reference/phase hypotheses
+were separately captured. Below, the first value is the assigned
+frequency minus the independently derived conditional radio Fref
+**at the known synthetic reference peak** (Hz, signed). The second
+is the maximum absolute error over the whole grid (Hz and radio
+km/s). These are model-dependent discrepancies, not measured sky
+errors.
+
+| Mode, signed reference and true origin hypothesis | j_ref | SALSA anchor error / maximum error (Hz; km/s) | Desktop anchor error / maximum error (Hz; km/s) |
+|---|---:|---:|---:|
+| 4 MHz FS positive | 1024 | −130.886 / 618.929; 0.027825 | −618.929 / 618.929; 0.027825 |
+| 4 MHz FS negative | 1023 | +846.154 / 1334.196; 0.059981 | +357.634 / 357.634; 0.016078 |
+| 8 MHz on-off positive, reported raw LO | 2048 | −793.424 / 1769.748; 0.023861 | −1769.748 / 1769.748; 0.023861 |
+| 8 MHz on-off negative, reported raw LO | 2047 | +1160.178 / 2136.502; 0.028806 | +183.377 / 183.377; 0.002472 |
+| 8 MHz on-off positive, adjusted LO | 1024 | +1999694.976 / 2000183.377; 26.968191 | +1998230.252 / 1998230.252; 26.941858 |
+| 8 MHz on-off negative, adjusted LO | 1023 | +2001648.578 / 2002136.502; 26.994525 | +2000183.377 / 2000183.377; 26.968191 |
+
+Velocity error has opposite sign to frequency error:
+Δv=−c Δf/R when using matching units. For example, the positive
+FS anchor assigned by SALSA is +0.005884 km/s above Vsys and
+Desktop +0.027825; the negative FS counterpart is −0.038040 /
+−0.016078 km/s. A proposed explicit-center test product with
+1.9990234375 MHz span and correct positive FS reference row
+still reads incorrectly by both old readers (SALSA constant
+−130.647 Hz at all channels; Desktop reference −618.452 Hz,
+max error 1106.733 Hz). This proves that merely changing
+FRQ_RANG or the endpoint cards in the writer would not establish
+compatibility: readers must use explicit coordinates.
+
+[Frequency-switch round-trip](build/s01/frequency_switch/summary.json) ·
+[On-off round-trip](build/s01/on_off/summary.json) ·
+[Proposed records and row-order verification](build/s01/proposed-contract-verification.json).
+The latter six files keep the same numerical spectral samples
+and use correct native spacing, explicit reference row and
+first/last centers. Independently reconstructed coordinates
+match all explicit cards and the known synthetic reference
+velocities within 1e−10 MHz / 1e−9 km/s. Both readers preserve
+unmasked circular samples; neither adds smoothing. Legacy edge
+mask differences remain as recorded in S.0.
+
+### S.0.1 recommended common coordinate contract (new products)
+
+One authority should be shared by SALSA, SSDDR and the viewer,
+not three independent guesses based on VSYS and bandwidth.
+The following is the proposed representation; the *actual
+instrument anchor and frame convention* still need approval.
+
+- Represent per-BBC/per-pol spectral coordinates as an explicit
+  immutable axis in Hz (with physical frequency reference frame
+  and radio velocity convention separately identified). For a
+  linear grid use N channels, signed center spacing, reference
+  frequency and reference channel/row as independent quantities.
+  Record nominal sampled width N·|step| and center span
+  (N−1)·|step| **separately**; these are not interchangeable.
+  Use Float64. Include explicit coverage edges derived from
+  center ±d/2 only when midpoint bin geometry is appropriate.
+  Allow native irregular axes as explicit ordered centers.
+- Preserve working-array order (decreasing frequency, increasing
+  radio velocity for the verified interior mapping). For FITS
+  increasing-frequency row i=1..M, i_ref=M−j_ref, the coordinate
+  is `f(i)=Fref+(i−i_ref)d`; first center Fref−(i_ref−1)d,
+  last center Fref+(M−i_ref)d, MID=(first+last)/2.
+  In the tested linear radio model use
+  `Fref=R*(1−Vsys/c)` with the correct measured/verified j_ref
+  for the actual acquisition phase. Do not assume the reference
+  pixel is the midpoint or assign it from the variable name
+  targetChan. If the instrument supplies a verified different
+  reference convention, represent it explicitly and derive
+  coordinates consistently in rotation and export.
+- New versioned FITS product: store exact explicit center axis
+  or appropriate validated spectral WCS/reference pixel, value,
+  increment and frame; rest frequency separate from observed
+  reference frequency. Prefer a standard WCS verified with
+  independent reader tests; the audit's illustrative local
+  cards `CHAN_BW` (MHz), `NOM_BW` (MHz), `REF_CHAN`
+  (one-based FITS row), `REF_FREQ` (MHz) demonstrate the
+  contract, not an adopted FITS standard. Under a **versioned**
+  new convention, FRQ_BEG/END are actual first/last centers,
+  FRQ_MID actual midpoint, FRQ_RANG exact center span (matches
+  present SSDDR's intended endpoint semantics). Add separate
+  nominal width and native step. Cross-check consistency
+  against M, reference and WCS/explicit centers; never trust
+  a contradictory scalar range over validated axes. FREQ and
+  RESTFRQ rest Hz; VSYS systemic metadata, not the default
+  authority for pixel centers. Explicit LSR frame and radio
+  definition, acquisition time/aggregation, astronomy resource
+  provenance, values/signs of all applied corrections. DOPP_VTO
+  residual zero for an already corrected new product unless
+  a documented unapplied correction is intended; do not silently
+  apply VOB/VSU again. Preserve original DAT header tuning,
+  LO used for DSP separately from actual recorded per-phase LO,
+  raw/normalized rest settings, BBC/IF signs, FFT length, sideband,
+  rotation/reference index, phase pairing/fold and taper state.
+- Per-polarization axis is authoritative. If two native axes
+  differ, keep them separable, expose both coordinate arrays
+  and grid diagnostic; any index-wise Stokes computation must
+  explicitly report the grid difference, reference/index policy,
+  and not claim a physically co-registered result. Enforce
+  coherent coordinate interpretation for operations requiring
+  aligned physical samples. Do not confuse that requirement
+  with amplitude unit metadata. Do not silently resample.
+- Historical FITS: preserve bytes and original cards; retain
+  named legacy SALSA and Desktop coordinate policies and
+  recorded historical values by default where compatibility
+  requires them. A verified explicit-axis product may use its
+  authoritative declared pixel centers; do **not** retroactively
+  classify a header's nominal 2 MHz as a center span or correct
+  all endpoints by half/full channels from filename, producer,
+  or M alone. Report a diagnostic that the grids differ, provide
+  explicitly chosen interpretation with provenance when the
+  reduction convention is established, and keep unknown anchor/
+  frame status where it is not established. No rewrite, automatic
+  correction, silent reinterpretation, or mixing of coordinate
+  profiles in joint physical analysis.
+- First capture/reference tests for the explicit new product;
+  implement matching reader/axis model and downstream adapter
+  before making new FITS output the default. Old readers ignore
+  reference/endpoint cards and cannot in general recover the
+  new anchor, even if the native spacing is stored correctly.
+  Retain explicit legacy-output option if interoperability
+  requires it. Ship coordinate changes only once physical
+  conventions and round-trip tests are approved.
+
+### S.0.1 updated maintainer decision — amplitude units
+
+**This is an accepted architecture requirement, not an open S.0
+decision.** RT4SV++ 2.0.1 and the maintainer explicitly supersede
+S.0's proposed restrictive policy for known/unknown or conflicting
+amplitude units. Unit declarations are informational metadata.
+
+- Preserve original TUNITn at actual polarization columns, BUNIT,
+  absent/blank/conflicting/malformed declarations and effective
+  declaration provenance separately; no inferred unit or automatic
+  conversion. Derived polarizations and scientific results carry
+  clear known, undeclared, uncertain or mixed metadata. Propagate
+  non-blocking diagnostics for missing or conflicting declarations,
+  including results combining such observations; clarify that raw
+  arithmetic may not represent a physically homogeneous amplitude.
+- **Never reject an observation or scientific operation solely
+  because of amplitude-unit metadata.** This includes strict
+  grid mode, mixed K/Jy or unknown/known declarations, and
+  inconsistent circular-column declarations. Always calculate
+  Stokes I and V from numerically valid circular samples using
+  the authorized polarization formula, with metadata diagnostics,
+  regardless of unit declarations. Numerical finiteness,
+  availability, coordinate validity and actual requested
+  calibration or transformation prerequisites are separate.
+  Unit policy alone does not resolve physical grid mismatch
+  or the historical Stokes V factor-of-two issue.
+- Keep inter-epoch and per-pol diagnostics visible to consumers,
+  do not label mixed arithmetic as calibrated Jy or K, and
+  do not manufacture physical meaning of the output.
+  Independent position/time/frequency unit validation is not
+  relaxed by this amplitude metadata policy.
+- Source confirmation:
+  [Desktop Observation](../rt4svpp/data/observation.h) stores
+  differing circular declarations, summarizes missing/conflicting
+  information; [reader](../rt4svpp/data/observation_io.cpp) no
+  longer throws for unequal declarations, and
+  [dataset](../rt4svpp/data/spectral_container.cpp) no longer
+  rejects mixed amplitude units at admission. A freshly built
+  [2.0.1 probe](build/s01/desktop-units.log) loaded five S.0
+  derivative/copy observations with identical valid samples
+  and homogeneous Jy, undeclared, homogeneous K, partial
+  and Jy/K circular declarations. All five loaded; Stokes I
+  and V at index 100 were identical (3.475341796875,
+  −0.426025390625), AOT succeeded with the same values and
+  emitted conflict/missing diagnostics. This is a metadata
+  policy test, not a calibration equivalence claim.
+- Current SALSA strict unit rejection and lossy set of declarations,
+  Online unit guards, and SSDDR's existing calibration-related
+  combination rules are historical code findings, not desired
+  unit-only admission behavior for the new SALSA model. Migrate
+  those rules/adapters with explicit compatibility tests and
+  no implicit conversions. S.0 observations and baselines remain
+  intact; the proposed stricter unit admission recommendations,
+  classifications based only on permissiveness, and pending
+  approval request about mixed amplitude metadata are superseded.
+  Storage precision, physical coordinate and estimator decisions
+  still require review. No production change made during S.0.1.
+
+### S.0.1 spectral response, verification and gate
+
+Preserve S.0's actual Hann ACF verification: convolution
+(1/4, 1/2, 1/4) on the full periodic FFT, not a second pass on
+reduced channels. Frequency-switch native spacing 976.5625 Hz,
+ideal Hann ENBW 1464.84375 Hz and nominal amplitude half-maximum
+width 1953.125 Hz are distinct. For the 8 MHz on-off case they
+are 1953.125, 2929.6875 and 3906.25 Hz. Real resolution and noise
+covariance depend on instrument, selected half, fold, baseline
+and calibration. Keep ideal correlations 1, 2/3, 1/6 (lags
+0,1,2) conditional on independent white input, not an assumed
+measured covariance. No extra smoothing or uncertainty formula
+changes. Unknown applied-window history remains unknown.
+
+Checkpoints and reproduction in ignored build directory:
+- [Synthetic](build/s01/synthetic.py), [full response and fold output](build/s01/synthetic.json).
+- [RAW + writer + actual reader replay](build/s01/real_roundtrip.py),
+  [per-case checkpoint](build/s01/real-checkpoint.json), [log](build/s01/real-roundtrip.log).
+  Checks complete optimized raw snapshots for both modes with
+  original regression tolerances and checksum-verified astronomy.
+  Current SSDDR functions loaded read-only from sibling sources;
+  exported files are created only in SALSA ignored directory.
+- [Metadata inventory](build/s01/header_audit.py),
+  [native explicit-contract tests](build/s01/verify_contract.py).
+  Desktop C++ probes use same Fedora 44 / GCC 16.2.1, CFITSIO 4.6.3
+  and recorded Python scientific dependencies as S.0, no new
+  runtime dependencies. No production source modified.
+- Additional focused existing regression replay (historical inputs
+  pinned and verified from S.0):
+  `SALSA_SSDDR_ROOT="$PWD/build/s0/historical-ssddr" PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 .venv/bin/python -m pytest -q -o addopts= -p no:cacheprovider tests/regression/test_raw.py -k '(scalar and (frequency_switch or on_off)) or ssddr_boundary'`.
+  **4 passed, 6 deselected, 12 existing warnings in 6.78 s**.
+  This covers scalar and historical SSDDR boundary checks in
+  addition to the two optimized snapshot replays. [Log](build/s01/scalar-boundary-regression.log).
+  No repeat of unrelated S.0 benchmarks or full test suite.
+
+**Remaining instrument decisions/evidence:** absolute effective
+LO/BBC mixing and frequency sign in each phase (including negative
+sideband and on-off), exact RF-to-lag time sampling/bin-origin
+calibration, intended one-based reference channel and whether
+the observed ± branch asymmetry is historical or unintended,
+frequency-switch phase identity/order/throw, and observational
+mode provenance. Obtain a documented known RF line/tone or
+instrument calibration with phase-resolved LO settings and
+trusted observed-frequency coordinates (ideally one positive
+and one negative sideband, one 4 MHz switch and one on-off);
+verify recovered reference centers, offset response and fold
+alignment. Establish rest template matching and VLSR/Doppler
+physical convention, then decide whether the absolute radio
+reference model above is accepted, needs an explicit offset,
+or requires a consistent frame/rotation change. Review the
+nominal-width vs span and explicit-axis writer/reader versioning
+scheme. Do not declare the on-off quarter-band difference an
+observed instrument error or universally apply a 0.5/1-channel
+offset. These unresolved items cannot be solved by moving FITS
+endpoints until two existing readers agree.
+
+**S.1 entry gate:** maintainer review of the proposed coordinate
+contract and unresolved calibration evidence. The sample layout,
+native spacing and amplitude-unit policy are already decided.
+After approval, start with the S.0/S.0.1 immutable metadata/native
+coordinate and ownership fixtures, including conditional signed
+reference and on-off alternatives, explicit center span versus
+nominal width, duplicate epochs and non-blocking unit diagnostics.
+Legacy behavior remains versioned; introduce an authoritative
+explicit-coordinate API and verify round-trip before any scientific
+default, DSP phase or historical coordinate change. Stop this
+audit here, before implementing S.1.
+
+
+### Maintainer clarification — intentional FFT compensation
+
+The phase increment:
+
+    self.fr = -(self.fc + 1) * 2.0 * pi / self.NN
+
+was deliberately introduced by the original SALSA developer
+to compensate for differences between the Fortran A2S and
+NumPy FFT implementations.
+
+Preserve the negative sign, the +1 correction, Hermitian
+reflection, FFT bin ordering and half-spectrum selection.
+
+This is intentional historical behavior, not an off-by-one
+defect to be corrected during modernization.
+## Phase S.1 — data architecture modernization (9 December 2026)
+
+The maintainer authorized the architecture work, **not** the scientific
+corrections proposed in S.0/S.0.1. The permanent preservation constraint
+at the beginning of this file governs future phases. S.1 retains the
+current SALSA 0.2.0 science, not the alternate Desktop or proposed
+coordinate formulas. No changes to RAW, Van Vleck, lag taper, FFT,
+Doppler rotation, switching/folding, Stokes, edge masking, RMS, time
+arithmetic, integration bounds, grid compatibility tolerances or
+measurement precision. The already approved amplitude-unit policy is
+the only intentional change to scientific-operation admission:
+declarations are informational, not a numerical filter. No dependency,
+version or sibling application change.
+
+### S.1 public native data model and compatibility
+
+New lazy package exports live in [observation.py](ncu_salsa_rt4/observation.py)
+and [dataset.py](ncu_salsa_rt4/dataset.py); use the same imports from the
+package root. The existing writable types remain callable with their
+original positional arguments and defaults.
+
+| API | Contract |
+|---|---|
+| `ObservationIdentity` | Per admitted input occurrence: unique UUID string, input ordinal (including skipped inputs in a native load), original basename, absolute local source path or None for a stream. Not a source ID, time key or content fingerprint. Separate loads allocate new IDs; selection and record↔adapter conversion preserve identity. Repeated paths, basenames and exact MJD are not deduplicated. |
+| `ObservationMetadata`, `HeaderCard` | Frozen typed RT4 metadata, UTC ISO/MJD, rest Hz, declared FRQ_RANG MHz (no nominal/center-span reinterpretation), Vsys and DOPP_VTO km/s, coordinates/equinox/pointing, temperature K, molecule, per-pol original unit declarations, existing grid mismatch fields. Preserves the scalar cards and comments from the original HDU 1 in order, including coordinate/provenance cards not used by the legacy reader. `header_value` returns last matching card. `coordinate_policy="legacy_salsa"`, `time_scale="UTC"`, `taper_provenance="unknown"`. Modern explicit endpoint/reference cards are metadata only; this phase does not reinterpret them. The stored rows reflect the existing 25-zero-per-edge decode; no second taper. |
+| `UnitDeclaration`, `AmplitudeUnitDiagnostics` | Actual named-column TUNITn and BUNIT declarations with present/absent status, original values, effective explicit fallback, source card, malformed and contradictory fallback diagnostics. Aggregation gives known declarations, missing/malformed counts, mixed/uncertain/undeclared label and messages. No inferred conversion, numerical exclusion or unit-only rejection. |
+| `NativeVelocityAxis` | Immutable exact 1D finite increasing centers in km/s, constructed from current legacy velocity values. Each access has its own read-only ndarray header over immutable bytes. Shape/dtype changes to a returned view cannot alter the record or other views. A dataset shares the same axis object for identical dtype and byte sequence only, never a tolerance match. |
+| `NativeSpectrum`, `PolarizationRms` | Frozen record with identity, typed metadata, axis, four native polarization rows and stored legacy RMS. `from_fits` accepts path/PathLike/seekable stream/FileStorage. `samples("I"|"V"|"LHC"|"RHC")`, `velocity`, `stokes_i`, `stokes_v`, `lhc`, `rhc`, `channel_count`, `sample_nbytes`, `unit_diagnostics`. Preserve decoded dtype and byte order, including Float32 where used, double or integer/scaled cases without downcasting. No lazy recalculation of Stokes or RMS, even for unusual historical finite inputs whose legacy arithmetic overflows. |
+| `SpectralDataset`, `ExcludedObservation` | Immutable native record tuple, independently owned snapshot, stable ascending MJD, duplicate epochs retained in encounter order. Ragged channel counts and grids are first-class; no rectangle or common axis forced. `from_fits(sources, flagged_names=(), flag_file=None, max_workers=1)`, `from_directory` (sorted filename discovery), iteration, indexing and epoch slice (new snapshot sharing selected immutable records, still MJD sorted), `excluded`, `flagged_names`, `loading_workers`, `unique_axis_count`, `array_nbytes`, aggregated unit diagnostics. Direct construction from native records also interns exact axes and rejects duplicate occurrence IDs. Replacement is assignment of a successfully constructed new snapshot; old snapshot untouched on failure. |
+| `FitsSpectrum.to_record()`, `FitsSpectrum.from_record(record, writable=True)` | Explicit legacy→native snapshot of live mutable arrays/metadata/RMS (zero or one-channel legacy slices also supported), not re-reduction. Native→legacy creates a writable independent copy by default, or an opt-in borrowed read-only view. Original rounded string-header schema remains. For a native stream record there is no retained temporary filename, so adapter `fits_input=None`; local adapter uses source path. Original direct stream constructor behavior is unchanged. |
+| `FitsCube.to_dataset()`, `FitsCube.from_dataset(dataset, strict=False, writable=True)`, `dataset.to_fits_cube(...)` | Convert without I/O. Snapshot current exposed spectra; sorting uses native MJD and keeps equal-time order. Conversion into cube preserves per-occurrence identity and provides independent writable arrays by default; `writable=False` avoids copying numeric payload. Borrowed adapter itself is a legacy mutable wrapper (attributes can be reassigned), but its initial arrays cannot change the native record. Adapter flags reflect the recorded names and are not reapplied. Existing mean, matrix, light curve, integrated flux, headers and slicing functions remain the implementation of calculations. |
+
+Example, using new architecture without numerical changes:
+
+```python
+from ncu_salsa_rt4 import SpectralDataset
+
+dataset = SpectralDataset.from_directory(
+    "/path/to/local/fits",
+    flag_file="/path/to/flagged_obs.dat",
+    max_workers=1,
+)
+for observation in dataset:
+    print(observation.identity.observation_id, observation.metadata.mjd)
+    print(observation.channel_count, observation.unit_diagnostics.messages)
+    samples = observation.samples("I")  # read-only native array
+    velocity = observation.velocity   # same native grid, no resampling
+
+# Use established SALSA calculations without a second numeric payload copy.
+cube = dataset.to_fits_cube(strict=True, writable=False)
+# Only call common-grid operations when compatible, as before.
+# Legacy callers that need in-place edits use writable=True (the default).
+```
+
+### S.1 numerical/ownership implementation boundaries
+
+The existing [FITS decoder](ncu_salsa_rt4/fits_spectrum.py) remains the
+single authoritative implementation of the legacy calculations. New
+record construction runs that reader once, then captures exact decoded
+polarization arrays, derived arrays, RMS and coordinates. Immutable
+storage uses one contiguous immutable bytes allocation per row with
+the original dtype, not a mutable NumPy owner with just its WRITEABLE
+flag turned off. A returned view cannot enable writes; changing its
+ndarray shape does not change the private storage. The copy at the
+mutable-to-immutable ownership boundary is intentional. No second
+persistent copy of the decoded table, scratch file, CFITSIO handle or
+writable adapter is retained by a native record. A read-only adapter
+borrows the bytes; writable adapter copy is explicit. Slicing datasets
+shares selected records; snapshotting a mutable cube legitimately
+copies its current numerical values. Full contiguous views over
+already immutable bytes are reused on borrowed adapter round trips;
+changed or sliced values are captured as appropriate. Exclusion
+provenance survives the adapter round trip. The axis pool is local to the
+dataset under construction, keyed by complete exact dtype and bytes
+(equality verifies content, not only a hash). It interns as each
+record arrives, so identical full axes need not accumulate during
+loading. It is not a process-wide cache or a scientific grid match.
+Independent datasets have independent buffers. Exact sharing is
+distinct from the existing 70 Hz legacy rest-card tolerance or
+velocity compatibility checks.
+
+The typed model stores reduced results only. It does not define
+new AOV, peak, variability, weighted averages, covariance formulas,
+native-nearest semantics or coordinate correction; those need
+separate scientific authorization. For ragged datasets, retrieve
+each native record/axis. The compatibility cube's current matrix
+and mean rejection for unequal dimensions, strict grid rejection
+and historical permissive channel-index behavior are intentionally
+retained. In particular **permissive heterogeneous light-curve
+index reuse is a historical behavior, not a correct physical
+native-velocity operation**. Do not present it as native-grid
+science or silently switch it to a new algorithm. Keep previous
+scientific findings and future decisions distinct from S.1.
+
+Legacy `FitsSpectrum` and `FitsCube` now retain original unit
+declarations and header cards, with the private `_amplitude_units`
+set preserved as a compatibility view of effective declarations.
+Missing, mixed and malformed units can be inspected through public
+`unit_diagnostics` on both APIs. Contradictory known declarations
+emit `AmplitudeUnitWarning` (subclass of existing
+`SpectralGridWarning` so existing consumers catching legacy
+warnings still work) during existing joint grid operations;
+strict mode rejects grid/rest/shape conflicts, **not amplitude
+metadata alone** (a caller may explicitly promote warnings to exceptions). Undeclared and malformed details are structured
+diagnostics, even when no joint operation is called. Stokes,
+calibration and aggregate arithmetic do not consult unit metadata.
+Existing test expectation of strict rejection for mixed amplitude
+units was updated only for this authorized policy; other strict
+mismatch assertions are unchanged. Online's and SSDDR's own
+application-side rules remain outside this change; sibling
+repositories have not been modified.
+
+**Loading and scope.** New flags are opt-in, not resolved from
+the process CWD: a caller-supplied iterable of basenames and/or
+explicit flag file (whitespace-separated names, # comments,
+missing explicit file is an error). Both paths and named streams
+can be explicitly flagged; omitted records are reported by input
+ordinal/name/path and reason. New local directory loading is
+deterministic. Old cube's catalog/explicit-list flag semantics,
+including path-only filtering and its optional CWD flag file,
+remain unchanged. No archive catalog infrastructure or server
+state is introduced.
+
+`max_workers` is an explicit integer 1..32; default 1. Shared
+[loader](ncu_salsa_rt4/_fits_loading.py) calls the actual fitsio
+binding's `cfitsio_is_reentrant()`, not a separately installed
+system CFITSIO. On this host fitsio 1.4.2 reports CFITSIO 4.060
+and reentrant=True. If the runtime capability is absent or not
+affirmed, serial fallback and a shared in-process decode lock
+protect non-reentrant FITS opens; no assumption based on version.
+Parallel decode is only for string paths, independent handles,
+bounded submitted futures (at most requested worker count),
+results consumed in input order before stable time sort. Streams
+cause serial fallback including repeated/aliased FileStorage,
+preserving seek/EOF and caller ownership. Exceptions propagate
+in input order; outstanding work is cancelled where possible
+and running tasks close their handles before returning failure.
+No partial dataset is published. No automatic worker pool,
+process-global observation store or application admission quota.
+Per-call bounded concurrency is not a server-wide concurrency
+limit. Existing legacy cube supports the same keyword-only
+`max_workers` opt-in. Runtime path tested on this specific backend;
+other hosts may safely fall back, not automatically gain speedup.
+
+### S.1 measured loading performance and memory
+
+[Resumable runner](build/s1/bench.py) and
+[53 case artifacts](build/s1/measurements/). Reused all fifteen
+S.0 real/synthetic count/workload combinations, warm and advisory
+eviction, and matched fresh legacy controls on the same input
+bytes using the exact original production code archived from HEAD
+into ignored build/s1/baseline. Same Fedora 44/i5-11400F,
+Python/NumPy/Astropy/fitsio/Pandas versions and performance
+governor as S.0; ~17 GiB available at setup. One numerical native
+thread; fresh worker per case, no other test/benchmark running.
+Uninstrumented constructor and CPU timings, one sample per case
+(not a median or guarantee), same S.0 cache methodology (read
+pages for warm, POSIX_FADV_DONTNEED advisory eviction proxy,
+not a guarantee of fully cold device/filesystem caches). Imports,
+path-list generation, cache preparation and compatibility operations
+are outside constructor timing. One flagged additional file per
+synthetic/real-series case. Native operations use the borrowed
+adapter; its creation and memory are measured separately.
+[Environment](build/s1/benchmark-environment.json) ·
+[Checkpoint](build/s1/benchmark-checkpoint.json).
+
+| Workload, epochs | Native serial warm / eviction (ms) | Live RSS warm (MiB) | Retained array payload (MiB) | Exact axes | Borrowed adapter (ms) |
+|---|---:|---:|---:|---:|---:|
+| Real 5 | 6.0 / 14.9 | 97.1 | 0.17 | 1 | 0.06 |
+| Real 128 | 132.6 / 167.0 | 103.0 | 4.02 | 1 | 0.96 |
+| Real 512 | 508.4 / 571.8 | 122.4 | 16.02 | 1 | 3.12 |
+| Homogeneous 5 | 5.2 / 14.1 | 98.8 | 0.17 | 1 | 0.06 |
+| Homogeneous 128 | 106.3 / 131.5 | 102.5 | 4.02 | 1 | 0.81 |
+| Homogeneous 512 | 423.2 / 503.6 | 120.1 | 16.02 | 1 | 3.54 |
+| Homogeneous 1,000 | 831.8 / 994.3 | 141.2 | 31.27 | 1 | 6.43 |
+| Homogeneous 3,600 | 3038.7 / 3590.8 | 261.1 | 112.52 | 1 | 23.47 |
+| Homogeneous 10,000 | 8578.9 / 10122.7 | 531.4 | 312.52 | 1 | 169.81 |
+| Heterogeneous 5 | 6.0 / 15.4 | 100.0 | 0.78 | 4 | 0.06 |
+| Heterogeneous 128 | 121.1 / 165.5 | 116.5 | 16.50 | 4 | 0.83 |
+| Heterogeneous 512 | 474.0 / 613.0 | 169.6 | 65.22 | 4 | 3.62 |
+| Heterogeneous 1,000 | 978.4 / 1206.0 | 236.9 | 127.15 | 4 | 6.25 |
+| Heterogeneous 3,600 | 3443.0 / 4400.7 | 595.5 | 457.07 | 4 | 24.77 |
+| Heterogeneous 10,000 | 9494.6 / 12644.2 | 1479.0 | 1269.17 | 4 | 172.85 |
+
+Matched fresh warm constructor wall milliseconds, original legacy
+vs current legacy vs new native (serial and 4 decoder workers),
+not a comparison of different numerical methods:
+
+| Workload, epochs | Original legacy | Current legacy | Native w1 | Native w4 |
+|---|---:|---:|---:|---:|
+| Real series 512 | 411.8 | 453.8 | 508.4 | 549.9 |
+| Homogeneous 128 | 93.9 | 101.4 | 106.3 | 133.5 |
+| Homogeneous 1,000 | 722.0 | 765.2 | 831.8 | 974.9 |
+| Homogeneous 10,000 | 7437.6 | 7894.9 | 8578.9 | 10977.1 |
+| Heterogeneous 128 | 107.7 | 114.9 | 121.1 | 146.6 |
+| Heterogeneous 1,000 | 860.4 | 913.2 | 978.4 | 1229.4 |
+| Heterogeneous 10,000 | 8475.4 | 8804.3 | 9494.6 | 10914.6 |
+
+Two-worker 1,000-epoch native results were 1032.8 / 1094.9 ms
+(homogeneous / heterogeneous). Parallel loading is supported
+and verified, but **slower in every measured parallel workload**
+on this Python/fitsio stack. Keep sequential default; do not
+advertise a wall-time speedup or choose automatic parallelism
+from these measurements. The Python decoding/metadata
+and immutable-copy overhead matters. Current legacy retains
+additional typed header cards; native adds boundary freezing
+and record validation, so matched load time increases 12–15%
+at 10,000 versus the original legacy code. This is a measured
+memory/ownership improvement, not a decoder-throughput improvement.
+
+| 10,000 warm case, MiB | Original legacy | Current legacy | Native w1 |
+|---|---:|---:|---:|
+| Homogeneous array payload | 468.75 | 468.75 | 312.52 |
+| Homogeneous live RSS | 617.66 | 674.75 | 531.36 |
+| Homogeneous replacement peak | 1134.77 | 1248.67 | 961.32 |
+| Heterogeneous array payload | 1903.38 | 1903.38 | 1269.17 |
+| Heterogeneous live RSS | 2057.95 | 2114.53 | 1479.05 |
+| Heterogeneous replacement peak | 4014.15 | 4127.25 | 2853.93 |
+
+Exact axis sharing eliminates about a third of the counted
+array bytes in these workloads. Live RSS drops 14.0% / 28.1%
+from matched original legacy; replacement peak drops 15.3% /
+28.9%. Current legacy keeps independent mutable coordinates,
+so retaining additional metadata raises its RSS. Native record
+payload is not the entire live footprint: headers, Python
+metadata/identity objects, dependencies, transient decode
+and allocator overhead remain. Borrowed adapter adds only
+wrappers and ndarray headers, measured ~9 MiB at 10,000;
+no second spectral/axis buffers. Existing homogeneous mean,
+integration (bounds 101..120 exclusive), single-velocity
+curve and matrix took 230.21, 958.54, 166.10 and 198.15 ms
+respectively at 10,000. Legacy heterogeneous matrix/mean
+reject; native per-record integration through the borrowed
+adapter took 2777.91 ms. Permissive legacy light curve at
+87.12 ms is the previously identified nonphysical index
+reuse; not a native velocity implementation or optimization
+target. No alteration of these algorithms or use of incremental
+summation to change rounding. Other requested S.0 algorithms
+not implemented remain out of scope.
+
+All 53 cases released every weak-referenced record/dataset
+and every measured replacement released the old one. Native
+10,000 post-release RSS remained ~878 / 2703 MiB before GC
+(~849 / 2672 MiB after); allocator retention is not proof
+of live dataset leakage. Test ordinary repeated replacement
+and external views when planning deployment. Counts and peak
+values are per process, not a server admission limit. No global
+memory pool or resource reservation service added.
+
+### S.1 verification and next gate
+
+Historical replay compared all 23 accepted S.0 record occurrences,
+3 rejected malformed/missing-sample occurrences, 90 aggregate result
+arrays (including permitted mixed-unit strict results against
+the saved permissive numerical outputs), and 14 S.0.1 FITS
+products. Every accepted sample/velocity array and captured
+legacy value/dtype/header/RMS matched; no coordinate profile
+switch, new smoothing or reference regeneration.
+[Replay](build/s1/replay.json) · [Script](build/s1/replay.py).
+Tracked [native dataset tests](tests/test_native_dataset.py)
+cover dtypes (E/D/J/scaled E), exact sample/metadata/RMS
+parity, borrowed/writable independence, immutable bytes and
+view-shape isolation, exact vs one-ULP-different axes,
+identity/order/ragged data and flag handling, streams and
+alias fallback, bounded decode and runtime serial fallback,
+ordered failure recovery/handle release, mixed/missing/malformed
+units, actual named-column fallback, directory discovery,
+independent concurrent datasets and old empty/singleton
+slice ownership. [Focused run](build/s1/focused.log) initially
+119 passed and 2 expected failures; the final complete runs
+below include additional focused cases.
+
+Final suite verification and artifact integrity are recorded
+in the completion checkpoint at the end of this section.
+
+**Suite results.** To avoid the known mismatch between current SSDDR
+sources and the frozen historical boundary fixture, ran the complete
+non-regression suite with the current sibling checkout and the
+regression suite with S.0's verified historical fixture directory:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  .venv/bin/python -m pytest -q -o addopts= -p no:cacheprovider --ignore=tests/regression
+SALSA_SSDDR_ROOT="$PWD/build/s0/historical-ssddr" \
+  PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  .venv/bin/python -m pytest -q -o addopts= -p no:cacheprovider tests/regression
+```
+
+195 passed, 2 expected failures (42 warnings) in 109.22 s with
+current downstream sources; 22 passed (31 historical warnings)
+in 13.19 s with pinned frozen inputs. Both exit codes zero;
+217 passed, 2 xfailed across the two disjoint suites.
+[Current suite](build/s1/suite-current.log) ·
+[Frozen suite](build/s1/suite-regression.log).
+The remaining xfails are unchanged RAW pairing and shared JSON
+destination behavior. No full-suite failure or reference regeneration.
+After the complete runs, made an isolated adapter-ownership refinement:
+borrowed full immutable byte views are reused when snapshotted,
+exact axes are interned during cube snapshot construction, and native
+excluded-observation provenance survives conversion. Additional
+tracked test exercises this reuse and an edited borrowed row.
+The final focused rerun gave **49 passed in 1.54 s**, including
+the added case; [log](build/s1/adapter-followup.log). Final
+S.0/S.0.1 replay matched the previous replay JSON exactly;
+[final replay](build/s1/replay-final.json).
+All tests were exercised across the full runs and this final
+focused follow-up; the isolated follow-up did not require a
+second RAW reduction suite.
+
+The final code's representative 10,000-epoch warm serial
+[repeat](build/s1/final-measurements/) (new artifact, first
+measurements retained) gave 8605.9 / 9788.4 ms load
+(homogeneous / heterogeneous), 540.35 / 1478.40 MiB live,
+969.73 / 2853.09 MiB replacement peak, identical numeric
+payload sizes and no live old or released objects. This
+confirms the memory trend with the final adapter refinement;
+single-run timing variation is not a statistically verified
+speed comparison. No new optimization to scientific arithmetic.
+
+[Integrity manifest](build/s1/manifest.json) and
+[verification log](build/s1/integrity.log) verify unchanged
+222 S.0 and 67 S.0.1 artifact hashes, all 20,002 synthetic
+copies, 512 real-series copies and all S.0 fixture hashes,
+all historical NPZ hashes, and AST identity of 16 legacy
+FITS calculation/accessor methods. RAW/astronomy/archive
+production sources and dependency configuration are byte-
+identical to HEAD. Both Desktop and SSDDR (and the local
+Online checkout) remain clean. All 136 hashed S.1 artifacts,
+including the original and follow-up measurements, are in
+ignored build/s1; no historical output overwritten. The
+[completion checkpoint](build/s1/checkpoint.json) marks the
+finished audit/implementation/verification milestones.
+
+**Verdict: S.1 complete.** Adopt the native dataset when immutable
+ragged records, explicit identity, memory sharing and diagnostics
+are useful; use writable legacy adapters where contracts need
+mutation. Keep sequential loading as default. Historical
+coordinate, unit-related numerical interpretation, on-off
+reference, uncertainty and other scientific questions are not
+resolved by this architecture change. Stop after S.1 verification.
+Future code changes require their own review; the permanent
+scientific preservation constraint applies even if an audit
+identifies a possible defect.

@@ -448,8 +448,12 @@ def test_cube_warns_by_default_and_rejects_mismatches_in_strict_mode(mismatch, t
         matrix = cube.get2_ddata_array()
     assert len(reported) == 1
     np.testing.assert_array_equal(matrix, np.column_stack([sp.i_tab for sp in cube.spectra]))
-    with pytest.raises(SpectralGridError, match=mismatch):
-        strict.get2_ddata_array()
+    if mismatch == "amplitude units":
+        with pytest.warns(SpectralGridWarning, match=mismatch):
+            np.testing.assert_array_equal(strict.get2_ddata_array(), matrix)
+    else:
+        with pytest.raises(SpectralGridError, match=mismatch):
+            strict.get2_ddata_array()
 
 
 @pytest.mark.parametrize("strict", [False, True])

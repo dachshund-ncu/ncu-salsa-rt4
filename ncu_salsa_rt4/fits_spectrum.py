@@ -14,6 +14,14 @@ from typing import BinaryIO, Any
 from werkzeug.datastructures import FileStorage
 import tempfile
 import os
+from contextlib import nullcontext
+
+from ._fits_loading import parallel_fits_supported, _backend_lock
+from .observation import (
+    AmplitudeUnitDiagnostics, HeaderCard, NativeSpectrum, NativeVelocityAxis,
+    ObservationIdentity, ObservationMetadata, PolarizationRms, UnitDeclaration,
+    _ArrayStorage, _header_scalar,
+)
 
 # Absolute tolerances for matching modern rest settings and radio velocity grids.
 REST_TOLERANCE_HZ = 1e-5
@@ -33,6 +41,8 @@ class FitsSpectrum:
         initializes the class instance
         """
         self.fits_original_fname = self._get_original_filename(fits_input)
+        self._identity = None
+        self._source_path = os.path.abspath(fits_input) if isinstance(fits_input, str) else None
         if isinstance(fits_input, str):
             self.fits_input = fits_input
             self._read_fits_file(self.fits_input)
@@ -51,7 +61,8 @@ class FitsSpectrum:
             finally:
                 os.unlink(filename)
 
-    def _get_original_filename(self, fits_input: str | BinaryIO | FileStorage) -> str:
+    @staticmethod
+    def _get_original_filename(fits_input: str | BinaryIO | FileStorage) -> str:
         if hasattr(fits_input, "filename") and fits_input.filename:
             fits_file_name = os.path.basename(fits_input.filename)
         elif isinstance(fits_input, str):
@@ -66,7 +77,7 @@ class FitsSpectrum:
         return FitsLoadError(f"FITS {self.fits_original_fname!r}, {field}: {reason}")
 
     def _read_fits_file(self, filename: str) -> None:
-        with ExitStack() as stack:
+        with (nullcontext() if parallel_fits_supported() else _backend_lock), ExitStack() as stack:
             try:
                 hdu = stack.enter_context(fits.FITS(filename))[1]
             except (OSError, IndexError, ValueError) as exc:
@@ -94,20 +105,17 @@ class FitsSpectrum:
         return value if np.isfinite(value) else np.nan
 
     def _read_units(self, header, columns):
-        units = set()
-        for name in ("Pol 1", "Pol 2"):
-            key = f"TUNIT{columns.index(name) + 1}"
-            value = header.get(key)
-            if value is None or (isinstance(value, str) and not value.strip()):
-                key = "BUNIT"
-                value = header.get(key)
-            if value is None:
-                continue
-            if not isinstance(value, str):
-                raise self._load_error(key, f"expected an amplitude unit string, got {value!r}")
-            if value.strip():
-                units.add(value.strip())
-        return frozenset(units)
+        self._unit_declarations = tuple(
+            UnitDeclaration.from_header(header, f"TUNIT{columns.index(name) + 1}")
+            for name in ("Pol 1", "Pol 2")
+        )
+        # Retain this compatibility attribute for downstream users, while
+        # preserving original declarations and their diagnostics separately.
+        return frozenset(unit.effective for unit in self._unit_declarations if unit.effective is not None)
+
+    @property
+    def unit_diagnostics(self) -> AmplitudeUnitDiagnostics:
+        return AmplitudeUnitDiagnostics.from_declarations(self._unit_declarations)
 
     def _read_polarization_grid(self, header):
         grid_match = header.get("GRIDMATCH")
@@ -202,6 +210,69 @@ class FitsSpectrum:
         self.velocity_table = self.__generate_velocity_tab(self.v_lsr, self.__dopp_vto, self.__restFreq, self.__freqRang)
         if not np.isfinite(self.velocity_table).all() or not (np.diff(self.velocity_table) > 0).all():
             raise self._load_error("velocity grid", "header must define finite, strictly increasing channel velocities")
+        self._header_cards = tuple(
+            HeaderCard(str(card.get("name", "")), _header_scalar(card.get("value")),
+                       str(card.get("comment", "")))
+            for card in header.records()
+        )
+
+    def to_record(self, *, identity: ObservationIdentity | None = None) -> NativeSpectrum:
+        """Snapshot the current writable values; never recompute legacy science."""
+        if identity is None:
+            if self._identity is None:
+                self._identity = ObservationIdentity.create(self.fits_original_fname, self._source_path)
+            identity = self._identity
+        metadata = ObservationMetadata(
+            source_name=self.sourcename, iso_time=self.isotime, mjd=self.mjd,
+            rest_frequency_hz=self._rest_frequency_hz, declared_range_mhz=self.__freqRang,
+            systemic_velocity_kms=self.v_lsr, doppler_total_kms=self.__dopp_vto,
+            equinox=self.__epoch, right_ascension=self.__ra, declination=self.__dec,
+            azimuth_deg=self.__azimuth_angle, zenith_distance_deg=self.__zenital_distance,
+            molecule=self.__molecule, system_temperature_k=self.tsys,
+            tsys_lhc_k=self.__tsys1, tsys_rhc_k=self.__tsys2,
+            lhc_unit=self._unit_declarations[0], rhc_unit=self._unit_declarations[1],
+            has_polarization_rest=self._has_polarization_rest,
+            polarization_grid_mismatches=self._polarization_grid_mismatches,
+            header_cards=self._header_cards,
+        )
+        return NativeSpectrum(
+            identity, metadata, NativeVelocityAxis.from_values(self.velocity_table),
+            PolarizationRms(self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc),
+            *(_ArrayStorage.capture(row) for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)),
+        )
+
+    @classmethod
+    def from_record(cls, record: NativeSpectrum, *, writable: bool = True):
+        """Create an adapter without decoding. Borrow samples only when requested."""
+        self = cls.__new__(cls)
+        m = record.metadata
+        self._identity = record.identity
+        self._source_path = record.identity.source_path
+        self.fits_original_fname = record.identity.filename
+        self.fits_input = record.identity.source_path
+        self.sourcename, self.isotime, self.mjd = m.source_name, m.iso_time, m.mjd
+        self._rest_frequency_hz, self.__freqRang = m.rest_frequency_hz, m.declared_range_mhz
+        self.__restFreq = m.rest_frequency_hz / 1000000.0
+        self.v_lsr, self.__dopp_vto = m.systemic_velocity_kms, m.doppler_total_kms
+        self.__epoch, self.__ra, self.__dec = m.equinox, m.right_ascension, m.declination
+        self.__azimuth_angle, self.__zenital_distance = m.azimuth_deg, m.zenith_distance_deg
+        self.__molecule = m.molecule
+        self.tsys, self.__tsys1, self.__tsys2 = m.system_temperature_k, m.tsys_lhc_k, m.tsys_rhc_k
+        self._unit_declarations = (m.lhc_unit, m.rhc_unit)
+        self._amplitude_units = frozenset(unit.effective for unit in self._unit_declarations if unit.effective is not None)
+        self._has_polarization_rest = m.has_polarization_rest
+        self._polarization_grid_mismatches = m.polarization_grid_mismatches
+        self._header_cards = m.header_cards
+        def adapt(values):
+            return values.copy() if writable else values
+
+        self.velocity_table = adapt(record.velocity)
+        self.i_tab, self.v_tab = adapt(record.stokes_i), adapt(record.stokes_v)
+        self.lhc_tab, self.rhc_tab = adapt(record.lhc), adapt(record.rhc)
+        self.rmsIhc, self.rmsVhc = record.rms.i, record.rms.v
+        self.rmsLhc, self.rmsRhc = record.rms.lhc, record.rms.rhc
+        return self
+
 
     def get_header_data(self) -> dict:
         """

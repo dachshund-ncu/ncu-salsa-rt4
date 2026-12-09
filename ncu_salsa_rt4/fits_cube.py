@@ -7,6 +7,9 @@ from numpy import dtype, ndarray
 from werkzeug.datastructures import FileStorage
 
 from .fits_spectrum import FitsSpectrum, REST_TOLERANCE_HZ, VELOCITY_TOLERANCE_KMS
+from ._fits_loading import ordered_decode, validate_workers
+from .observation import AmplitudeUnitDiagnostics, ObservationIdentity, _AxisPool
+from dataclasses import replace
 import numpy as np
 import os
 from operator import attrgetter
@@ -16,6 +19,10 @@ import pandas as pd
 
 class SpectralGridWarning(UserWarning):
     """A cube operation pairs channels with differing spectral metadata."""
+
+
+class AmplitudeUnitWarning(SpectralGridWarning):
+    """Informational amplitude declaration conflict (legacy warning compatibility)."""
 
 
 class SpectralGridError(ValueError):
@@ -34,12 +41,15 @@ class FitsCube:
             fits_files: list[str | BinaryIO | FileStorage] | None = None,
             *,
             strict: bool = False,
+            max_workers: int = 1,
     ) -> None:
         """
         initializes the class
         """
         self.data_catalog = cat_with_source
         self.strict = strict
+        validate_workers(max_workers)
+        self.max_workers = max_workers
         self.flagged_obs = self.__read_flagged_obs(self.data_catalog)
         if fits_files is not None:
             self.spectra = self.__load_spectra_from_list(fits_files)
@@ -60,7 +70,7 @@ class FitsCube:
                     fits_files.append(fle_representation)
             else:
                 fits_files.append(fle_representation)
-        return [FitsSpectrum(fitsFileName) for no, fitsFileName in enumerate(fits_files)]
+        return list(ordered_decode(fits_files, FitsSpectrum, self.max_workers))
 
     def __load_spectra_from_cat(self, cat_with_source: str) -> list[FitsSpectrum]:
         """
@@ -85,6 +95,46 @@ class FitsCube:
         except (FileNotFoundError, ValueError):
             return np.array([], dtype=str)
 
+
+    @property
+    def unit_diagnostics(self) -> AmplitudeUnitDiagnostics:
+        return AmplitudeUnitDiagnostics.from_declarations(
+            unit for spectrum in self.spectra for unit in spectrum._unit_declarations
+        )
+
+    def to_dataset(self):
+        """Snapshot live compatibility values, preserving identities and order of ties."""
+        from .dataset import SpectralDataset
+
+        records = []
+        seen = set()
+        pool = _AxisPool()
+        for index, spectrum in enumerate(self.spectra):
+            identity = spectrum._identity
+            if identity is None or identity.observation_id in seen:
+                identity = ObservationIdentity.create(spectrum.fits_original_fname, spectrum._source_path, index)
+                if spectrum._identity is None:
+                    spectrum._identity = identity
+            seen.add(identity.observation_id)
+            record = spectrum.to_record(identity=identity)
+            axis = pool.intern(record.axis)
+            records.append(record if axis is record.axis else replace(record, axis=axis))
+        return SpectralDataset(
+            tuple(records), excluded=getattr(self, "_native_excluded", ()),
+            flagged_names=frozenset(self.flagged_obs.flat),
+        )
+
+    @classmethod
+    def from_dataset(cls, dataset, *, strict: bool = False, writable: bool = True):
+        """Writable copies (default) or borrowed read-only views; no rereading."""
+        cube = cls.__new__(cls)
+        cube.data_catalog = None
+        cube.strict = strict
+        cube.max_workers = 1
+        cube.flagged_obs = np.asarray(sorted(dataset.flagged_names), dtype=str)
+        cube._native_excluded = dataset.excluded
+        cube.spectra = [FitsSpectrum.from_record(record, writable=writable) for record in dataset]
+        return cube
 
     def __str__(self):
         if len(self.spectra) > 0:
@@ -167,7 +217,12 @@ class FitsCube:
         ]
         if len(units) > 1:
             sample = ", ".join(f"{unit!r} in {name}" for unit, name in list(units.items())[:2])
-            messages.append(f"conflicting amplitude units ({len(units)} known, including {sample})")
+            warnings.warn(f"{operation}: conflicting amplitude units ({len(units)} known, including {sample}). "
+                          "Raw arithmetic may be physically meaningless; no conversion.",
+                          AmplitudeUnitWarning, stacklevel=3)
+        elif self.unit_diagnostics.conflicting:
+            warnings.warn(f"{operation}: conflicting amplitude unit declarations; no conversion.",
+                          AmplitudeUnitWarning, stacklevel=3)
         if messages:
             message = (
                 f"{operation}: incompatible FITS spectra with reference {reference.fits_original_fname!r}. "

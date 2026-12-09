@@ -1,0 +1,144 @@
+"""Native heterogeneous, immutable reduced-observation datasets.
+
+Loading resolves paths/flags explicitly, decodes in bounded input order,
+then stably sorts complete records. No rectangularization, resampling,
+deduplication by MJD, or implicit flag lookup from the working directory.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+from dataclasses import dataclass, replace
+from os import PathLike, fspath
+from pathlib import Path
+from typing import Iterable, Iterator, TYPE_CHECKING
+
+from ._fits_loading import effective_workers, ordered_decode, validate_workers
+from .observation import AmplitudeUnitDiagnostics, NativeSpectrum, ObservationIdentity, _AxisPool
+
+if TYPE_CHECKING:
+    from .fits_cube import FitsCube
+
+
+@dataclass(frozen=True, slots=True)
+class ExcludedObservation:
+    input_index: int
+    filename: str
+    source_path: str | None
+    reason: str = "flagged"
+
+
+@dataclass(frozen=True, slots=True, eq=False, weakref_slot=True)
+class SpectralDataset:
+    """Snapshot of native records, sorted by MJD and preserving equal epochs."""
+
+    records: tuple[NativeSpectrum, ...]
+    excluded: tuple[ExcludedObservation, ...] = ()
+    flagged_names: frozenset[str] = frozenset()
+    loading_workers: int = 1
+
+    def __post_init__(self):
+        pool = _AxisPool()
+        seen = set()
+        records = []
+        for record in self.records:
+            if not isinstance(record, NativeSpectrum):
+                raise TypeError("SpectralDataset requires NativeSpectrum records")
+            if record.identity.observation_id in seen:
+                raise ValueError("Observation IDs must be unique within a dataset")
+            seen.add(record.identity.observation_id)
+            axis = pool.intern(record.axis)
+            records.append(record if axis is record.axis else replace(record, axis=axis))
+        records.sort(key=lambda record: record.metadata.mjd)
+        object.__setattr__(self, "records", tuple(records))
+        object.__setattr__(self, "excluded", tuple(self.excluded))
+        object.__setattr__(self, "flagged_names", frozenset(self.flagged_names))
+
+    @classmethod
+    def from_fits(cls, sources: Iterable = (), *, flagged_names: Iterable[str] = (),
+                  flag_file: str | PathLike | None = None, max_workers: int = 1) -> SpectralDataset:
+        """Load paths or seekable streams. Flags explicitly exclude basenames.
+
+        No implicit flags file is read. The optional flag file is whitespace
+        separated, with '#' comments; a missing explicit file is an error.
+        Caller-owned streams remain open at EOF; any stream input disables
+        parallelism, avoiding races between aliases. Path inputs may be
+        decoded in parallel only with a verified reentrant fitsio backend.
+        """
+        from .fits_spectrum import FitsSpectrum
+
+        validate_workers(max_workers)
+        if isinstance(flagged_names, str):
+            raise TypeError("flagged_names must be an iterable of filenames, not a string")
+        flags = set(flagged_names)
+        if flag_file is not None:
+            with open(flag_file, encoding="utf-8") as file:
+                for line in file:
+                    flags.update(line.partition("#")[0].split())
+        if any(not isinstance(name, str) for name in flags):
+            raise TypeError("Flagged names must be strings")
+        admitted = []
+        identities = []
+        excluded = []
+        for index, item in enumerate(sources):
+            source = fspath(item) if isinstance(item, PathLike) else item
+            if isinstance(source, str):
+                source = str(Path(source).absolute())
+                filename, path = Path(source).name, source
+            else:
+                # Match legacy upload/stream filename selection without decoding.
+                filename = FitsSpectrum._get_original_filename(source)
+                path = None
+            if filename in flags:
+                excluded.append(ExcludedObservation(index, filename, path))
+                continue
+            identities.append(ObservationIdentity.create(filename, path, index))
+            admitted.append(source)
+        workers = effective_workers(admitted, max_workers)
+        pool = _AxisPool()
+        records = []
+        with closing(ordered_decode(admitted, FitsSpectrum, workers)) as decoded:
+            for identity, spectrum in zip(identities, decoded, strict=True):
+                record = spectrum.to_record(identity=identity)
+                axis = pool.intern(record.axis)
+                records.append(record if axis is record.axis else replace(record, axis=axis))
+        return cls(tuple(records), tuple(excluded), frozenset(flags), workers)
+
+    @classmethod
+    def from_directory(cls, directory: str | PathLike, **options) -> SpectralDataset:
+        """Read local FITS paths in deterministic filename order."""
+        directory = Path(directory)
+        if not directory.is_dir():
+            raise NotADirectoryError(directory)
+        return cls.from_fits(sorted(directory.glob("*.[fF][iI][tT][sS]")), **options)
+
+    def __len__(self) -> int:
+        return len(self.records)
+
+    def __iter__(self) -> Iterator[NativeSpectrum]:
+        return iter(self.records)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return SpectralDataset(self.records[index], self.excluded, self.flagged_names, self.loading_workers)
+        return self.records[index]
+
+    @property
+    def unit_diagnostics(self) -> AmplitudeUnitDiagnostics:
+        return AmplitudeUnitDiagnostics.from_declarations(
+            unit for record in self.records for unit in (record.metadata.lhc_unit, record.metadata.rhc_unit)
+        )
+
+    @property
+    def unique_axis_count(self) -> int:
+        return len({id(record.axis) for record in self.records})
+
+    @property
+    def array_nbytes(self) -> int:
+        """Retained numeric payload bytes, counting each exact shared axis once."""
+        axes = {id(record.axis): record.axis for record in self.records}
+        return sum(record.sample_nbytes for record in self.records) + sum(axis.nbytes for axis in axes.values())
+
+    def to_fits_cube(self, *, strict: bool = False, writable: bool = True) -> FitsCube:
+        """Writable copies or zero-copy read-only compatibility views."""
+        from .fits_cube import FitsCube
+        return FitsCube.from_dataset(self, strict=strict, writable=writable)

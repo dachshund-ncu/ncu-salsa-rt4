@@ -15,9 +15,17 @@ if TYPE_CHECKING:
     from .fits_spectrum import FitsLoadError as FitsLoadError, FitsSpectrum as FitsSpectrum
     from .fits_cube import (
         FitsCube as FitsCube,
+        AmplitudeUnitWarning as AmplitudeUnitWarning,
         SpectralGridError as SpectralGridError,
         SpectralGridWarning as SpectralGridWarning,
     )
+    from .observation import (
+        ObservationIdentity as ObservationIdentity, ObservationMetadata as ObservationMetadata,
+        HeaderCard as HeaderCard, UnitDeclaration as UnitDeclaration,
+        AmplitudeUnitDiagnostics as AmplitudeUnitDiagnostics, PolarizationRms as PolarizationRms,
+        NativeVelocityAxis as NativeVelocityAxis, NativeSpectrum as NativeSpectrum,
+    )
+    from .dataset import SpectralDataset as SpectralDataset, ExcludedObservation as ExcludedObservation
 
 _EXPORTS = {
     "AstronomyDiagnostics": "astronomy",
@@ -32,6 +40,17 @@ _EXPORTS = {
     "FitsCube": "fits_cube",
     "SpectralGridError": "fits_cube",
     "SpectralGridWarning": "fits_cube",
+    "AmplitudeUnitWarning": "fits_cube",
+    "ObservationIdentity": "observation",
+    "ObservationMetadata": "observation",
+    "HeaderCard": "observation",
+    "UnitDeclaration": "observation",
+    "AmplitudeUnitDiagnostics": "observation",
+    "PolarizationRms": "observation",
+    "NativeVelocityAxis": "observation",
+    "NativeSpectrum": "observation",
+    "SpectralDataset": "dataset",
+    "ExcludedObservation": "dataset",
 }
 _SUBMODULES = ("scan", "scan_set", "scan_merged", "fits_spectrum", "fits_cube")
 __all__ = [*_EXPORTS, *_SUBMODULES]
