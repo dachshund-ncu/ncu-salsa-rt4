@@ -3889,3 +3889,912 @@ No intensive performance refactoring or astronomy optimization, new
 scientific coordinate/uncertainty convention, native backend, additional
 smoothing, automatic periodicity/alias classification, SSDDR/Online
 migration, version bump, commit, push or release.
+
+## Phase S.5A — performance, memory and dependency audit (10 December 2026)
+
+### Maintainer-approved optimization policy and release gates
+
+The priority order for desktop **and concurrent server** workloads is:
+scientific reproducibility/correctness; bounded and predictable peak
+memory; low retained memory and stable long-lived workers; concurrent
+throughput/CPU utilization; operation-specific absolute latency; and
+serialization efficiency. Minimize peak and retained memory while
+meeting workload-specific absolute latency and throughput needs.
+A few additional milliseconds can be an excellent memory trade-off;
+an additional ten seconds can be unacceptable. Percent improvement is
+supplementary, never the primary acceptance criterion. Do not trade
+scientific behavior for any of these performance goals.
+
+The S.5 sequence supersedes the undivided S.5 entry in the S.3 roadmap:
+
+| Gate | Scope |
+|---|---|
+| S.5A | Performance, memory and dependency audit (this section). |
+| S.5B | Solar LSR and redundant precession optimization. |
+| S.5C | Barycentric correction, batching and DE430 resource ownership. |
+| S.5D | FITS ingestion, metadata processing and native data ownership. |
+| S.5E | Native spectral analysis optimization. |
+| S.5F | GLS and spectral-window optimization. |
+| S.5G | Scientific serialization and streaming. |
+| S.5H | Concurrent workloads, long-lived worker verification and final optimization audit. |
+
+Each implementation gate requires **separate explicit maintainer
+authorization**, matched measurements and scientific preservation
+verification. SALSA 1.0 remains Python, NumPy and the existing
+scientific stack; no custom compiled extension, C++, Rust, Cython,
+Numba or GPU backend. Tagged Desktop C++ is a reference only. S.6–S.8
+retain their separate gates. S.5A changes neither production code nor
+dependency declarations, versions, scientific algorithms, APIs,
+tolerances, precision, deployment configuration, or sibling projects.
+
+### S.4 control and measurement protocol
+
+Primary control: accepted S.4 source at
+`d2c531e51d8bee89ca95342446f0f5034b2390ad` (initial worktree clean;
+source declaration 0.2.0). [Environment and production hashes](build/s5a/environment.json);
+[actual declaration](build/s5a/declared-dependencies.json).
+Source is loaded from this checkout; do not infer the control version
+from the **stale editable distribution metadata** in the reused venv
+(0.1.4, with obsolete requirements). That metadata was observed, not
+reinstalled or used as the source dependency specification. Pinned
+barycorrpy 0.5.0 direct URL records commit
+`3251953265fe65344a8fa3e4e8ee374ce883a955`. Frozen input resources
+and checksums remain those in the Phase 2 manifest, including DE430
+119,741,440 bytes, SHA-256
+`6e1b277c5f07135a84950604b83e56b736be696a7f3560bcddb1d4aeb944fca1`.
+UT1 merge and separate PINT B table, leap seconds and IERS endpoint
+behavior unchanged. Historical SSDDR inputs use the verified S.2
+staging checkout. No regenerative capture of the historical goldens.
+
+Host: Intel i7-13650HX, 14 physical/20 logical cores, affinity
+0–19 (not a dedicated pinned-core run); Fedora 44 x86-64, Linux
+7.3.8-200.fc44, glibc 2.43, CPython 3.11.18. 31.0 GiB RAM,
+approximately 13–14 GiB available at measurement start, workspace
+NVMe Btrfs compressed with zstd:1, tmpfs scratch. Cgroup ancestors
+reported no hard memory or CPU quota; this is a shared IDE workstation,
+not production server hardware. Full governor, memory, cgroup, storage,
+allocator and dependency snapshots are in the environment artifact.
+NumPy 2.4.2 uses wheel OpenBLAS 0.3.31.dev ILP64, Astropy 7.2.0,
+fitsio 1.4.2, pandas 3.0.5, PyERFA 2.0.1.5,
+jplephem 2.24, SciPy 1.17.1, Astroquery 0.4.11.
+One native numerical thread (OPENBLAS/OMP/MKL/BLIS/NUMEXPR) except
+explicit four-native-thread concurrency experiments; record actual
+thread counts in the process probes. No new threadpoolctl dependency.
+Do not treat historical pinned host/core or Desktop reader comparisons
+as matched across different input sizes, hardware or operations.
+
+[Audit scripts and staged checkpoints](build/s5a/scripts/);
+[machine-readable results](build/s5a/measurements/);
+[historical context extract](build/s5a/historical-benchmarks-extract.md).
+All detailed artifacts are ignored under `build/s5a/`. Stage drivers
+run sequentially (no competing benchmark jobs); fresh subprocess per
+case or configuration, repeated samples as recorded; fixture
+construction, preparation, import and separately instrumented profiles
+are not folded into warm kernel times. Wall and process CPU time
+separate. Linux VmHWM reset immediately before each measured span,
+VmRSS and smaps_rollup at boundaries, aggregate RSS sampled within
+bursts, PSS/USS where measured, FD/map counts and weak references.
+Aggregate RSS double counts shared pages; PSS provides a better
+approximation, sampled peaks can miss transient allocations. Python
+object graph estimates count unique reachable dataclass/tuple/string/
+bytes/scalar objects and ndarray headers, not allocator arenas or every
+native allocation. VmHWM after reset is bounded below by pre-existing
+resident memory: zero incremental high water does **not** mean zero
+scratch allocation. Instrumented spans overlap; do not sum inclusive
+parent and child durations. cProfile exclusive function times and
+scoped wrappers are diagnostic, not interchangeable with uninstrumented
+wall/CPU timings. No explicit collection/trim in production or normal
+lifecycle requests; diagnostic controls run outside those requests.
+Warm storage is pre-read, advisory eviction uses POSIX_FADV_DONTNEED
+and is not guaranteed physical cold storage. Benchmarks use the
+existing workload generators and guard sizes; no hidden full spectral
+matrix construction. Repetitions are small sample pilot measurements,
+not distribution-tail estimates. Report min/median/max where available;
+small-burst nominal p95 fields in historical harness are effectively
+maxima, **not** reliable server SLO evidence.
+
+### S.5A RAW memory and astronomical stage attribution
+
+Existing optimized sequential reader, 20/30/40/60 scans, frequency
+switch except pinned 40-scan on-off. Warm file pages, frozen astronomy
+already prepared in each worker. Three fresh-process samples per mode.
+Wall/CPU ms (medians), payload and RSS MiB. Raw reference fingerprints
+unchanged. Detailed per-field retained arrays, parsed list overhead,
+before/peak/live/post-discard/time ranges:
+[default](build/s5a/measurements/raw-default.json),
+[compact](build/s5a/measurements/raw-compact.json).
+
+| Scans | Wall ms default / compact | CPU ms default / compact | Peak/live RSS default / compact | Retained ndarray payload default / compact | Parsed lists default / compact |
+|---|---:|---:|---:|---:|---:|
+| 20 | 275 / 264 | 273 / 263 | 180 / 153 | 25.02 / 5.02 | 10.02 / 0 |
+| 30 | 413 / 406 | 411 / 404 | 199 / 152 | 37.53 / 7.53 | 15.03 / 0 |
+| 40 | 571 / 539 | 568 / 537 | 218 / 154 | 50.03 / 10.03 | 20.05 / 0 |
+| 60 | 833 / 835 | 824 / 825 | 255 / 159 | 75.05 / 15.05 | 30.07 / 0 |
+
+Baseline after offline table preparation was about 150 MiB RSS.
+The 60-scan compact choice is already capacity-efficient; its near
+identical timing is not grounds for rejecting it. Keep default
+diagnostic access intact, retain explicit compact option; no new
+default chosen here. Largest 60-scan constructor still exceeds the
+proposed 500 ms target but satisfies 1.5 s acceptable time. Extra
+profiling of first vs subsequent loads in a single prepared process
+gives 20 scans 272/268 ms, 30 413/407, 40 555/549, 60 852/856
+(first / median of three). These are first calculations after
+frozen initialization, not cold networking or cold IERS download;
+existing startup/missing-resource tests below cover explicit readiness.
+
+[RAW stage measurements](build/s5a/measurements/raw-profile-large.json)
+and [additional wall/CPU stages](build/s5a/measurements/raw-stages-large.json)
+include extraction allocation count, SPK opens, time and profile
+overhead; equivalent artifacts for the other three archive cases.
+Example optimized 60-scan instrumented spans: extraction 402 ms,
+file parsing/metadata 157 ms (includes ACF text), astronomical
+correction 201 ms (barycorrpy 140, LSR 58), Doppler tuning/rotation
+22, FFT 22. Distinct scoped profile: correction 177 ms inclusive,
+barycentric 121 (BCPy 107), LSR 53, FK5 setup 14, SkyCoord transform
+52 (includes source and apex), Time construction 13, time-scale
+conversion 18, UT1 interpolation 8, PINT ITRF→GCRS 26, B/TDB/TT
+conversion 8, body ephemerides 61 including lookup/open 25.
+Four planetary requests per scan: Earth PV 60, other bodies 180;
+240 SPK opens/closes with explicit ephemeris. NumPy PINT interpolations
+240 calls ~0.5 ms. Profile labels identify inclusive and exclusive
+of instrumented children; particularly the LSR, coordinate, Time,
+kernel and body spans overlap. Metadata conversion retains UTC
+microsecond and signed-zero semantics. Compare qualitatively with
+Phase 8 finding: extraction remains biggest absolute span, time
+objects/coordinate/ephemeris work are the best specifically
+astronomical candidates; no equivalence implied across hosts.
+Do not optimize already-fast FFT at expense of memory/precision.
+
+### S.5B experimental solar LSR (not production)
+
+[Isolated experiment](build/s5a/scripts/astro.py);
+[440 individual historical scan measurements and dense grid](build/s5a/measurements/lsr.json).
+Construct the exact historical 20 km/s solar apex FK5/B1900
+(radians from 18 h and +30°), precess once into FK5/J2000,
+and project in Float64 with a Cartesian dot product against the
+first RAW source pointing in FK5/J2000. The reference is the actual
+current `Scan._Scan__lsr_motion` result per scan, including
+the current source transform to the scan's J-equinoctial frame.
+No modern LSRK vector, no changed epoch input or sign. All 14
+tracked archives plus the pinned 40-scan on-off observation:
+440 scans, including every frozen RAW case. Candidate is not
+injected into any reduction. Dense synthetic 73×37 RA/Dec grid
+plus apex, anti-apex, near-zero and wrap directions (2,707 directions),
+eight epochs 1900/1950/1980/2000/2013.5/2026.15/2050/2100:
+21,656 actual historical scalar method evaluations with corresponding
+FK5 frame transformations.
+
+| Comparison | Max absolute km/s | RMS km/s | p50 / p95 / p99 absolute km/s | Max m/s |
+|---|---:|---:|---:|---:|
+| Historical | 1.244e-14 | 3.931e-15 | 1.776e-15 / 7.105e-15 / 1.066e-14 | 1.244e-11 |
+| Synthetic | 2.543e-14 | 4.780e-15 | 3.331e-15 / 1.066e-14 / 1.421e-14 | 2.543e-11 |
+
+Every tested difference is below the unchanged 1e-9 km/s
+astronomy tolerance. Maximum reference within-observation range
+2.310e-14 km/s; fixed direction across epochs 4.108e-14 km/s;
+near-zero max candidate error 1.358e-14 km/s. Full scalar LSR
+evaluation of synthetic mesh took ~16.54 s (source transform
+measured separately), Cartesian projection on all candidate directions
+~0.212 ms (excludes source/apex construction). This is a demonstration
+of invariance of a scalar product under a common orthogonal FK5
+precession, not an end-to-end speedup claim. Besselian B1900 vs
+Julian J2000 are preserved using the exact existing Astropy frames;
+tiny differences consistent with Float64 rotation/normalization,
+spherical vs Cartesian and operation order. Same source must be used
+for LSR only, not per-scan barycentric. No tolerance changes.
+
+**S.5B prerequisites:** after explicit approval, scope invariant
+apex/source projection to an observation (no cross-user cache).
+Maintain any exposed initial JNOW/galactic metadata. Keep the
+historical scalar function as experimental/reference test input
+until independently validated. Repeat all archive and synthetic
+cases with staged before/after tests of LSR and barycentric terms,
+Vdop, fsky, frequency/rest matching, channel/phase (`fr`), rotation,
+both FFT halves, raw calibrated and paired arrays (mask, dtype,
+branch, independently selected absolute/relative tolerances),
+SSDDR selected BBCs/baseline/fold and frequency/radio axis products.
+Preserve all 868-array and 16-record comparisons and S.3/S.4 parity.
+Tiny nonzero LSR differences mean existing bitwise fingerprint
+comparisons may detect a difference; do not conceal it by regenerating
+references, and require the maintainer to review any tolerance-bounded
+but non-bitwise downstream result. Measure absolute time/RSS and
+RAW concurrent throughput for default and compact, preserve worker
+failure/recovery; stop if any established science tolerance fails.
+
+### S.5C barycentric feasibility and resource boundaries
+
+[Scalar/vector, station and resident-kernel pilot](build/s5a/measurements/barycentric.json)
+uses the 60-scan g22 archive and exact frozen tables. All 60 production
+corrections match replay exactly. Times median of three (four baseline
+scalar samples); units ms. Public vector API retains one pointing
+and **loops BCPy** over times, not a batched complete scientific
+calculation. Station inertial position changes each scan even
+though EarthLocation/geodetic XYZ is invariant. Source nominal
+RA×15/DEC, epoch=2000, zero-default proper motion/parallax/RV
+are part of the reference. Never substitute observation-constant
+barycentric corrections or interpolate velocities. Same-pointing
+vector case is a comparison only; actual per-scan RA/DEC preserved.
+
+| Experiment | Scalar wall / candidate wall | Numerical check |
+|---|---:|---|
+| Public API vs reused EarthLocation + BCPy | 112.4 / 95.6 ms | exact correction |
+| Public API same-pointing scalar vs vector | 109.6 / 98.2 ms | exact correction for identical pointing only |
+| TT/TDB/UT1 JD1/JD2 scalar vs batched | 17.87 / 1.04 ms | exact components |
+| Explicit repeated DE430 vs scoped resident kernel | 112.4 / 73.9 ms | exact correction |
+
+[Additional distinct-pointing and batched component experiment](build/s5a/measurements/bary-extra-batch.json)
+uses the same real timestamps with deterministic distinct synthetic
+RA/DEC (not a change to recorded observation). Scalar vs batch:
+PINT GCRS position/velocity 25.9/2.64 ms, FK5 transforms
+33.3/1.44 ms, four planetary states explicit 55.4/2.12 ms,
+resident 19.7/1.12 ms; exact component arrays. Each is an isolated
+single run, not an additive pipeline benefit. Actual code path:
+`utc_tdb.JDUTC_to_JDTDB` → Astropy TT/TDB; PINT uses UT1,
+ERFA xys00a/c2ixys/sp00/pom00/era00, table interpolation/existing
+endpoint behavior, geocentric state; Astropy JPL Earth PV +
+Sun/Jupiter/Saturn; stellar direction/proper motion and parallax,
+relativistic addition, gravitational/Shapiro correction and redshift.
+Station/source quantities can only be reused if exactly identical.
+Timestamp-dependent TDB/TT/UT1, station GCRS, ephemerides and final
+relativistic terms cannot be held constant. Zero defaults and
+historical epoch behavior remain; no new corrections inferred.
+
+**Ownership caution:** Astropy explicit ephemeris calls open/read
+SPK then close the underlying file, while jplephem maps coefficient
+data lazily. In a resident prototype, Astropy ScienceState context exit
+restores the nominal value but does **not necessarily close** its
+cached kernel: observed FD 3→5→5, explicit state revalidation to
+builtin and collection returned FD count to 3. Do not simply
+use a global context around production requests or share a mutable
+file handle across sessions. Four threads reading a pre-warmed
+resident kernel returned exact correction across 60 distinct pointings
+(~119 ms wall; no throughput gain over sequential resident).
+[Spawn experiment](build/s5a/measurements/bary-extra-spawn.json)
+and [pre-fork experiment](build/s5a/measurements/bary-extra-fork.json)
+use two independent worker-owned handles (fork before opening
+any resident kernel), exact outputs; worker FDs increased by two
+and returned to initial count after explicit cleanup. Setup-inclusive
+wall 1.18/0.74 s; not comparisons of warm kernel efficiency.
+The file mapping is shared only at the OS page-cache level; jplephem
+may have mutable lazy map/segment caches and has its own close
+semantics. S.5C must investigate safe explicit worker lifecycle,
+failure handling, locking and post-fork initialization, stable
+coverage diagnostics, checksums and current read-only cache
+contract. A scoped worker-local successor, not a process-global
+observation store, may be viable. No change to current astronomy
+configuration or correction equations is made in S.5A.
+
+### Long-term Astropy-free runtime feasibility (investigation only)
+
+[Declared requirements](build/s5a/declared-dependencies.json),
+[installed distribution graph and three fresh imports per module](build/s5a/measurements/dependencies.json).
+No Astropy module is imported by the lightweight package, S.3 native
+analysis, S.4 time-series computation or scientific export in a fresh
+process. Import wall ms / live PSS MiB (medians, includes the small
+measurement harness; not additive module-private memory):
+package 0.35/14.5; NumPy 23.85/25.1; Astropy 36.8/26.6;
+Astropy Time 101.7/38.5; coordinates 176.3/53.7; barycorrpy
+347.0/66.5; SALSA FITS 207.7/76.1; RAW 199.7/59.2;
+native spectral 45.5/27.5; time series 53.5/28.7;
+exports 57.2/29.6. FITS also imports fitsio/Pandas; RAW first reduction
+additionally initializes tables and barycentric dependencies.
+Subtracting two feature imports is not a matched measurement
+of removing Astropy.
+
+| Direct or transitive path | Required functionality / cost evidence | Potential eventual alternative, risk and regression prerequisites |
+|---|---|---|
+| fits_spectrum.py:144–218, Time(isot, scale=utc).mjd | Header UTC→MJD; 128 Time constructions ~9 ms plus conversions; Time import above | Standard-library calendar parsing + ERFA UTC two-part JD and preserved leap policy, **not** naive POSIX timestamps. Leap second, precision, malformed ISO, format and historical FITS/stream/slice parity; medium/high complexity. |
+| scan.py:264–268, Time, JD/MJD/decimalyear | Parsed fractional UTC truncated in microseconds; per-scan time retained; 60-scan metadata ~14 ms inclusive | ERFA dat/UTC conversion with exact two-part-day and historical decimalyear semantics; validate leap/year boundaries, NaN/error policy, scan header signs, frozen astronomy timestamps. High risk. |
+| scan_set.py:108–176, FK5/SkyCoord/units/Time | First pointing J2000→JNOW, galactic longitude/latitude, sexagesimal fields; each scan epoch transformed; FK5 and transform spans ~14/52 ms inclusive | S.5B removes redundant projection work, not the exposed initial transforms. PyERFA precession/frame rotations only after deriving exact FK5/Besselian/Julian conventions and Galactic representation. High complexity. |
+| scan.py:690–720, historical solar apex | FK5 B1900→J-year, spherical 20 km/s projection, ~53–58 ms/60 scans | Invariant J2000 scalar projection above, still needs historical frame definition; verify downstream arrays/SSDDR. Lower-level fixed vector only after separately documented validation. |
+| astronomy.py:114–206, Astropy data, IERS, Time; jplephem.SPK | Cache paths/coverage, explicit worker readiness/frozen leap/UT1 merge; readiness ~0.9 s/worker; prepared runtime ~150 MiB RSS | Explicit verified resource readers + ERFA leap data, exact A/B merge and coverage/status; preserve lifecycle, recovery, PID isolation, checksums. High complexity. |
+| barycorrpy utc_tdb.py:173 TT/TDB; PINT_erfautils.py:47 UT1, units, table, EarthLocation | TT/TDB ~8 ms, UT1 interpolation ~8; PINT GCRS ~26 ms/60; batched probes above | PyERFA UTC/TAI/TT/TDB/UT1, two-part JD, geodesy/rotation; preserve interpolation data/units and existing endpoint behavior. Time scales and station velocity are blockers to simple migration. Very high complexity. |
+| barycorrpy barycorrpy.py:147–390, EarthLocation/Time, ephemerides | Stellar per-scan relativistic, gravitational, Shapiro, motion/parallax/redshift correction; BCPy ~107 ms/60; body PV ~61 ms | Reuse station and batch intermediates first. jplephem SPK directly can read DE430 but frame chain, units, segment pairing, time scales, position/velocity conversion and arithmetic must match. No simplification. Very high risk. |
+| PhysicalConstants.py, Astropy constants/units; utils.py coordinates; SolarSystemBC.py and other utc_tdb.py routines | Fork imports constants, catalog/solar-system utilities, test/sample modules and Astroquery even on stellar path. Catalogue/site and reflected/Solar target modes not exercised by SALSA explicit stellar coordinates. | Pin exact constants/units and distinguish unused upstream features. A narrower runtime requires separate design, ownership/license policy and independent science validation. |
+| barycorrpy → Astroquery → Astropy; Astroquery → PyVO → Astropy | Full graph includes requests/HTTP, HTML parsers, keyring/cffi/crypto; not required for explicit offline source/location lookup, but mandatory dependency still imports Astropy. | Decouple mandatory catalogue/solar-system paths or replace dependency only after approval. Removing SciPy/Pandas/other deps not implied; measure actual net import/runtime/PSS. |
+| Astropy → PyERFA, Astropy IERS data, NumPy, PyYAML, packaging | Lower-level routines/data through Astropy wrapper; metadata graph confirms paths. | PyERFA and jplephem already declared; resource/time conventions are science. Keep Astropy as dev/reference oracle and independent tagged Desktop verification. |
+
+Four distinct migrations: (1) remove Astropy from individual
+execution paths (already achieved S.3/S.4, not FITS ingestion);
+(2) remove mandatory installation only after resolving all
+dependency chains; (3) remove entire production runtime including
+the pinned fork; (4) retain development/independent scientific oracle.
+Preferred long-term destination (3)+(4), not automatic in 1.0.
+Reimplementing astrometry merely for smaller imports has no proven
+net benefit. Scientific verification and memory dominate. A
+dedicated migration needs fuller boundary fixtures and separate
+maintainer approval. Nothing removed or replaced in S.5A.
+
+### S.5D FITS ingestion and immutable ownership
+
+[Runner](build/s5a/scripts/fits_audit.py);
+[fixture hashes](build/s5a/fits-fixtures/sha256.json);
+[512 distinct Desktop Cep A copied/read-only source hashes](build/s5a/desktop-fits/sha256.json).
+Real SALSA 13 Cep A AVR spectra plus repeated occurrences;
+distinct real Desktop 128/512 inputs, original headers.
+Synthetic admitted spectra cycle 2,048 channels (one shared exact
+axis) or 1,024/2,048/8,192/22,000 with 128 shifted axis templates,
+IEEE Float32/Float64 decoded storage preserved (including byte
+order), equal MJD duplicates retained. Warm, eviction, stream
+and replacement paths. One worker, three samples per case.
+Fixture preparation and graph inspection excluded from constructor.
+Repeated physical templates do not model distinct-file storage.
+
+Median wall/CPU ms; numeric and full reachable object graph MiB;
+maximum absolute RSS peak; median live PSS; RSS after all discards.
+For replacement the subsequent two samples retain the first
+dataset, payload/graph describes one dataset, not overlap.
+
+| Case | Axes | Wall/CPU ms | Numeric / graph MiB | Peak RSS MiB | Live PSS MiB | Final release RSS MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Cep A 13 path | 1 | 8/8 | 0.4/0.5 | 94 | 86 | 94 |
+| Cep A 128 occurrences path | 1 | 76/76 | 4.0/5.2 | 101 | 94 | 101 |
+| Cep A 128 occurrences stream | 1 | 90/89 | 4.0/5.2 | 102 | 94 | 102 |
+| Desktop real 128 distinct warm/evict | 1 | 78/77; 97/84 | 4.0/5.2 | 102 | 94 | 102 |
+| Desktop real 512 distinct warm/evict | 1 | 303/301; 404/345 | 16.0/20.7 | 124 | 116 | 123 |
+| Shared Float32 1,000 | 1 | 617/614 | 31.3/40.6 | 143 | 135 | 127 |
+| Shared Float32 3,600 | 1 | 2282/2271 | 112.5/146.2 | 267 | 252 | 164 |
+| Shared Float32 10,000 | 1 | 6463/6415 | 312.5/406.1 | 554 | 544 | 548 |
+| Mixed Float32 128 | 128 | 86/85 | 24.4/25.6 | 122 | 115 | 122 |
+| Mixed Float32 1,000 | 128 | 730/721 | 135.0/144.4 | 248 | 240 | 248 |
+| Mixed Float32 3,600 | 128 | 2562/2541 | 464.9/498.6 | 619 | 612 | 619 |
+| Mixed Float32 10,000 | 128 | 7069/7000 | 1277.0/1370.6 | 1515 | 1506 | 1511 |
+| Mixed Float64 128 | 128 | 93/93 | 40.6/41.8 | 138 | 130 | 126 |
+| Mixed Float64 1,000 | 128 | 745/735 | 261.9/271.3 | 377 | 369 | 377 |
+| Mixed Float32 3,600 replacement | 128 | 2741/2708 | 464.9/498.6 | 1121 | 1114 | 1113 |
+| Shared Float32 10,000 replacement | 1 | 6526/6495 | 312.5/406.1 | 1003 | 995 | 811 |
+
+[Largest homogeneous](build/s5a/measurements/fits-shared32-10000-path.json),
+[largest mixed](build/s5a/measurements/fits-mixed32-10000-path.json),
+[replacement](build/s5a/measurements/fits-mixed32-3600-path-replace.json).
+Peak dominated by retained four polarization arrays, not a giant
+temporary matrix, and old/new datasets during transactional replacement.
+No pressure/OOM tests: use smaller Float64 instances; do not run
+10k all-distinct-axis mixed Float64 replacement (two sets of
+sample rows alone ~5 GiB, axes another ~1.24 GiB, plus
+metadata/allocator/other workers). This is an intentionally
+omitted expensive combination, not a measured failure.
+
+[128-occurrence inclusive spans](build/s5a/measurements/fits-real-128-path.json)
+and [cProfile](build/s5a/measurements/fits-profile.txt):
+read/open/decode ~77 ms parent, HDU data and metadata read ~65
+child, header decoding 23.2, Time construction 9.0, typed
+validation (header values 2.5, temperature/units/grid additional),
+record conversion 4.2, table read 4.0, 512 RMS calculations 3.4,
+CFITSIO object open 2.9 plus close/HDU enumeration, 4,992
+HeaderCard creations 2.8, axis reconstruction 2.3, polarization
+decoding/reversal/zeroing 1.3, Stokes 1.0, immutable capture 1.2
+(inside to_record), identity and interning/sort below parent spans
+and recorded separately. Time conversion not fully represented by
+constructor span; cProfile covers lookup/parsing/MJD. Path/flag
+admission/stable sorting visible in function-level profile; edge
+mask within polarization span, no isolated edge-mask timing claimed.
+Dominant non-sample ingestion costs remain header and time/metadata
+processing, qualitatively consistent with S.0, not a matched S.0
+speedup. 10k homogeneous misses 5 s acceptable budget even for
+repeated warm physical files.
+
+128-real graph contains exactly 4,992 cards but only 109 distinct
+(keyword, value representation, comment) combinations. At 10k
+homogeneous ~93.6 MiB graph beyond numeric bytes, including 48.3 MiB
+upper-bound equal strings and ~21.8 MiB HeaderCard bodies; typed
+metadata, identity/path/UUID, tuples, scalar/units, storage/dtype
+headers counted separately in JSON. Not guaranteed savings:
+order/value/comment/identity semantics must remain. Dataset-local
+exact value sharing with bounded overhead merits S.5D, not
+unbounded global interning. Identities remain unique and duplicate
+epochs stable. One 2,048 float64 axis 16 KiB instead of ~156 MiB if
+retained separately for 10k shared axes. Axis pool already interns
+exact storage in loading and dataset construction; investigate
+redundant capture/hash pass without approximate axis matching.
+Native arrays borrow immutable bytes via transient ndarray headers.
+Four polarization rows preserve dtype/order (I/V overflow and
+rounding included). Lazy derived values, downcasting or metadata
+deletion not authorized.
+
+[Legacy adapter probes](build/s5a/measurements/adapters-3600-0.json),
+[mixed](build/s5a/measurements/adapters-1000-1.json):
+3,600 shared read-only adapter 16.6 ms, ~3.8 MiB incremental RSS,
+zero owned Stokes I array bytes; writable 72.5 ms, ~169 MiB
+incremental RSS including independent row/axis copies. Mixed
+1,000 20.6 ms/~1 MiB vs 67.7 ms/~189.5 MiB. Prefer read-only
+borrowing when mutation not needed; preserve writable adapters.
+Stream copies closed/unlinked before returning; no retained
+descriptors in these probes. Flag/exclusion semantics explicit.
+
+### S.5E native spectral analysis
+
+All four polarizations, matched deterministic in-memory S.3
+datasets, exact 2,048 shared axis or heterogeneous four sizes
+1,024/2,048/8,192/22,000. Counts 128/1k/3.6k/10k. Local
+inclusive channels 101–120; physical [-2,4] km/s; reference
+interval mapped from first axis; nearest 1.2 km/s.
+Three fresh runs per workload; returned result only.
+Incompatible grid rejections intended, not failed performance.
+[Samples](build/s5a/measurements/),
+[representative profile/ownership/stream experiments](build/s5a/measurements/spectral-repeat-1000-0.json).
+
+| Count/grid | Numeric MiB | Nearest ms | Local/physical/ref AOV ms | AOT ms | Full/physical/channel integration ms | Peak ms | VI/FI/chi2 ms |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 128 shared | 4.0 | 0.8 | 1.4/1.7/1.3 | 1.3 | 5.8/2.8/2.3 | 4.2 | 21.5 |
+| 128 mixed | 16.5 | 0.8 | 1.4/2.8/1.6 | reject | 18.1/5.2/reject | reject | reject |
+| 1,000 shared | 31.3 | 5.7 | 9.9/13.0/9.7 | 9.5 | 43.2/21.7/16.3 | 29.8 | 156.9 |
+| 1,000 mixed | 127.1 | 5.7 | 9.8/21.3/11.5 | reject | 141.1/37.3/reject | reject | reject |
+| 3,600 shared | 112.5 | 21.1 | 35.8/46.3/36.0 | 33.5 | 157.0/73.7/59.8 | 109.6 | 543.2 |
+| 3,600 mixed | 457.1 | 20.8 | 37.1/75.9/41.5 | reject | 498.1/136.5/reject | reject | reject |
+| 10,000 shared | 312.5 | 56.4 | 97.1/127.4/95.4 | 91.4 | 424.0/202.1/161.5 | 293.7 | 1491.8 |
+| 10,000 mixed | 1269.2 | 56.4 | 97.2/210.9/115.2 | reject | 1394.5/373.8/reject | reject | reject |
+
+Wall medians; CPU near wall. Time ranges and peak/live/ownership
+in JSON. 1k shared nearest 5.5 ms, local AOV 9.8, AOT 9.4,
+peak 30.5, full integration 41.5, variability 154.7 in separate
+three-sample repeated study; ≤0.6 MiB incremental measured peak
+over warmed dataset (not zero scratch). Already fast; no priority
+for speculative latency refactor. 10k heterogeneous full integration
+and 10k compatible variability heavier. Profiles distinguish Python
+iteration/result creation, _infos/_resolve/_common_grid, native
+view access, _ordered_sum, Float64 conversion, _widths/_noise_factor,
+_peak_indices and channel accumulation. Common-grid validation
+preserves physical equality and order. Per-operation axis selection/
+noise-factor cache already avoids repeat searches, so reordering
+globally not warranted. Scoped exact-selection and widths memo
+prototypes compare complete records (Float64 values/masks and
+metadata, not only rounded export). On 1k shared 5.5→5.4 ms
+nearest, 9.8→10.0 AOV, 41.5→40.9 full integration; negligible
+practical benefit. Mixed exact-axis width reuse only with explicit
+byte bound; retain last-axis scratch when many distinct axes.
+A 64×22,000 Float64 block is 10.74 MiB per matrix times live
+scratch buffers; full 10k×22k Float64 is 1.64 GiB per polarization
+per temporary. Reject full-dataset vectorization merely to accelerate
+desktop benchmarks. Bounded per-observation conversion, scratch
+reuse, compact result records/provenance merit study. Preserve
+ordering, signed values, ties, masks, uncertainties and sequential
+sums. Result rows borrow metadata, not spectra.
+
+### S.5F GLS/window and S.5G scientific exports
+
+[Matched S.4 source/grid configurations and per-run hashes](build/s5a/measurements/s4/).
+Six matrix cases, three SALSA fresh runs; original matched
+one-worker tagged Desktop benchmark verified peak index and
+power on exact same serialized input per case. S.4 guards
+unchanged (250 million sample-frequency evaluations; max 64
+trials per block, target 262,144 cells). Times ms medians; combined
+scan HWM increase maximum across runs in MiB, not nominal array size.
+
+| Input n × trials | Weighting | Prepare | GLS | Both windows alone | Combined GLS/windows | FAP/levels | Rank | Peak increase MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128×1,000 | weighted | 0.3 | 5.9 | 3.8 | 6.3 | 1.9 | 0.6 | 0.0 |
+| 1,000×10,000 | weighted | 1.6 | 467.8 | 265.3 | 509.1 | 2.2 | 5.7 | 2.7 |
+| 3,600×10,000 | unweighted | 5.2 | 1777.4 | 980.3 | 2006.7 | 2.2 | 7.1 | 10.2 |
+| 10,000×1,000 | weighted | 14.9 | 487.1 | 304.3 | 559.6 | 1.9 | 0.8 | 9.6 |
+| 128×100,000 | unweighted | 0.3 | 432.9 | 263.1 | 495.4 | 5.2 | 40.0 | 1.5 |
+| 1,000×100,000 | weighted | 1.5 | 4167.7 | 2656.9 | 4572.9 | 5.6 | 41.9 | 2.9 |
+
+Preparation, grid construction, model fit/evaluation, phase fold
+and FAP small next to trial scan.
+[Stage profile 3,600×10,000 weighted](build/s5a/measurements/gls-stages-3600-10000.json):
+instrumented combined 2.059 s; sine 207 ms, cosine 198,
+phase reduction 136, weighted trig centering ordered sums 145,
+ordinary windows 143, five covariance/normal ordered sums 360,
+remaining _evaluate exclusive ~868 ms (array multiplies/temporary
+creation, solve/status/validity). Overlap with other fitted model
+calls exists; not additive uninstrumented timing. Ordered accumulation
+on owned scratch, singularity thresholds and FAP cannot change.
+GLS/window trig already reused when combined: 1k×100k combined
+4.57 s vs 4.17+2.66 s separate; prefer combined caller path.
+Plateau/gap ranking ~40–42 ms for 100k trials (not urgent; exact
+tie/gap semantics required).
+
+[Block-size pilot 1k×10k](build/s5a/measurements/gls-blocks-1000-10000.json),
+[3.6k×10k weighted](build/s5a/measurements/gls-blocks-3600-10000.json).
+Scoped constants only in audit process, max trials remains 64,
+guard unchanged; power, status, ordinary and weighted window
+arrays exactly equal across all tested blocks. Three samples each.
+Weighted 1k: 32,768 cells/32 trials ~440 ms and 0.95 MiB max
+incremental HWM vs 262,144/64 trials ~495 ms and 2.2 MiB.
+Weighted 3.6k: 32,768/9 trials ~1.32 s and no new HWM over
+baseline vs 262,144/64 trials ~1.934 s and up to 10.67 MiB.
+65,536/18 trials ~1.669 s; 131,072/36 trials 1.768 s.
+Above 262,144 little effect at 64 trial cap. Warm allocator
+between runs; zero new HWM not zero scratch. Simultaneous phase,
+cos/sin, centered cosine/sine and product/reduction buffers
+mean several 8-byte matrices plus trial vectors; 262k single
+block 2 MiB, measured ~10 MiB peak plausible. Smaller blocks
+Pareto-promising on this host; retest fresh randomized/interleaved
+blocks and concurrency, all 18 Astropy and direct Desktop cases
+before choosing defaults. In-place scratch only when lifetime,
+dtype, operation order permit. No approximate FFT, changed
+norm/grid/FAP or summation.
+
+Exports separate and often slower than interactive computation.
+Exact byte comparison returned CSV text vs explicit file output
+for each examined result ([S.3](build/s5a/measurements/spectral-repeat-1000-0.json),
+[S.4](build/s5a/measurements/gls-blocks-1000-10000.json)).
+1k shared nearest 5.5 ms compute vs output 1.05 MiB, returned
+43.3/streamed 44.8 ms; local AOV output 1.12 MiB 43.5/46.7 ms.
+10k S.3 near/physical curves ~10–12 MB; serialization ~0.4 s;
+VI/FI/chi2 three outputs together ~21 MB. S.4 1k×10k prepared
+0.626 MiB 26.3/27.6 ms; periodogram 1.157 MiB 46.5/49.4 ms;
+ordinary/weighted windows 1.081/1.077 MiB and 42.0/43.3,
+36.9/39.2 ms; ranked peaks/folded/model 22–30 ms.
+3.6k×10k periodogram 2.44 MiB ~102 ms; folded 2.40 MiB
+~100 ms. Provenance preamble contributes even for small scalar
+results. Explicit file streaming avoids returned full text,
+latency acceptable; further incremental provenance/chunked
+encoding needs exact bytes/schema/destination/failure parity.
+No default output paths or stripped provenance.
+
+#### FITS distinct-file confirmation and lifecycle
+
+The separate 10,000 **distinct physical paths** run used verified
+copies of the 13 shared-axis synthetic templates (distinct occurrence
+identities, duplicate timestamps intentional;
+[10k input hashes](build/s5a/unique-fits/sha256.json)).
+[Warm](build/s5a/measurements/fits-distinct32-10000-path.json):
+6.331 s wall / 6.304 s CPU median, 566 MiB maximum RSS,
+554 MiB live PSS. [Advisory eviction](build/s5a/measurements/fits-distinct32-10000-evict.json):
+8.601 s / 7.300 s, 565 MiB max RSS, 553 MiB live PSS.
+Cold page-cache storage adds measurable wait; evict is best effort,
+not a guaranteed cold device. The primary warm ingestion budget
+is missed even with one shared axis.
+
+[Separate graph-free repeated native FITS loads](build/s5a/scripts/fits_lifecycle.py):
+three independent 10k shared Float32 datasets returned maximum
+553 MiB RSS, post-release 312/522/360 MiB. All dataset and
+record weakrefs immediately dead; diagnostic GC 340 MiB,
+allocator trim 170 MiB. [Mixed-32 10k](build/s5a/measurements/fits-lifecycle-mixed32-10000.json):
+peak ~1,501 MiB, post-release 1,285/1,456/1,474 MiB with
+all weakrefs dead, GC 1,459 MiB, trim 174 MiB.
+[Shared result](build/s5a/measurements/fits-lifecycle-shared32-10000.json).
+This is strong evidence of allocator high-water retention rather
+than live scientific datasets; no claim of an unlimited-duration
+leak-free worker. Ingestion and replacement need byte admission
+based on peak plus worker resident history, not just live-array
+counts. Do not install GC/trim in request handling. Test realistic
+long-lived allocator behavior at S.5H.
+
+Mixed spectral width/selection experiment
+[corrected bounded pilot](build/s5a/measurements/spectral-repeat-3600-1.json):
+3.6k mixed full native integration 488→453 ms median,
+physical 134→124 ms (exact records). ~35/10 ms possible
+benefit; limited benefit for other selections. The first mixed
+profile attempted peak on incompatible grids and correctly raised
+IncompatibleGridError; log preserved, repeated with the unsupported
+operation omitted as in the primary matrix. This is an intentional
+contract rejection, not a scientific discrepancy.
+
+### Memory-oriented storage and session ownership
+
+Retained samples dominate large FITS datasets; metadata overhead
+is especially relevant on small-channel spectra. Axis exact
+sharing and immutable borrowed views already work. Further
+lossless metadata interning needs dataset-owned, byte-bounded
+pools, collision/equality tests, exact header-card ordering and
+special scalar/NaN/unit declaration handling. A compact design
+must count logical numerical bytes, physical resident bytes,
+private per-worker bytes, live temporary scratch and
+post-disposal retained allocator arenas separately. Borrowing
+read-only NumPy views may preserve arrays without copies;
+mutating legacy consumers still require independent storage.
+Do not replace dtype or derived Stokes arithmetic by implication.
+
+[File-backed experiment](build/s5a/measurements/mmap.json)
+and [cgroup repeat](build/s5a/measurements/mmap-cgroup.json),
+a 10k×4×2,048 float32 immutable numerical layout (312.5 MiB,
+not a full NativeSpectrum implementation, no shape change to
+production). Read-only memmap creation ~0.2 ms, RSS 43 MiB;
+deterministically random channel reads across all epochs took
+121 ms and faulted 4,974 minor/109 major pages, raising RSS
+to 358 MiB/PSS 350 MiB. Bytes read ~117 ms, same resident size,
+random access 2.2 ms. Sequential reduction ~32 ms after warmup
+for either layout, checksum same. Cgroup confirm: mapped random
+access increased shared IDE cgroup file charge by ~328 MB
+and file_mapped ~329 MB; reading whole bytes then added ~327 MB
+anonymous charge while file cache remained. Cgroup readings include
+other IDE processes, indicative not exclusive accounting.
+mmap postpones residency and enables page-cache sharing, not
+zero physical memory. Random access may fault virtually the
+whole dataset. S.5D/H should evaluate an explicitly owned,
+immutable backing with lifetime/close/unlink and authorization
+at the application layer; preserve dtype/endian/alignment,
+views/borrows and failure semantics. Shared physical pages vs
+private copy accounting; file-backed cache still charged to
+cgroup. No process-global dataset catalog or implicit cross-user
+cache inside SALSA. Application owns admission, ownership,
+per-user authorization, eviction, quotas and aggregate budgets.
+Caller-controlled budgets may later provide explicit bounded
+scratch and storage policy; never silently resample or exclude
+observations to meet a limit.
+
+### S.5H concurrent service and long-lived workers
+
+[RAW/FITS baseline](build/s5a/measurements/concurrency-1.json),
+[2 workers](build/s5a/measurements/concurrency-2.json),
+[4](build/s5a/measurements/concurrency-4.json),
+[8](build/s5a/measurements/concurrency-8.json);
+[compact 4](build/s5a/measurements/concurrency-compact-4.json);
+[native and nested extras](build/s5a/measurements/concurrency-extras.json).
+Each bounded burst contains eight independent astronomy RAW
+requests or 12 mixed (four RAW 30/40, eight FITS cubes);
+sequential raw scan loop, one native thread except explicitly
+noted. All request science digests match. Raw/FITS warmup uses
+read-only prepared frozen resources and checks explicit readiness.
+Table entries are one burst per configuration — not tail SLOs;
+time/queue/service/end-to-end, per-process CPU/RSS/PSS/thread/FD
+and fingerprints in JSON. Mixed peak sampled aggregate RSS
+counts shared pages repeatedly; final aggregate PSS is a boundary
+sample, not peak PSS. Times measured on shared workstation.
+
+| Model | Workers | Same RAW req/s | Mixed req/s | Mixed peak agg RSS MiB | Mixed final PSS MiB |
+|---|---:|---:|---:|---:|---:|
+| sequential representative | 1 | 3.62 | 5.29 | 205 | 148 |
+| threads | 2 | 4.54 | 7.22 | 256 | 184 |
+| threads | 4 | 4.70 | 7.29 | 423 | 274 |
+| threads | 8 | 4.92 | 7.35 | 416 | 316 |
+| spawn | 2 | 6.85 | 8.26 | 383 | 270 |
+| spawn | 4 | 12.46 | 14.88 | 752 | 522 |
+| spawn | 8 | 19.84 | 16.15 | 1336 | 1018 |
+| fork (independent init) | 2 | 7.15 | 8.94 | 373 | 262 |
+| fork | 4 | 13.06 | 14.54 | 724 | 519 |
+| fork | 8 | 18.92 | 15.87 | 1322 | 992 |
+| preloaded fork | 2 | 7.27 | 8.58 | 504 | 328 |
+| preloaded fork | 4 | 13.49 | 15.22 | 832 | 482 |
+| preloaded fork | 8 | 17.77 | 14.68 | 1420 | 698 |
+| compact threads | 4 | 4.81 | 7.15 | 208 | 178 |
+| compact spawn | 4 | 12.50 | 15.34 | 671 | 520 |
+| compact fork | 4 | 13.82 | 15.77 | 661 | 502 |
+
+Separate bursts; between-run variation possible. Compact improves
+peak strongly for thread workloads. Processes offer higher CPU
+parallelism for RAW, but increasing worker count costs memory and
+mixed throughput saturates earlier than same-case throughput.
+Preloaded fork shares dependencies (PSS advantage at 8) but
+requires proven single-threaded preparation and supported platform;
+no production fork policy chosen. Four spawned workers with native
+thread limit four yielded 13.61/14.58 RAW/mixed req/s versus
+12.46/14.88 at one; no consistent mixed win. Four preloaded workers
+with nested scan threads yielded 11.60/12.77 req/s and 996 MiB
+peak aggregate RSS: no default nested parallelism recommended.
+Missing IERS B or DE430 failed offline with expected resource
+errors rather than silently downloading or switching ephemerides.
+
+Additional bounded application-style S.3/S.4 request harness:
+[script](build/s5a/scripts/server.py), shared 1,000×2,048
+Float32 data, 1,000×10,000 weighted GLS with windows, nearest,
+local AOV, AOT, full native integration, all variability statistics,
+GLS, text export, small 128-spectrum FITS construction while old
+dataset stays alive, malformed request and subsequent success.
+30 requests per burst, ≤2×worker count outstanding; memory
+admission estimates before launch, sampled process-tree RSS,
+PSS, USS, FD and thread counts. Thread shared vs independent
+datasets, independently spawned vs pre-fork immutable dataset.
+No HTTP dependency, no shared server global introduced in SALSA;
+process global variables are **benchmark harness only**.
+Workers different data in independent case means separate
+snapshots with identical scientific content, not per-request
+duplicated matrices; pre-fork tests inherited immutable data with
+copy-on-write effects, not shared mutable dataset objects.
+
+| Model | Workers / ownership | Req/s | Mean CPU cores | Ready PSS MiB | Peak RSS / PSS / USS MiB |
+|---|---|---:|---:|---:|---:|
+| threads | 1 shared | 11.75 | 1.02 | 121 | 134 / 128 / 128 |
+| threads | 2 shared | 15.49 | 1.36 | 121 | 139 / 132 / 132 |
+| threads | 4 shared | 13.83 | 1.41 | 121 | 141 / 136 / 135 |
+| threads | 8 shared | 12.40 | 1.62 | 121 | 152 / 146 / 146 |
+| threads | 4 independent plus harness dataset | 14.32 | 1.44 | 278 | 302 / 297 / 297 |
+| spawned | 2 independent | 17.55 | 1.56 | 246 | 305 / 255 / 235 |
+| spawned | 4 independent | 19.29 | 1.76 | 446 | 562 / 457 / 435 |
+| pre-fork | 2 shared | 17.85 | 1.55 | 127 | 354 / 184 / 99 |
+| pre-fork | 4 shared | 19.48 | 1.77 | 131 | 572 / 241 / 157 |
+
+[Shared 4](build/s5a/measurements/server-threads-4-0.json),
+[independent 4 threads](build/s5a/measurements/server-threads-4-1.json),
+[spawn 4](build/s5a/measurements/server-spawn-4-1.json),
+[pre-fork 4](build/s5a/measurements/server-fork-4-0.json).
+Example 4-thread shared service medians: nearest 22, AOV 15,
+AOT 184, integration 264, variability 570, GLS 589 ms;
+four spawned independently held snapshots 6.5/10.7/11.6/
+41.9/160.3/482.2 ms. Thread overhead/concurrent Python iteration
+can severely affect CPU-bound operations; eight shared threads
+AOT 699 ms, integration 990, variability 1429, GLS 859 ms.
+These are few samples, queue/end-to-end measured separately,
+not representative p95s. Do not prescribe production pool size
+from this benchmark. Separate interactive vs background request
+admission to avoid a slow batch of GLS or ingestion jobs delaying
+a near-neighbor curve. Mixed long-lived read-only vs replacement
+semantics tested outside production paths; do not assume Python
+thread safety for arbitrary shared writable adapters.
+
+[60](build/s5a/measurements/lifecycle-60.json) and
+[300](build/s5a/measurements/lifecycle-300.json) RAW/FITS
+natural-GC sequences: 300 = 100 × 20-scan + 100 × 30-scan +
+75 FITS + 25 malformed archive read errors, all successful
+digests exact, failures recoverable, FD 3, zero tracked live
+scientific weakrefs at every boundary. 60/300 peak RSS
+203.6/203.8 MiB; maximum released 160.5/201.5, final
+156.7/201.5, diagnostic GC 156.7/201.5, trim 148.8/150.7.
+Measured 300-request service p95 (nearest-rank; enough for pilot
+p95, not stable p99): RAW20 279 ms (median 267), RAW30 425
+(median 409), FITS 12 ms (median 11.5, max 129); serial
+service not end-to-end under load. No evidence of tracked live
+object leak in these bounded runs. Allocator retention and
+highwater depend on working set; further repeated mixed large
+dataset concurrency, worker lifetime/failure and deployment
+admission must be verified in S.5H.
+
+### Absolute latency and illustrative capacity decisions
+
+Provisional interactive and ordinary science budgets below apply
+to loaded immutable data (not ingestion or serialization):
+1,000 observations, 2,048 shared Float32 channels, all four
+polarizations, exact native selection above (20 channels for
+local/peak, [-2,4] physical interval, full native integration),
+variability combined. GLS is scalar I, 1,000 prepared observations
+×10,000 trials = 10 million evaluations, weighted and both
+windows; up to 100m evaluations expensive/background. Ingestion
+10k distinct-path 2,048 Float32 shared axis, metadata and
+transactional replacement inclusive when noted; RAW60 optimized
+sequential default/compact on warm frozen resources. Export is
+additional work, not hidden in computation threshold.
+Suggested concurrent server p95 **end-to-end** budgets assume
+admission-controlled ≤4 active representative requests, prompt
+interactive scheduling and separately queued ingestion/background;
+include a bounded queue, CPU/service and result delivery
+(application networking not measured). These are discussion
+targets, not commitments or measured p95. Revisit on real hardware.
+
+| Operation | Target / provisionally acceptable | Current representative control | Proposed server p95 end-to-end |
+|---|---:|---:|---:|
+| Nearest | 10 / 50 ms | 5.7 ms | 150 ms |
+| AOV (local, physical, reference) | 30 / 100 ms | 9.9 / 13.0 / 9.7 ms | 250 ms |
+| AOT | 50 / 150 ms | 9.5 ms | 250 ms |
+| Peak | 50 / 150 ms | 29.8 ms | 350 ms |
+| Integrated flux (full native) | 100 / 300 ms | 43.2 ms shared; 141 ms mixed | 750 ms |
+| VI/FI/chi-square | 500 ms / 2 s | 157 ms | 2.5 s |
+| GLS + both windows | 1 / 5 s | 0.51 s (10m), 4.57 s (100m expensive) | 3 s (10m) / 10 s (100m) |
+| RAW 60 | 0.5 / 1.5 s | 0.83 s | 3 s background reduction |
+| FITS 10k | 2 / 5 s | 6.33 s warm; 8.60 s evict; ~6.53 s warm template overlap | 10 s warm / 15 s cold or replacement |
+| Scientific export | separately budget size | ~43 ms 1k curve; ~0.4 s 10k | 1 s 10k curve; longer size-based background export |
+
+For 3.6k/10k observation cases above, use proportional work and
+absolute measured times, not indiscriminately the 1k table.
+Small datasets and nearest/local AOV/AOT already meet target.
+Large full mixed integration and GLS scans can be expensive,
+but avoid latency gains via large scratch. S.5D ingestion is the
+largest target miss. Cold astronomy readiness is a worker startup
+cost, separate from RAW service and resource failures.
+
+**Capacity model (illustrative, not production worker limits).**
+Data-owning sessions are not equivalent to active computations,
+and references to a shared immutable dataset don't replicate its
+payload. Use measured PSS/USS (rather than RSS multiplied by
+user count) and separately count active data and temporary
+resource overlap. Four spawned RAW request group ~0.51 GiB
+boundary PSS (including coordinator/astronomy); measured
+four spawned spectral group ~0.44 GiB ready/peak with four
+1k snapshots, pre-fork group ~0.13 GiB ready, ~0.24 GiB peak
+PSS (COW on activity). The following conservative illustrative
+envelopes assume four fixed active slots, not a recommended
+configuration: 0.6 GiB base/shared dependencies + coordinator,
+0.5 GiB allocator retained reserve, 0.75 GiB for concurrent
+active scratch and export (up to four RAW60 default incremental
+~0.42 GiB, four observed GLS scratch <0.05 GiB, returned output
+buffers/provenance plus reserve). OS/app/service reserve
+max(2 GiB, 25% RAM). App-level per-idle-session metadata is
+unmeasured and must come from reserve or separate measured terms.
+Per retained 10k shared-axis Float32 budget 0.5 GiB
+(~0.40 GiB graph + resident slack); mixed Float32 1.5 GiB
+(~1.34 GiB graph + slack), including per-occurrence metadata
+~0.09 GiB/dataset. Charge the same again for one replacement
+overlap; charge additional overlap and work per concurrent ingestion.
+Allocator reserve may be inadequate after mixed loads in every
+worker (each observed ~1.4 GiB retained after disposal); in that
+case use actual high-water/retained PSS budget per worker and
+reduce the envelope accordingly. Never assume RSS drops on del.
+
+| Total RAM GiB | OS/app reserve GiB | Remaining after fixed 1.85 GiB (GiB) | Independent 10k shared datasets + one extra replacement (memory-only) | Independent 10k mixed datasets + one extra replacement |
+|---|---:|---:|---:|---:|
+| 8 | 2 | 4.15 | 7 | 1 |
+| 16 | 4 | 10.15 | 19 | 5 |
+| 32 | 8 | 22.15 | 43 | 13 |
+| 64 | 16 | 46.15 | 91 | 29 |
+
+Formula floor((remaining – one overlap) / per-dataset physical
+budget), not a universal user count, not a throughput guarantee.
+Hundreds of idle references to one shared dataset differ from
+hundreds of independent snapshots. A 10k mixed Float64 many-axis
+dataset or multiple concurrent 10k replacements must be charged
+more heavily and may be deliberately refused by application
+admission. PSS omits some kernel/cache/cgroup charges; include
+file-backed pages, temp volume, concurrent process trees and
+reserve, and actual measurable allocator growth before deployment.
+No production limits chosen; no swap/OOM stress tests.
+
+### Optimization candidates and recommended decisions
+
+Absolute matched current measurements where available, estimates
+explicitly marked. Risk columns scientific/API or resource
+ownership; complexity reflects preserving existing semantics.
+Memory numbers are operation HWM/live or measured increments,
+not hypothetical reclaim gains.
+
+| Phase / target | Bottleneck and current wall/CPU | Current memory | Potential benefit / throughput | Risk / complexity / decision |
+|---|---|---|---|---|
+| B scan/scan_set LSR | 53–58 ms inclusive per 60 scans (+ repeated source transforms), RAW60 833/824 ms | 255 MiB default /159 compact full request | Measured 440+21,656 comparisons within tolerance; estimated remove ~50–80 ms and repeated objects; lower CPU cost not main memory win | Medium science (Float64 difference), low API if preserve metadata; medium complexity. **First authorized experiment**, require full downstream arrays/SSDDR gate. |
+| C astronomy/BCPy time and station batching | ~112 ms correction /60, isolated CPU close to wall | ~150 MiB prepared process; correction inside RAW working set | Station reuse 96 ms; vector time 1 vs 18 ms; batched PINT/ephemeris exact components substantially fewer objects; cannot add savings | High scientific, medium ownership, high complexity; validate per scan position/time/diagnostics and branch edges. |
+| C explicit DE430 owner | ~112 ms explicit vs resident ~74 ms /60, 240 opens | resident +2 FDs while active, mapped pages, cleanup observed | ~38 ms measured single worker; possible concurrent fewer lookups/opens; threads not faster in pilot | High lifecycle/ownership, high science if changed ephemeris. Worker-local and process-safe cleanup investigation. |
+| D fits_spectrum/dataset metadata | 10k shared 6.46/6.42 s, distinct cold 8.60/7.30, header/time dominant | 554 MiB RSS warm; metadata graph ~94 MiB over payload | Estimate up to ~48 MiB equal strings and ~22 MiB card body opportunities; faster repeated parsing/cache only if bounded and exact | High metadata/UTC fidelity; preserve card order/value/comments, identities, validations. High priority after B/C. |
+| D immutable native storage/replacement | mixed10k 7.07/7.00 s; 3.6k replacement 2.74/2.71 s | 1,515 MiB and 1,121 MiB replacement; mixed release can retain 1.47 GiB RSS | Borrowed adapter saves ~165 MiB at 3.6k; exact sharing already working. mmap shifts physical memory and paging; no promised savings. | High ownership/API, medium science dtype/order, high complexity. Bound overlap and avoid unnecessary writable copies; investigate metadata and allocator. |
+| E spectral native selection/reductions | nearest 5.7 ms, AOV 10–13, AOT 9.5, 1k VI 157; 3.6k mixed integration 488 ms | 1k ≤0.6 MiB incremental warmed; 3.6k mixed dataset ~457 MiB payload | Exact selection additional cache negligible; mixed widths 488→453 ms measured. Bounded scratch/record compactness may help. No full N×channels matrices. | Medium science arithmetic/order/covariance, medium ownership; defer already-fast paths. |
+| F time-series block/scratch | weighted 3.6k×10k combined 1.934 s pilot, 100m ~4.57 s | ~10.67 MiB max incremental HWM (3.6k block) | 32k-cell candidate 1.32 s exact outputs, no new HWM in warm pilot. Strong Pareto candidate; fresh-process/concurrent measurements needed. | High science for evaluation/sums/validity/FAP, low API if internal. Medium complexity. |
+| F peak ranking | ~40–42 ms 100k trials | scalar/vector/trial outputs O(f), bounded | Estimate relatively small absolute improvement; not a capacity driver | High exact plateau/gap/tie risk compared to gain. Defer. |
+| G scientific_exports provenance/stream | 1k curve ~43 ms; 10k curve ~0.4s | 1.05 MiB/10–12 MB text plus preamble and temporary copies | Explicit streaming same bytes ~45 ms at 1k; avoid returned text buffer and potentially stream provenance without duplication | Medium format/ownership risk, preserve bytes and destination failures. |
+| H worker architecture | 4 spawned ~15 mixed RAW/FITS req/s; 8 ~16; 8 threads ~7 | 4 spawn 752 MiB agg RSS/522 PSS; 4 compact 671/520; FITS retained after release | Independent slots for expensive work, shared immutable datasets, bounded queues, explicit failure/release checks | High deployment variability, API/resource safety. No global cache or prod configuration; measure deployment-specific. |
+| Future Astropy migration | Time/FK5/PINT/ephemeris costs above; cold import 102/176ms etc | Inclusive imports 39–66 MiB PSS, prepared RAW larger | No net removal benefit proven. Narrowing isolated paths first. | Very high scientific and migration complexity; independent authorization, outside automatic 1.0 scope. |
+
+The recommended order is B → C → D → E → F → G → H, with
+D (FITS ingestion and resident/overlap) the largest workload-level
+memory/latency target and F (smaller bounded trial blocks) a
+promising memory/CPU co-benefit. B is first because it has strong
+numerical evidence and contained scope, not because percent
+speedup on a small operation dominates capacity. Preserve the
+permanent scientific constraint for all later gates.
+
+### Preservation verification, artifacts and stopping gate
+
+The complete accepted control was verified before and after measurements.
+Both suites use current downstream source for non-regression and the
+verified historical SSDDR staging checkout for frozen references.
+Existing warnings and expected failures were not suppressed in test
+results. No test/golden/production dependency file edited.
+
+| Verification | Before | After |
+|---|---|---|
+| SALSA non-regression | [259 passed, 2 xfailed, 48 warnings, 86.72 s](build/s5a/before/current.log) | [259 passed, 2 xfailed, 48 warnings, 83.59 s](build/s5a/after/current.log) |
+| Frozen historical regression | [22 passed, 31 warnings, 10.78 s](build/s5a/before/regression.log) | [22 passed, 31 warnings, 10.60 s](build/s5a/after/regression.log) |
+| SSDDR selected compatibility | [298 passed, 1 skip, 12 deselected](build/s5a/before/ssddr.log) | [298 passed, 1 skip, 12 deselected](build/s5a/after/ssddr.log) |
+| RT4SV++ Online analysis/binary/viewer | [42 passed](build/s5a/before/online.log) | [42 passed](build/s5a/after/online.log) |
+| 868 array + 16 occurrence legacy comparison | [before](build/s5a/before/legacy.json) | [after, byte-identical to before/S.4](build/s5a/after/legacy.json) |
+| S.3 36,578 identical-input Desktop numerical results | [before](build/s5a/before/s3.json) | [after, byte-identical report](build/s5a/after/s3.json) |
+| S.4 18 independent Astropy and direct tagged Desktop cases | [before](build/s5a/before/s4.json) | [after, byte-identical report](build/s5a/after/s4.json) |
+
+Combined SALSA 281 passed, two expected historical xfails per
+run (RAW pair metadata and shared JSON destination).
+SSDDR skip PowerShell 7 unavailable; same prior 12 deselected GUI/
+async/model/older numerical comparison workflows; no claim of
+full downstream migration. No unavailable mandatory scientific
+reference. Direct tagged Desktop executable recaptured **18 cases,
+126 tables into new audit output**; all hashes identical to
+original S.4 staged capture. This is verification, not a regeneration
+of reference files. [Integrity record](build/s5a/after/integrity.json)
+verifies unchanged 129 tracked files other than AGENTS, exact
+source/dependency SHA-256, historical input hashes, matched direct
+capture hashes and byte-identical three comparison reports.
+Sibling Git worktrees are clean.
+
+[Aggregate timing summaries (min/median/max, CPU and wall)](build/s5a/summary.json);
+[completion manifest](build/s5a/manifest.json) hashes artifacts,
+scripts and fixture manifests; raw input and native configuration
+hashes recorded in environment/workload artifacts. Resumable
+runner [measure_more.sh](build/s5a/scripts/measure_more.sh) skips
+completed checkpoints; initial S.3/S.4 and RAW/FITS concurrency
+matrices use existing benchmark modules, additional fresh repetitions
+via repeat_matrices.py; logs record each staged invocation.
+Replays should use a new output directory/configuration (or restore
+a checkpoint with matching hashes), not overwrite earlier controls.
+Historical S.0/S.1 ignored artifacts not present in this checkout
+are described by AGENTS historical measurements, not assumed
+current; S.2/S.3/S.4 available preservation artifacts used directly.
+No cross-host comparison interpreted as matched benchmark.
+No exhaustive Cartesian/pressure matrix, production p95 guarantee,
+Astropy replacement or optimized full BCPy pipeline is claimed.
+
+**Verdict: S.5A complete, stop for maintainer review.** Recommended
+next decision: separately authorize S.5B, scoped to the historical
+invariant solar LSR/precession optimization and its full downstream
+scientific/ownership regression and matched benchmark. No S.5B
+implementation activated. S.5C–H, S.6–8 and longer-term Astropy
+migration require separate gates. Only AGENTS.md changed among
+tracked files; audit outputs/scripts live in ignored build/s5a.
+No release, version bump, commit, push or sibling modifications.
