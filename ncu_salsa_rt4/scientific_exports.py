@@ -21,7 +21,12 @@ from .spectral_analysis import (
     NearestVelocity, ObservationInfo, TimeAverageResult, VariabilityResult,
 )
 
-__all__ = ["VariabilityStatistic", "serialize_result", "write_result"]
+from ._time_series_exports import TimeSeriesExportKind, TIME_SERIES_RESULTS, validate_kind, write_time_series
+from .time_series_analysis import PreparedTimeSeries, PeriodogramResult, SpectralWindowResult, FoldedTimeSeries, PeriodicModel
+
+ScientificResult = CurveResult | TimeAverageResult | VariabilityResult | PreparedTimeSeries | PeriodogramResult | SpectralWindowResult | FoldedTimeSeries | PeriodicModel
+
+__all__ = ["VariabilityStatistic", "TimeSeriesExportKind", "serialize_result", "write_result"]
 
 
 class VariabilityStatistic(StrEnum):
@@ -193,9 +198,16 @@ def _write_spectrum(stream: TextIO, result: TimeAverageResult | VariabilityResul
                              *(int(row[i]) for row in flags)])
 
 
-def _write(stream, result, delimiter, include_iso, statistic):
+def _write(stream, result, delimiter, include_iso, statistic, time_series_kind=None):
     if delimiter not in (",", "\t"):
         raise ValueError("Use comma CSV or tab TSV")
+    if isinstance(result, TIME_SERIES_RESULTS):
+        if statistic is not None:
+            raise ValueError("Variability statistic is not applicable to time-series results")
+        write_time_series(stream, result, delimiter, include_iso, time_series_kind)
+        return
+    if time_series_kind is not None:
+        raise ValueError("Time-series export kind is not applicable to this result")
     if isinstance(result, CurveResult):
         if statistic is not None:
             raise ValueError("A statistic is only applicable to a variability result")
@@ -208,28 +220,35 @@ def _write(stream, result, delimiter, include_iso, statistic):
         raise TypeError("Unsupported S.3 scientific result type")
 
 
-def serialize_result(result: CurveResult | TimeAverageResult | VariabilityResult, *,
+def serialize_result(result: ScientificResult, *,
                      delimiter: str = ",", include_iso: bool = True,
-                     statistic: VariabilityStatistic | None = None) -> str:
+                     statistic: VariabilityStatistic | None = None,
+                     time_series_kind: TimeSeriesExportKind | None = None) -> str:
     """Return rounded CSV/TSV content; native full-precision results are untouched."""
     stream = StringIO()
-    _write(stream, result, delimiter, include_iso, statistic)
+    _write(stream, result, delimiter, include_iso, statistic, time_series_kind)
     return stream.getvalue()
 
 
-def write_result(result: CurveResult | TimeAverageResult | VariabilityResult,
+def write_result(result: ScientificResult,
                  destination: str | PathLike, *, delimiter: str = ",",
                  include_iso: bool = True, statistic: VariabilityStatistic | None = None,
-                 overwrite: bool = False) -> None:
+                 overwrite: bool = False, time_series_kind: TimeSeriesExportKind | None = None) -> None:
     """Write only to an explicit destination; refuse existing paths by default."""
     # Validate options before opening the caller's destination.
     if delimiter not in (",", "\t"):
         raise ValueError("Use comma CSV or tab TSV")
-    if isinstance(result, VariabilityResult):
+    if isinstance(result, TIME_SERIES_RESULTS):
+        if statistic is not None:
+            raise ValueError("Variability statistic is not applicable to time-series results")
+        time_series_kind = validate_kind(result, time_series_kind)
+    elif time_series_kind is not None:
+        raise ValueError("Time-series export kind is not applicable to this result")
+    elif isinstance(result, VariabilityResult):
         if statistic is None:
             raise ValueError("Choose VI, FI or chi2red when exporting variability")
         statistic = VariabilityStatistic(statistic)
     elif not isinstance(result, (CurveResult, TimeAverageResult)) or statistic is not None:
         raise ValueError("Unsupported result/statistic combination")
     with open(destination, "w" if overwrite else "x", encoding="utf-8", newline="") as stream:
-        _write(stream, result, delimiter, include_iso, statistic)
+        _write(stream, result, delimiter, include_iso, statistic, time_series_kind)

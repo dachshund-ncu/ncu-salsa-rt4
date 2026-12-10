@@ -3340,3 +3340,552 @@ coordinate migration authorized.
 **Verdict: S.3 complete; stop for maintainer review before S.4.**
 No GLS, phase folding, scientific migration, intensive optimization,
 new dependencies, version bump, commit, push or release.
+
+## Phase S.4 — time-series analysis and periodicity detection (10 December 2026)
+
+S.3 accepted; implementation is additive. The permanent scientific
+preservation constraint, SALSA 1.0 roadmap and S.5 astronomy backlog
+above remain in force. No RAW, FITS, S.1–S.3 science, uncertainty,
+storage, amplitude-unit or time convention change. No new runtime
+dependency or native backend. Production time-series code is Python,
+NumPy and standard library; tagged Desktop C++ probes are development
+reference tools only and never linked into or installed with SALSA.
+
+### S.4 public API and ownership
+
+[time_series_analysis.py](ncu_salsa_rt4/time_series_analysis.py) is a
+standalone module with frozen, typed input/configuration, preparation,
+grid, model and result records. No FITS ingestion required and no
+GUI, HTTP, archive, application-session or database object. Example
+using existing S.3 immutable curve results:
+
+```python
+from ncu_salsa_rt4 import SpectralDataset
+from ncu_salsa_rt4.spectral_analysis import light_curve_at_velocity
+from ncu_salsa_rt4.time_series_analysis import (
+    TimeSeries, TimeSeriesSelection, prepare_time_series,
+    suggested_periods, make_frequency_grid, generalized_lomb_scargle,
+    phase_fold, spectral_window, fit_periodic_model, evaluate_periodic_model,
+)
+from ncu_salsa_rt4.scientific_exports import write_result, TimeSeriesExportKind
+
+dataset = SpectralDataset.from_fits(paths)
+curve = light_curve_at_velocity(dataset, 1.2)
+source = TimeSeries.from_curve(curve, "I", label="Cep A 1.2 km/s")
+prepared = prepare_time_series(
+    source, TimeSeriesSelection(source.times.min(), source.times.max(),
+                                weighted=True, calibration=True,
+                                calibration_fraction=.1)
+)
+min_period, max_period = suggested_periods(prepared)
+grid = make_frequency_grid(prepared, min_period, max_period, samples_per_peak=5)
+result = generalized_lomb_scargle(prepared, grid, max_peaks=10)
+best = result.peaks[0]
+folded = phase_fold(prepared, best.period, prepared.origin, fit_model=True)
+print(best.period, best.power, best.fap)
+write_result(result, "periodogram.csv")
+write_result(result, "weighted-window.csv",
+             time_series_kind=TimeSeriesExportKind.WEIGHTED_WINDOW)
+write_result(folded, "folded.csv")
+```
+
+Standalone explicit arrays, with no uncertainty inference:
+
+```python
+import numpy as np
+from ncu_salsa_rt4.time_series_analysis import (
+    TimeSeries, TimeSeriesSelection, FrequencyGrid, prepare_time_series,
+    generalized_lomb_scargle,
+)
+t = 60000 + np.arange(100.)
+y = 2 + 3*np.cos(2*np.pi*(t-t[0])/13.7)
+source = TimeSeries.from_arrays(t, y, polarization="I")
+p = prepare_time_series(source, TimeSeriesSelection(t[0], t[-1], weighted=False))
+r = generalized_lomb_scargle(p, FrequencyGrid.from_bounds(.01, .4, 1000))
+```
+
+| Public surface | Contract |
+|---|---|
+| `TimeSeries.from_curve(curve, polarization, label=...)` | Copies scalar MJD, amplitude and uncertainty of every S.3 nearest/AOV, integration or peak occurrence in existing order. Retains original identity, ordinal, ISO, source, original LHC/RHC declarations, selected polarization's declarations, native coverage and actual bounds, peak channels/velocity, coordinate/time policy, requested/reference selection and uncertainty semantics. No native record/axis/sample buffer references; the retained ResolvedSelection contains scalar reference metadata only. |
+| `TimeSeries.from_arrays(times, amplitudes, uncertainties=None, ...)` | Float64 scalar MJD values without sorting, finite filtering or deduplication. Missing uncertainties stored as NaN. Optional polarization, label, common explicit unit or per-row unit sequence, or explicit `TimeSeriesObservation` provenance. No time scale or unit inferred from values; caller-supplied uncertainty model is labeled separately. |
+| `prepare_time_series(source, TimeSeriesSelection(...))` | `PreparedTimeSeries` retains original scalar source once, admitted source indices, inverse membership mapping, effective uncertainties and normalized weights, rejected occurrences/reasons, statistics, origin, weighted centered time variance and admitted-unit diagnostics. `times/amplitudes/input_uncertainties` return fresh immutable projections; no second persistent copy of source columns. |
+| `FrequencyGrid.from_bounds/from_frequencies`, `suggested_periods`, `make_frequency_grid` | Explicit actual evaluated trial coordinates. No implicit Astropy/default GUI grid. See exact limits below. |
+| `generalized_lomb_scargle` | `PeriodogramResult`: prepared input, shared immutable grid, power, FAP, uint8 trial status, optional ordinary and weighted window (included by default), significance-level tuple, ranked peak tuple and best model. Optional explicitly requested probability levels and max peak count. |
+| `spectral_window` | `SpectralWindowResult`: prepared input, actual frequencies and both window definitions, independently of fit/constant signal. Can evaluate the scan grid, single frequency including zero, or nonnegative explicitly supplied frequency array. |
+| `false_alarm_probability`, `false_alarm_level`, `rank_periodogram_peaks` | Standalone scalar/vector FAP, inverse search-wide significance threshold, ordered structured peaks including original zero-based trial index. |
+| `fit_periodic_model`, `evaluate_periodic_model` | `PeriodicModel` with prepared provenance, offset, cosine/sine coefficients, origin MJD, frequency/period, derived amplitude and phase in radians, power and trial status. Evaluate at explicit timestamps or phases plus explicit reference MJD. No refit when evaluating. |
+| `phase_fold(p, period, reference_mjd, fit_model=False)` | `FoldedTimeSeries` sharing prepared membership, immutable phase array in stable source order and optional fitted model and its evaluated folded samples. Original amplitudes, uncertainties, observation identity and timestamps available through prepared/source mapping. Set fit_model=True for tagged folded-model export behavior. |
+
+All numeric storage uses the existing immutable bytes representation.
+A returned view cannot enable writes or reshape internal storage. New
+standalone calculated arrays from evaluation/FAP are independent
+values; no mutable backing retained. Source stores three scalar Float64
+columns (24N bytes); prepared adds indices, inverse mapping and two
+Float64 columns (32N bytes if all admitted); observation metadata
+is tuple of frozen scalar records. Window and scan share grid storage;
+scan retains four Float64 result columns when window included
+(power,FAP,ordinary,weighted), one uint8 status column and one Float64
+frequency column (41 bytes/trial), plus structured peaks/models.
+No references to complete native spectral sample buffers, no unbounded
+global cache or per-session state. Independent concurrent calls
+operate on local scratch. No GUI dependency or hidden file write.
+
+### Preparation, weighting and exact duplicate handling
+
+The tagged algorithm scans encounters in **original source order**.
+First reject nonfinite MJD (counts invalid_time and invalid even if
+outside requested interval; cannot compare NaN against interval).
+Then apply inclusive finite bounds, count selected, validate finite
+amplitude and effective uncertainty when weighted, then deduplicate
+exact floating-point MJD. First valid encounter is retained; rejected
+first occurrence never suppresses a later valid one. No sorting,
+approximate time grouping, dataset mutation or source curve mutation.
+The source array/record tuple remains intact, including duplicates
+and all rejected occurrences. `source_indices` maps prepared index to
+original zero-based index; `original_to_prepared` uses −1 for excluded
+occurrences. `RejectedObservation` records invalid_timestamp,
+outside_interval, invalid_amplitude, invalid_uncertainty, duplicate_mjd,
+and duplicate_of prepared index for duplicates. Statistics include
+source, interval, invalid, invalid_time, duplicates, unique,
+valid=unique+duplicates and baseline max(valid MJD)−min(valid MJD).
+Origin is the first admitted MJD, not necessarily minimum.
+
+The default selection is weighted, calibration disabled, fraction .1;
+bounds must be explicitly finite and ordered, calibration fraction
+finite and nonnegative even when disabled. Effective noise is
+hypot(original uncertainty, calibration fraction × amplitude) when
+enabled, hypot(original uncertainty, 0) otherwise, only if original
+uncertainty is finite and nonnegative and amplitude finite. Invalid
+noise becomes NaN. Weighted mode requires finite positive effective
+noise. Zero input RMS can become positive with the optional calibration
+contribution; invalid original RMS is not repaired by calibration.
+Unweighted mode retains valid finite time/amplitude regardless of
+unavailable/zero/negative original uncertainty, still records effective
+noise and gives equal weights. No rejection based on sign/significance
+of amplitude or declarations. For weighted preparation compute
+(min valid effective error / effective error)², reject if a ratio
+squares to zero, then normalize by sequential sum; unweighted gives
+1/N. Compute normalized weighted variance of offsets about their
+weighted time center. Do not rescale uncertainties to observed residuals.
+
+For nearest/AOV/peak curves the input error is **original channel
+RMS accompanying that estimate**, not standard error of AOV/peak.
+Integrated flux uses its S.3 independent-channel trapezoid propagation
+uncertainty, never substituted original RMS. Source uncertainty model
+is explicit in result and exports. No independent measurement of
+RT4 channel covariance, no new weighting, no calibration correlation
+or Hann correction. Unit diagnostics aggregate the admitted selected
+polarization declarations (I/V summarize both originals, LHC/RHC
+their own), preserve all original declarations in the source, never
+exclude/infer/convert. Unitless or mixed source arithmetic is not
+evidence of physical equivalence.
+
+Preparation itself allows empty or short/zero-baseline results for
+diagnostics; periodogram, fitting, suggested periods and grid
+construction require at least four distinct valid timestamps and
+finite positive baseline. Folding/window do not require four points
+(window requires at least one; fold can return empty), model fitting
+still does.
+
+### Frequency grid and numerical conventions
+
+- Frequencies are cycles per day, periods days. `suggested_periods`
+  sorts a temporary copy of timestamps/gaps and suggests lower period
+  twice the upper median gap, upper period total baseline; lower
+  falls back to baseline/2 if not less. It is a suggestion, not
+  an automatic scan or a source sort. No GUI preset selected.
+- `make_frequency_grid(p,minPeriod,maxPeriod,samples_per_peak)`:
+  positive finite strictly ordered periods and positive finite spp.
+  Low f = 1/maxPeriod, high f = 1/minPeriod;
+  intervals=max(1,ceil((high−low)×baseline×spp)),
+  count=intervals+1, step=(high−low)/intervals.
+  Inclusive endpoints: low+i×step except last exactly high. Bounds
+  constructor also permits explicit integer count. Explicit frequency
+  arrays must be strictly increasing, finite positive, same limits;
+  can be nonuniform (additive explicit grid input, no regrid).
+- Scan limits: 2..200001 trials, no more than 250 million
+  sample-frequency evaluations, fmax×baseline ≤1e12 cycles, strictly
+  distinguishable centers in double precision. Standalone fitting and
+  window evaluate finite nonnegative frequencies, fit at zero has
+  unavailable power, window at zero = 1. Window vector evaluation
+  also bounded by trial/work limits. No automatic Astropy frequency
+  grid or implicit frequency refinement.
+
+**GLS:** exact tagged one harmonic, floating mean, standard
+normalization. Work with offsets t−origin, phase angle
+2π×IEEE remainder((t−origin)f,1) (nearest integer reduction ties even),
+scaled amplitude y/max(abs(y)) (scale=1 if all zero), normalized
+weights with explicit weight-sum normalization and weighted mean
+removed. Weighted centering of cosine/sine (removes fitted intercept)
+gives cc=Σw x², ss=Σw z², sc=Σw xz, yc=Σw y_centered x,
+ys=Σw y_centered z. det=cc ss−sc²; high=(cc+ss+hypot(cc−ss,2sc))/2.
+Require high>0, det>0, det/high²>1e−12. a=(ss yc−sc ys)/det,
+b=(cc ys−sc yc)/det; power=(a yc+b ys)/Σw y_centered².
+Power bounds guard [−1e−10,1+1e−10], then clip to [0,1].
+Multiply a,b by signal scale; offset=(scaled weighted mean−a c−b s)
+×scale. Fit model offset+cosine cos(angle)+sine sin(angle) at
+origin; optional derived amplitude hypot(cosine,sine), phase atan2(sine,
+cosine) for A cos(angle−phase). No additional fitted parameter or
+harmonic. Preserve sequential accumulation in Float64; NumPy vector
+operations in bounded frequency blocks reproduce tagged arithmetic
+within established tolerances. Constant or undefined variance rejects
+scan; standalone fit returns unavailable model status. Singular,
+nonfinite or invalid trial retained as NaN gap (and explicit TrialStatus:
+zero_frequency, undefined_variance, singular, invalid_power,
+invalid_model, valid). All-undefined scan rejects. Do not hide invalid
+bins, interpolate or classify automatically.
+
+**Window:** ordinary |Σexp(iθ)/N|², weighted
+|Σw exp(iθ)/Σw|² on same prepared membership/time origin and remainder
+phase. These are distinct sampling windows, not GLS power; independent
+window evaluation works even when constant/one sample and fit is
+undefined. No alias/harmonic suppression.
+
+**FAP:** historical Baluev alias-free approximation, conservative
+search 0..fmax (not low..high interval width), independent Gaussian
+noise assumption. N unique prepared samples, nh=N−1, nk=N−3,
+varianceTime weighted centered time variance. factor=
+sqrt(2/nh) exp(lgamma(nh/2)−lgamma((nh−1)/2)) fmax
+sqrt(4π varianceTime). For power z in (0,1):
+L=log1p(−z), single=exp(nk L/2),
+tau=factor exp((nk−1)L/2) sqrt(nh z/2),
+FAP=−expm1(−tau)+single exp(−tau).
+Exact 0→1 and 1→0 when significance factor is valid; invalid power,
+nonfinite factor, nonpositive fmax/time variance or N<5 → NaN (four
+samples can fit GLS but have no FAP). Threshold via 64 bisection steps
+on [0,1]; probability must strictly lie within (0,1) or unavailable.
+Default probabilities .1,.01,.001, explicit iterable accepted.
+This is an approximate search-wide statistical false-alarm probability,
+**not the probability a physical periodic signal exists**. No naive
+independent trial count, alternative FAP, bootstrap or uncertainty
+rescaling.
+
+**Peaks/folding:** one strict maximum per contiguous equal-power
+plateau, choose first frequency bin of plateau, boundary maxima
+allowed, NaN/nonfinite bins are gaps. Rank descending power,
+stable earlier-frequency ties, optional max_count/max_peaks truncates
+only the final ranked list. No separation, frequency interpolation,
+harmonic rejection or alias classification. Fold only **prepared**
+membership, preserving order and original index, cycles=(MJD−reference)/
+period; phase=cycles−floor(cycles), wrap >=1 to 0, require finite
+positive period, finite explicit reference, |cycles|≤1e12. Negative
+offsets and exact phase boundaries retained; not phase sorted or binned.
+Phase model evaluate uses angle=2π remainder(phase+
+(reference−origin)×frequency,1). Timestamp evaluation uses same origin
+directly. No hidden reference, normalization, smoothing or binning.
+
+### S.4 scientific export
+
+Extends [scientific_exports.py](ncu_salsa_rt4/scientific_exports.py)
+with S.4-only dispatch in [_time_series_exports.py](ncu_salsa_rt4/_time_series_exports.py).
+Existing S.3 branches untouched numerically and text schemas preserved.
+`serialize_result` or `write_result` accepts new time-series result types
+and optional `TimeSeriesExportKind` (prepared, periodogram, ordinary_window,
+weighted_window, peaks, significance, folded, model).
+CSV/TSV with 17-significant-digit numeric values matching tagged
+time-series export precision, no rounding of typed numerical storage.
+Explicit destinations, exclusive-create default, overwrite caller opt-in.
+Invalid kind rejected before opening path. No shared filename, archive
+modification, GUI dialog or implicit fit during serialization.
+
+Periodogram/window prefix columns match tagged frequency_day^-1,
+period_days, GLS_standard_power/Baluev_FAP or window_power.
+Periodogram appends trial status, peaks append index/rank; significance
+explicit probability, power and fmax; model coefficients and origin.
+Folded prefix includes ordinal, 1-based source snapshot index, source
+path, MJD, phase, amplitude, original error, effective error, fit weight,
+model amplitude and sampled velocity/actual channel selection. Original
+RMS named original_RMS only when appropriate; integrated error
+explicitly named original_integration_uncertainty; standalone errors
+original_uncertainty. No model if fold was requested without fit;
+model column NaN. Additive coverage/ID/optional ISO/unit status and
+strict JSON per-original-occurrence comment preamble (all input
+membership/rejections and optional scalar provenance; nonfinite
+metadata values null, numerical columns retain NaN). Also record
+requested selection/ref, weighting, normalization, counts/baseline,
+FAP approximation/default and explicit levels, grid and chosen period/
+reference for fold. This is compatible numerical column ordering and
+precision with additive provenance; not byte-identical legacy Desktop
+fixed-width formatting or GUI export state. Skip comment preamble
+when reading data rows.
+
+### S.4 independent Astropy and tagged Desktop parity
+
+Reference tag `2.10` resolves to exactly
+`ef979aec254ad3bb1f7ef3a2a93d9dc50507891f`.
+Verified original hashes of the 18 independent S.2 Astropy cases
+and tagged source archive before formal comparisons. The
+[reference-only probe](tests/s4/desktop_reference.cpp) was compiled
+directly against the verified archived data sources (GCC 16.2.1,
+C++17 -O2, system CFITSIO 4.6.3; no runtime SALSA compiled code).
+Freshly captured all seven tables per case: trials, prepared membership
+and weights, statistics, coefficients, folded data, full ranked peak
+indices, and significance levels. The
+[direct capture inventory](tests/s4/desktop_inventory.json) pins 126
+TSV hashes; [actual capture](build/s4/desktop/captures/). The exact
+tagged test_time_series executable was also compiled and independently
+rerun on a disposable copy of the 18 reference directories (it writes
+its own test exports), without regenerating or overwriting the original
+S.2 inputs, outputs or reference hashes. [Tagged test log](build/s4/desktop/independent-test.log).
+To replay in a new directory:
+
+```sh
+bash tests/s4/reproduce_desktop.sh build/s4/desktop-replay
+SALSA_TIME_SERIES_REFERENCE="$PWD/build/s4/desktop-replay/captures" \
+  PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  .venv/bin/python -m pytest -q -o addopts= -p no:cacheprovider tests/test_time_series_parity.py
+```
+
+If S.2 local reference directory is unavailable, reproduce S.2 in
+a fresh directory first (see its script), pass SALSA_DESKTOP_REFERENCE
+pointing to that directory. Tests verify pinned hashes, never use
+new SALSA output as a golden. Explicit missing-reference skips
+include reproduction instructions; none in this run.
+[Independent/parity tests](tests/test_time_series_parity.py);
+[edge/ownership/real-curve tests](tests/test_time_series_analysis.py);
+[comparison harness](tests/s4/compare_time_series.py);
+[full numeric differences](build/s4/parity-comparison.json).
+
+All 18 cases (6 uniform/irregular-duplicates/seasonal/long-low/noise/
+boundary signals × weighted, weighted+calibration, unweighted+
+calibration) pass. 7,218 evaluated trials, 2,385 prepared scalar
+occurrences, 54 significance levels. Independent tolerance policy
+matches the tagged tests: frequency abs 1e−15 day⁻¹, power/window
+abs 2e−9, FAP abs 2e−8, level abs 1e−8, effective error relative
+1e−12 with abs 1e−12 floor, phase abs 2e−12, model residual
+relative to maximum model magnitude 2e−9, peak period abs 1e−8 day.
+Direct weights/stats/coefficients also checked at Float64
+precision-appropriate tolerances. No changes to frozen S.2 or
+historical SALSA tolerance policies. Maximum absolute/relative
+differences (relative maximum restricted to |reference|>1e−10,
+as tagged reporting; model separate scale below):
+
+| Quantity | Independent Astropy max abs | Tagged Desktop max abs | Independent max rel | Tagged max rel |
+|---|---:|---:|---:|---:|
+| Frequencies | 0 | 0 | 0 | 0 |
+| GLS standard power | 1.10e−14 | 3.47e−17 | 1.16e−11 | 4.20e−15 |
+| Ordinary window | 2.97e−15 | 0 | 1.22e−10 | 0 |
+| Weighted window | 6.83e−15 | 2.78e−17 | 1.23e−10 | 4.95e−15 |
+| Baluev FAP | 8.45e−14 | 4.16e−14 | 4.09e−13 | 1.14e−13 |
+| Significance levels | 7.77e−16 | 9.44e−16 | 6.75e−15 | 1.21e−14 |
+| Effective error | 5.55e−17 | 5.55e−17 | 1.87e−16 | 1.87e−16 |
+| Normalized weights | not captured independently | 3.47e−18 | — | 2.95e−16 |
+| Folded phases | 0 | 0 | 0 | 0 |
+| Model amplitudes | 1.96e−12 | 2.22e−16 | 7.72e−12 | 1.12e−14 |
+
+Max model residual relative to max model magnitude per case
+6.66e−14 (Astropy), 1.66e−16 (direct tag); direct model coefficient
+max abs 1.11e−16, max rel 1.74e−16. Exact membership and
+admission order, all independent best peak indices, all direct
+tagged full ranked peak indices, and all compared finite masks
+matched. Direct-tag small differences are Float64 roundoff
+(hypot/libm gamma/exponential evaluations and associated operations),
+far below established tolerances, not evidence of different estimators.
+No numerical disagreements at declared tolerances. Also compare
+the original tagged dedup test exporter folded, weighted-window,
+periodogram prefix columns and 17-digit values, including singular
+folded-model NaN. Focused tests cover invalid RMS/time/amplitude,
+invalid-first duplicate, stable unordered input, weighted/unweighted,
+zero RMS and calibration, weight dynamic range, constant/nearly
+constant/zero/singular fits, limits and explicit nonuniform grid,
+boundaries, peak ties, FAP boundaries and inverse, long/negative
+phase offsets, mixed/unknown units, all four S.3 curve types and
+polarizations, immutable headers/backing and independent concurrency.
+
+**End-to-end reader distinction.** Real 13-epoch Cep A SALSA-native
+S.3 nearest, physical AOV and full-native integration curves,
+all four polarizations exercised; I weighted with calibration off
+compared to corresponding curve from Desktop-captured decoder
+arrays, on common explicit 401-point frequency grid .001.. .05
+day⁻¹. Both prepared all 13. [Real comparison](build/s4/parity-comparison.json)
+reports max absolute differences (amplitude units undeclared):
+
+| I source | Δ amplitude | Δ input uncertainty | Δ GLS power | Δ weighted window | Δ FAP | Best grid period (both, days) |
+|---|---:|---:|---:|---:|---:|---:|
+| Nearest 1.2 km/s | 1.49e−8 | .26583 | .29188 | .07249 | .48291 | 53.29780 |
+| AOV −2..4 km/s | .92540 | .26583 | .17275 | .07249 | .38167 | 22.29406 |
+| Full native integrated flux | .42008 | .52841 | .15919 | .07249 | .58996 | 26.23467 |
+
+MJD max difference 2.6921e−10 day, ordinary window max abs
+difference 1.183e−11; all finite masks match. Reader grid,
+mask, arithmetic, RMS and time conventions explain differences
+in inputs/weighting and thus analysis. These grid maxima are
+behavior comparisons, **not scientific periodicity detections or
+alias classifications**. No reader/RMS change to force agreement.
+Existing A2S, physical reference anchor, polarization and
+reported 40–60 m/s VLBI discrepancy remain unresolved.
+
+### S.4 initial staged performance and memory baseline
+
+[Runner](benchmarks/s4_time_series.py), [initial sweep](build/s4/benchmarks/),
+[final sweep](build/s4/benchmarks-final/),
+[final log](build/s4/benchmark-final.log). Six workload combinations,
+eight final runs (repeat 128×1000 and 1000×10000). Fedora 44
+x86-64/Linux 7.3.8-200.fc44, i7-13650HX, 20 logical CPUs,
+Python 3.11.18, NumPy 2.4.2, Astropy 7.2.0, existing stack,
+OPENBLAS_NUM_THREADS=1, OMP_NUM_THREADS=1, one fresh SALSA
+process per case/repeat. Seed 726141+N, finite synthetic scalar
+series with irregular gaps or seasons of 60 observations across
+365.25-day seasons, heteroscedastic finite positive errors and
+amplitude/calibration fraction .1. Samples/config exported at
+17 significant digits and read back byte-identical for both
+Python and tagged Desktop. Fixed inclusive grid .0001.. .45
+cycles/day. All observations admitted. No native or GPU backend.
+GLS engine, independent window, combined engine (the same production
+function with windows enabled), FAP+3 levels, rank, model fit,
+fold without model and all serialization variants timed separately.
+Result reconstruction for export excluded from the stage times
+and folded model provided explicitly for its export. One-worker tagged
+probe uses the actual tag's science, same source rows, weighting
+and grid, checks best bin and power at declared tolerance; reports
+scan time **including both windows**, FAP, rank, preparation and
+fold times separately. No GUI or rendering timing. Reproduce:
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.s4_time_series \
+    --output build/s4/benchmark-replay \
+    --desktop-executable build/s4/desktop-replay/capture
+```
+
+Final sweep wall milliseconds (first run for repeated cases;
+other runs retained in JSON):
+
+| N × trials | Weighted / sampling | Prep | GLS only | Window only | Combined GLS+window | FAP+levels | Rank | Fit | Fold | Tagged combined scan one worker |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128 × 1,000 | yes / irregular | .27 | 5.69 | 3.79 | 6.44 | 1.89 | .57 | .16 | .04 | 4.17 |
+| 1,000 × 10,000 | yes / seasonal | 1.51 | 458.74 | 262.54 | 503.42 | 2.29 | 5.68 | .21 | .05 | 264.41 |
+| 3,600 × 10,000 | no / seasonal | 5.30 | 1699.87 | 959.50 | 1862.72 | 2.16 | 7.02 | .36 | .07 | 960.57 |
+| 10,000 × 1,000 | yes / seasonal | 15.05 | 460.63 | 262.57 | 535.96 | 2.00 | .77 | .70 | .08 | 268.14 |
+| 128 × 100,000 | no / irregular | .28 | 439.38 | 259.66 | 490.50 | 4.87 | 38.89 | .20 | .04 | 319.00 |
+| 1,000 × 100,000 | yes / seasonal | 1.55 | 4014.77 | 2574.31 | 4427.05 | 5.03 | 40.89 | .22 | .06 | 2632.04 |
+
+Repeat combined scan 6.25/510.12 ms (tagged 4.11/264.94)
+for first two cases. Matched single-worker backend comparison
+shows combined Python time ~1.5–2.0× tagged times in these
+particular cases, not a claim for all data or platforms; GUI and
+historical multi-worker timings are non-equivalent. Python
+GLS-only CPU milliseconds 5.63 / 454.90 / 1675.55 / 452.56 /
+430.27 / 4001.91; JSON records wall, CPU and throughput for
+every stage/repetition. GLS-only throughput ~175,853 / 21,799 /
+5,883 / 2,171 / 227,592 / 24,908 evaluated frequencies/s
+respectively. Do not extrapolate unbounded scans; 10,000×100,000
+exceeds the existing 250 million reference work limit and was not run.
+
+| N × trials | Retained scalar/periodogram payload KiB (includes prepared source) | Max computational RSS MiB | Periodogram serialization ms / bytes | Max serialization RSS MiB |
+|---|---:|---:|---:|---:|
+| 128 × 1,000 | 47.04 | 39.20 | 5.78 / 142840 | 39.68 |
+| 1,000 × 10,000 | 455.08 | 41.31 | 45.81 / 1213184 | 44.48 |
+| 3,600 × 10,000 | 597.27 | 50.31 | 99.84 / 2559093 | 49.68 |
+| 10,000 × 1,000 | 586.91 | 55.08 | 212.94 / 5237500 | 60.03 |
+| 128 × 100,000 | 4010.91 | 48.24 | 265.96 / 7439690 | 68.42 |
+| 1,000 × 100,000 | 4058.59 | 48.18 | 280.90 / 7496365 | 69.96 |
+
+RSS is process-wide, includes dependencies, Python metadata and
+retained earlier allocations; VmHWM reset succeeded each stage,
+not incremental allocation or peak lifetime of all runs. Full
+operation live/before/peak RSS and serialization CPU/bytes for
+prepared, periodogram, ordinary/weighted window, rank, significance,
+folded and model exports in JSON. One block at most 64 trials
+and target 262,144 sample-frequency cells (if N exceeds target,
+one O(N) trial), per-matrix ~2 MiB scratch on these workloads;
+several trig/covariance/ordered accumulators coexist, bounded
+independently of total trial count. No prerequisite N×F matrix.
+Source columns retained once, scalar results/grid shared as above.
+Largest 100m sample-frequency evaluation case fit within 48.18 MiB
+computational RSS, despite full Float64 matrix alone being ~763 MiB.
+Serialization preamble preserves all original scalar provenance,
+so export cost scales with source size as well as output rows;
+write_result can stream to explicitly supplied file rather than
+returning an entire string. Measurements are initial optimization
+baseline, not service admission or a guarantee.
+
+### S.4 preservation verification and S.5 entry gate
+
+S.3 accepted baseline `7932d6e41388d26a851b1ee7003eaa1fa80e6bb8`.
+[Legacy fingerprint replay](build/s4/legacy-fingerprints.json)
+is byte-identical to S.3 (SHA-256
+`4bc04153649af935451bdfb9f4e3a060b321c011fa6be9df4bd45a4005e3a8b2`):
+all 868 legacy arrays and 16 native occurrences unchanged.
+Fresh [S.3 comparison replay](build/s4/s3-comparison.json)
+matches S.3 final comparison JSON byte-for-byte, including all
+36,578 numerical values, coordinates, errors/masks and the
+reader-difference inventory. No changes to existing science,
+frozen tolerances, dependency files or S.1/S.2/S.3 result implementation;
+S.3 scientific_exports gains only new type dispatch.
+Original S.0/S.0.1/S.1 ignored artifacts remain unavailable as
+previously documented. All available historical S.2/S.3 artifacts
+and tagged scientific reference hashes verified, including the
+historical on-off SSDDR inputs, 12 frozen NPZ, four decompressed
+astronomy snapshots and DE430. Historical AGENTS.md prefix preserved.
+
+| Suite | Verification |
+|---|---|
+| SALSA non-regression with current downstream fixture | [259 passed, 2 xfailed, 48 warnings, 85.70 s](build/s4/suite-current-final.log) |
+| Frozen historical SALSA | [22 passed, 31 warnings, 9.65 s](build/s4/suite-regression-final.log) |
+| SSDDR selected unit/integration | [298 passed, 1 skipped, 12 deselected, 70 warnings, 12.90 s](build/s4/ssddr.log) |
+| RT4SV++ Online analysis/binary/viewer | [42 passed, 4.45 s](build/s4/online.log) |
+| Fresh compiled tagged Desktop independent tests | [18 cases pass](build/s4/desktop/independent-test.log) |
+
+Combined SALSA **281 passed, 2 expected historical failures**.
+Xfails remain RAW pairing metadata and shared JSON destination;
+existing ACF warnings retained. Full suites separated current
+downstream source and frozen historical fixture as in S.3;
+`SALSA_SSDDR_ROOT="$PWD/build/s2/historical-ssddr"` for
+`tests/regression`. No missing-reference skips in SALSA.
+SSDDR skip: [PowerShell 7 is required for Windows version verification](build/s4/ssddr-skip-reason.log);
+12 deselections same scoped GUI/model/async/older comparison
+workflow exclusions as S.3. Both sibling suites used working
+SALSA first on PYTHONPATH, no source/Git changes, no claim of
+new downstream integration. Following final full runs and benchmark,
+an isolated provenance refinement retains the original selected channel
+RMS scalar on curve-derived TimeSeriesObservation even for integration,
+separate from the actual integration uncertainty used in preparation.
+Standalone array inputs still omit absent channel RMS in the JSON
+preamble; same numerical path and standalone output schema. Final
+focused S.3+S.4 rerun [57 passed](build/s4/focused-final-v2.log) and
+[S.4 comparison replay](build/s4/parity-comparison-final.json)
+byte-identical. [Completion manifest](build/s4/manifest.json)
+records reference revisions, environment, integrity and hashed artifacts.
+
+**S.5 entry gate and candidates (not implemented):**
+
+1. Review S.4 numerical/ownership contracts and reference tolerances;
+   treat all existing legacy, S.3 and S.4 behavior as preservation
+   gates. Independent identical-input parity is excellent, but do
+   not confuse it with scientifically verified reader coordinates or
+   measured noise covariance.
+2. Profile matched repeated workloads on actual deployments, preserving
+   fixed thread environment and separating I/O, scalar preparation,
+   trig/covariance scans, FAP/ranking, serialization and native
+   record/data ownership. Use S.1/S.3/S.4 performance and memory
+   baselines (different host/inputs where noted) without conflating
+   non-equivalent workloads. No new backend before 1.0 and no
+   relaxation of existing resource/scientific constraints.
+3. S.4 scan dominates large cases; investigate bounded block-size
+   tuning, reuse of scratch arrays, reducing repeated temporary
+   trigonometric/centering/covariance materialization, preserving
+   sequential reduction order and singularity/normalization guards.
+   Reuse already-computed windows when requested with a periodogram;
+   avoid duplicate scans at caller layer. Consider exact vectorized
+   plateau/gap ranking for 100k grids and efficient streaming
+   provenance exports, measure separately. Verify all changes against
+   direct tag, 18 Astropy cases, branch-edge tests and real curves;
+   no implicit grid conversion, alternative FAP, trial removal or
+   estimator change. No unbounded N×frequency allocation.
+4. Preserve and investigate the **existing S.5 astronomy backlog**
+   from S.3 (historical FK5/B1900 solar vector and first-RAW-pointing
+   policy, observation-local exact reuse, batched barycentric calls,
+   DE430 ownership, offline/thread/process lifecycle and frozen RAW
+   comparison). Separate performance investigations from independently
+   authorized scientific changes. No A2S/FFT/coordinate correction,
+   changed window/RMS/covariance, calibration assumption or periodicity
+   classification by implication.
+5. All other roadmap stages remain as in S.3. S.6/S.7 migration and
+   S.8 final 1.0 preparation need separate gates.
+
+**Verdict: S.4 complete; stop for maintainer review before S.5.**
+No intensive performance refactoring or astronomy optimization, new
+scientific coordinate/uncertainty convention, native backend, additional
+smoothing, automatic periodicity/alias classification, SSDDR/Online
+migration, version bump, commit, push or release.
