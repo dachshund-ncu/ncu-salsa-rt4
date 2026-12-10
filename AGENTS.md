@@ -2891,3 +2891,452 @@ disposable output; old reference directories are never overwritten.
 contracts are available without changing existing numerical results.
 No S.3 analytical implementation, SSDDR migration, version bump,
 commit, push or release.
+
+## Phase S.3 — native spectral analysis and RT4SV++ scientific parity (10 December 2026)
+
+### Maintainer-approved SALSA 1.0 roadmap
+
+The target is full scientific functional parity with RT4SV++ Desktop 2.1,
+followed by migration of deterministic SSDDR science and RT4SV++ Online
+integration. This updates the earlier proposed sequence without revoking
+the permanent scientific preservation constraint.
+
+| Phase | Scope |
+|---|---|
+| S.3 | Native spectral analysis: selections, AOV, AOT, integration, peak curves, variability, scientific exports |
+| S.4 | Time-series analysis: GLS, spectral window, FAP, phase folding and corresponding exports |
+| S.5 | Intensive performance and memory optimization |
+| S.6 | Migration of deterministic SSDDR scientific functionality |
+| S.7 | RT4SV++ Online scientific integration |
+| S.8 | Final integration, scientific regression, performance audit and SALSA 1.0 release preparation |
+
+SALSA 1.0 remains **Python, NumPy and the existing scientific dependency
+stack**. No custom compiled extensions, Rust, C++, Cython, Numba or GPU
+computation during the 1.0 development cycle. Existing tagged Desktop C++
+reference source and captures are comparison artifacts, not a new backend.
+After 1.0, independently evaluate a native backend only if measured
+performance limitations justify it. Rust and C++ are candidates; no
+language decision has been made.
+
+#### Additional S.5 astronomy optimization backlog (not implemented)
+
+- **Solar LSR:** preserve the historical solar apex speed 20 km/s,
+  FK5 B1900 direction and first-RAW-pointing policy. Investigate
+  transforming that apex to FK5 J2000 once and taking the scalar
+  product of the fixed solar velocity vector with the source direction
+  in the same frame/equinox. Assess avoiding repeated per-scan
+  precession and coordinate-object construction, preferentially with
+  observation-local reuse. Broader reuse requires exact direction and
+  convention identity, not source-name or approximate-coordinate
+  matching. Compare against the historical per-scan calculation across
+  all frozen RAW cases and additional representative directions/epochs,
+  retaining existing numerical tolerances, FFT/rotation and downstream
+  RAW/SSDDR products. Do not substitute Astropy's standard LSRK vector
+  without demonstrated equivalence to the historical FK5 convention.
+  Do not alter the LSR definition, pointing policy or interpretation.
+- **Barycentric correction:** investigate batched/vectorized evaluation
+  preserving each scan's own timestamp, pointing, astronomy resources,
+  formulas and numerical precision; investigate safe DE430 kernel-handle
+  reuse and invariant astronomy setup. Verify resource ownership,
+  thread/process safety, offline operation, cache and worker lifecycle.
+  Measure each optimization independently and in combination.
+- These are future performance investigations only. S.3 does not
+  change astronomy, RAW reconstruction, taper, calibration, FFT,
+  pairing/folding or any science outside the explicit additive API.
+
+### S.3 public API and selection semantics
+
+Implementation in [spectral_analysis.py](ncu_salsa_rt4/spectral_analysis.py)
+and [scientific_exports.py](ncu_salsa_rt4/scientific_exports.py). Modules
+are public and lazy-loadable from the package; no new runtime dependencies,
+GUI, server, archive or session objects. Accept `SpectralDataset`
+directly; choose epochs by passing an immutable subset (for example
+`dataset[10:20]` or a separately constructed dataset of selected records).
+Stable MJD order and duplicate observations are retained; no time
+deduplication. Observation IDs describe occurrences, not source or MJD keys.
+No automatic transformation or generic convention switch. All algorithms
+are additive, tagged-Desktop-2.10-compatible operations on existing SALSA
+arrays; `algorithm_profile` identifies the **analysis convention**, not
+the reader or producer. Each participating record retains original metadata,
+including coordinate policy, timestamps, units and grid diagnostics.
+
+```python
+from ncu_salsa_rt4 import SpectralDataset
+from ncu_salsa_rt4.spectral_analysis import (
+    ChannelInterval, VelocityInterval, ReferenceChannels, FullNative,
+    light_curve_at_velocity, average_over_velocity, average_over_time,
+    integrated_flux_density, peak_light_curve, variability,
+)
+from ncu_salsa_rt4.scientific_exports import (
+    serialize_result, write_result, VariabilityStatistic,
+)
+
+dataset = SpectralDataset.from_fits(paths)
+nearest = light_curve_at_velocity(dataset, 1.2)
+interval = average_over_velocity(dataset, VelocityInterval(-2, 4))
+reference = average_over_velocity(
+    dataset, ReferenceChannels(dataset[0].identity.observation_id, 101, 120)
+)
+integrated = integrated_flux_density(dataset, FullNative())
+print(integrated.rows[0].flux.i, integrated.rows[0].integration_uncertainty.i)
+print(interval.rows[0].selected.count, interval.rows[0].selected.coverage)
+
+# These require the chosen subset's native velocity grids to be compatible.
+subset = dataset[:10]
+mean = average_over_time(subset)
+peaks = peak_light_curve(subset, ChannelInterval(101, 120))
+indices = variability(subset, relative_error=0.05)
+print(mean.flux.i, mean.rms.i, indices.vi.i, indices.flags.i)
+csv_text = serialize_result(integrated)
+write_result(indices, "vi-result.csv", statistic=VariabilityStatistic.VI)
+```
+
+| Selection | Contract |
+|---|---|
+| `NearestVelocity(v)` | Independently choose covered midpoint bin on each increasing native axis, exact midpoint tie to higher physical velocity, both outer edges included. Outside coverage unavailable, no clamping. Singleton standalone grid follows Desktop's ±0.5 km/s bin rule; empty axis unavailable. |
+| `VelocityInterval(lower, upper)` | Finite ordered inclusive exact center bounds using binary search; no tolerance, fractional bin weighting, interpolation or extrapolation. Partial iff at least one center selected and requested bound extends past native center span. |
+| `ChannelInterval(first, last)` | One-based inclusive integer bounds, require positive ordered range available in every selected observation; local AOV allows heterogeneous axes, integration and peak additionally validate common grids. |
+| `ReferenceChannels(observation_id, first, last)` | Resolve an occurrence ID in the selected dataset, map requested reference channels to exact physical center bounds, then select independently for each native axis. Used by AOV; use explicit VelocityInterval for physical integration. |
+| `FullNative()` | Every stored center, including existing masked edge zeros; applicable to AOV and independent integration. Empty native axis unavailable. |
+
+`select_channels(axis, local_selection)` returns `SelectedChannels`:
+zero-based half-open start/stop (internal/slice), one-based inclusive
+first/last (None if unavailable), count, actual min/max/mean velocity
+(Float64 scalar), `Coverage` (covered, partial, full_native, unavailable).
+The request and reference identity are retained separately in
+`ResolvedSelection` on a result. Unavailable selection contains no
+channels and NaN sampled coordinates, not a measured zero. An entirely
+empty dataset explicitly raises ValueError, matching the Desktop
+nonempty analysis contract. S.1 empty/one-channel slice representation
+remains valid; full/physical curves handle them without modifying the
+record. A common-grid operation requires a nonempty reference axis;
+comparison of multiple axes requires at least two centers, following
+Desktop compatibility. A single nonempty epoch may be analyzed,
+including singleton integration.
+
+`compatible_velocity_grids` uses exact shared axis fast path or the
+tagged count and channel-local tolerance min(1e-6 km/s, 0.001 × reference
+spacing, preceding neighbor except first channel). Compare every
+candidate to the first selected epoch. `IncompatibleGridError` rejects
+nonmatching grids; no resampling, stacking by unequal counts or
+implicit alignment. This is the Desktop shared **stored velocity axis**
+check, not independent proof of physical frame/rest/polarization-grid
+agreement. Original SALSA per-pol grid/rest diagnostics remain available
+on result metadata; historical legacy strictness/tolerances remain in
+the old cube, unchanged. Do not represent index-aligned results as
+independently calibrated physical co-registration. Increasing native
+axis validation remains unchanged; no new descending record support.
+
+### S.3 numerical, uncertainty and missing-data semantics
+
+All new science uses Float64 calculation with the exact existing
+stored sample arrays and RMS, not Desktop's decoder, edge mask,
+coordinate reconstruction, Stokes derivation or RMS windows.
+No spectral smoothing or coordinate conversion. The legacy FITS
+and RAW modules, storage, S.2 descriptions, amplitude policy and
+exclusive integration API remain unchanged.
+
+| Operation | Historical compatibility convention |
+|---|---|
+| `average_over_velocity`, `light_curve_at_velocity` | Equal arithmetic sample mean within actual centers for each of I,V,LHC,RHC, singleton directly returns stored sample promoted to double. Missing values propagate within the selected row; no coverage NaN flux plus unchanged original channel RMS. The channel RMS is **not** standard error of the mean. |
+| `average_over_time` | First compatible native axis; equal arithmetic epoch weighting, sequential accumulation in dataset order. Preserve duplicate epochs. Original RMS for singleton observation, otherwise sqrt(sum sigma_i²)/N with scaled hypot fallback when squares overflow, matching reference. Missing/nonfinite results propagate, no omission. Invalid-flux and invalid-RMS diagnostic accessors. |
+| `integrated_flux_density` | Three modes: inclusive local channels with common-grid check, full native per epoch, exact inclusive physical interval per epoch. Positive widths from adjacent selected centers; sequential accumulation of width × (y0+y1)/2. Empty coverage flux and uncertainty NaN, exactly one selected center returns zero/zero (no trapezoid), partial integrates only available centers, NaN propagates on covered segments and RMS-only uncertainty can remain finite. |
+| Integration uncertainty | Independent-channel propagation: sigma × sqrt(sum w²), trapezoid weights half adjacent interval width at endpoints, sum adjacent half-widths in interiors. RMS weights not inferred from samples or units. Independent-channel assumption is historical Desktop compatibility, **not** a measured RT4 noise covariance or approved Hann correction. |
+| `peak_light_curve` | Complete compatible observations required, inclusive channel interval. Up to three brightest I channels; historical strict nested-exchange comparison/tie order, highest to lowest in final permutation. Same indices for all polarizations and mean velocity; retain selected one-based peak channels and original channel RMS. Unique top values can use exact partition/sort; all-equal values reverse encounter order; tied cases use strict swap sequence, not stable argsort or arbitrary tie break. |
+| `variability` | Complete shared-grid samples required by tagged wrapper. Arithmetic-mean flux, per-epoch error hypot(stored RMS, relative calibration fraction×flux); nonnegative emission extrema with first occurrence on ties. VI adjusted extrema, strict max>3×maxError and adjusted difference>0.1. FI weighted moment about arithmetic mean with positive mean≥3 mean RMS, positive sum weights/excess; reduced chi-square residual about arithmetic mean /(N−1). Preserve reference's zero-error guard, singleton zero, invalid error zero results, nonfinite arithmetic, significance thresholds and original operation order; no fitted weighted mean or new significance criterion. |
+
+For variability, the immutable uint8 flag series records
+`VariabilityFlag` independently of numeric values:
+insufficient epochs, invalid input/error, zero error, VI cut, FI cut,
+nonfinite result, invalid weight. Thus numerical zero can mean a
+historical cut/undefined estimate rather than a measured non-variable
+signal. Flags can be combined. Peak/variability reject incomplete
+observations (nonfinite samples even outside selected peak range),
+as Desktop's operation wrapper does; AOV/AOT/integration propagate
+their nonfinite values. Existing SALSA FITS reader itself still rejects
+invalid stored circular samples but derived overflow may enter a native
+record. Do not substitute zero, nanmean, interpolation, or silently
+exclude epochs. Stored invalid errors are diagnosed, not recalculated.
+
+S.1/S.2 informational amplitude policy is unchanged: no unit-based
+admission, exclusion, inference, conversion or arithmetic changes.
+Result-level aggregate and per-observation unit diagnostics and original
+declarations are retained; conflicting raw arithmetic is not evidence of
+physical equivalence. Integration adds km/s algebraically to an explicit
+amplitude label; unknown/mixed units remain unknown/mixed. Variability
+formulas, including fixed amplitude threshold 0.1, are historical
+compatibility, not generally unit-invariant statistical estimators.
+
+### Results, ownership and scientific export
+
+`CurveResult.rows` is a tuple of frozen `CurveRow` records (identity,
+metadata, local selection, four-value Float64 `PolarValues`, original
+`PolarizationRms`, optional integration uncertainty and selected peak
+channels/velocity). `TimeAverageResult` contains first native axis,
+four immutable Float64 rows, propagated RMS and selected observation
+metadata. `VariabilityResult` contains VI/FI/reduced-chi-square and flag
+series; `PolarizationSeries.samples("I"|"V"|"LHC"|"RHC")` obtains a
+fresh read-only ndarray view; no writable backing or shared header
+mutation. Array accessors i/v/lhc/rhc give the same contract. All result
+records are frozen. Shared axis is borrowed by reference, observation
+metadata is shared without retaining sample buffers, curve outputs
+are scalar metadata, AOT/variability own only the new result arrays.
+Each call has local selection and scalar noise-factor memoization keyed
+by exact axis object, not global cache. Float64 ordered channel
+accumulation uses bounded per-selected-row scratch; AOT and variability
+vectorize over channels with sequential per-epoch updates, not a full
+epoch×channel duplicate matrix. Integration reuses last-axis widths,
+bounded to one axis; peak ties retain exact selection even where slower.
+No persistent duplicate dataset or implicit DataFrame.
+
+`serialize_result` returns CSV (default) or TSV (delimiter tab);
+`write_result` accepts explicit local destination (exclusive-create by
+default, overwrite only caller opt-in). No default shared output or
+archive edit. Separate science computation and text serialization.
+Desktop-compatible numerical prefix, I,V,LHC,RHC order with alternating
+value/error fields, MJD/legacy decimal-year ISO columns (ISO optional),
+seven decimal display values, 17-digit native coordinate provenance.
+The legacy decimal-year label is derived **only for export** from ISO
+using tagged calendar rule (one-based day / 365.25 or 366.25); native
+SALSA MJD and timestamp semantics are unchanged. The generic Desktop
+error column is labeled by separate uncertainty_model, specifically
+original_channel_rms_not_mean_uncertainty vs independent_channel_trapezoid_weights
+vs independent_epoch_rms. Peak includes selected channels; curves include
+actual bounds/count/coverage, requested selection, original occurrence ID,
+reference ID, path/ordinal, unit status and original metadata provenance.
+AOT and variability include a JSON-lines comment preamble with selected
+observation identities and original units; data columns follow tagged
+ordering, variability appends flags. Choose VI, FI or chi2red explicitly
+for each exported statistic. This is compatible scientific column
+ordering/precision with additive provenance, **not** a byte-identical
+legacy Desktop fixed-width text or GUI file naming contract. Results
+retain full precision independently of output. Do not pass comment
+preamble to CSV header parser without skipping comment lines.
+
+### Reference verification: algorithm parity versus reader parity
+
+S.2 reference tag `2.10` resolved again to
+`ef979aec254ad3bb1f7ef3a2a93d9dc50507891f`. Used S.2's archived
+data sources and exact hashed captures, not the development branch.
+[Inventory](tests/s2/reference_inventory.json);
+[identical-input test](tests/test_desktop_analysis_parity.py);
+[independent tests](tests/test_spectral_analysis.py);
+[comparison harness](tests/s3/compare_readers.py);
+[quantified comparison](build/s3/reader-comparison.json).
+
+For the eight Desktop heterogeneous fixtures (including duplicate MJD,
+partial/disjoint coverage and a FITS null) and thirteen real Cep A AVR
+observations, recreate the exact captured input arrays, axis, stored RMS
+and epoch order as immutable test records (compact E where representable).
+For AOT/variability/peak use matching complete subset exactly as the
+tagged harness. Tests require matching actual selected first/last/count,
+min/max/mean, masks and double results with new algorithm tolerance
+2e-12 absolute and relative; original frozen legacy tolerances unmodified.
+**Every compared finite value was identical** (maximum absolute difference
+0 in both datasets for AOV, selected coordinates, all integration modes
+and uncertainty, AOT and propagated RMS, VI/FI/chi², peak flux/velocity).
+No selection or finite-mask differences. Expected legacy-channel
+integration rejection on heterogeneous cases. Confirm export prefix,
+rounded values, requested/actual provenance and legacy decimal-year
+against tagged full-native CSV. Independent tests explicitly exercise
+irregular trapezoid weights, zero/single/partial/unavailable selection,
+exact midpoint/bounds, duplicate identities, shifted grid tolerance,
+missing/overflow values, Float32/Float64, mixed and malformed declarations,
+strict peak swaps exhaustively across all length 1–7 three-valued rows,
+VI cuts including exact thresholds, FI/RMS/zero error guards, no input
+mutation, concurrent independent analyses and text ownership.
+
+Separate **end-to-end reader comparison** on the same thirteen real
+FITS products, both using the new algorithms but one using the historical
+SALSA reader and one the tagged Desktop captured inputs. Maximum
+absolute difference per quantity over epochs/polarizations/channels
+as applicable (amplitude units undeclared; no conversion):
+
+| Quantity | Maximum SALSA vs Desktop difference |
+|---|---:|
+| Native velocity center | 0.0439027186 km/s |
+| MJD | 2.6921e-10 day (~23.26 µs) |
+| I/V/LHC/RHC sample values | 0.44410 / 0.40620 / 0.70410 / 0.50300 |
+| I/V/LHC/RHC stored RMS | 0.26583 / 0.09568 / 0.34798 / 0.19084 |
+| Nearest 1.2 km/s flux | 1.49e-8 (same indices for 13/13) |
+| Physical AOV −2..4 km/s | 0.94346 (different selected indices in 13/13) |
+| Local AOV 25..60 | 0.01791 |
+| Full-native integrated flux / error | 0.43867 / 0.69168 |
+| Physical integrated flux / error −2..4 | 6.22514 / 0.17686 |
+| Local inclusive integrated flux / error 25..60 | 0.01417 / 0.08981 |
+| AOT flux / propagated RMS | 0.13264 / 0.01255 |
+| Peak flux / velocity | 0.14633 / 0.35215 km/s (different peak channels in 2/13) |
+| VI / FI / reduced chi² | 0.63370 / 1.00831 / 44.49301 |
+
+All compared real-output finite masks match. Differences originate in
+the preserved reader conventions: N vs N−1 coordinates, different
+edge zeroing (24 vs 25), input/native arithmetic vs Desktop double,
+different RMS windows and date conversion. Physical interval selection
+can change by a center even when rows are otherwise numerically close.
+Do not modify SALSA FITS reconstruction, Stokes, masks or RMS to
+force end-to-end parity. The original eight Desktop synthetic FITS
+lack required AZ; SALSA's unchanged reader rejects each with the AZ
+card error. The synthetic interior missing case is exercised in
+identical-input tests; do not rewrite historical products or bypass
+legacy admission. Complete numerical parity pertains to **identical
+inputs**, not interchangeable historical readers.
+
+### S.3 initial performance and memory baseline (S.5 input)
+
+[Runner](benchmarks/s3_analysis.py), [initial run](build/s3/benchmarks/),
+[final run](build/s3/benchmarks-final/), [log](build/s3/benchmark-final.log).
+Run a new destination (never overwrite older measurements):
+
+```sh
+PYTHONDONTWRITEBYTECODE=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 \
+  .venv/bin/python -m benchmarks.s3_analysis --output build/s3/benchmark-replay
+```
+
+The current host is Fedora 44 x86-64 / Linux 7.3.8 / i7-13650HX
+(20 logical CPUs), Python 3.11.18, NumPy 2.4.2, Astropy 7.2.0,
+fitsio 1.4.2, pandas 3.0.5. This is not the S.0/S.1 i5 host.
+One numerical thread, fresh process per workload, one measurement
+per operation, no concurrent benchmark/test suite in final sweep.
+Distinct immutable Float32 synthetic rows, deterministic changing
+amplitudes, four pols, explicit RMS, exact shared Float64 axes.
+Homogeneous 2048 channels; heterogeneous cycle 1024/2048/8192/22000
+channels (matching S.1 size pattern, not its science bytes), shifted
+native axes. Construction is in memory and excluded from operations;
+no disk or renderer in operation time. Channel AOV/integration/peak
+101..120 inclusive, reference AOV first epoch same channels,
+physical AOV/integration −2..4 km/s, nearest 1.2 km/s, variability
+relative error .05. Heterogeneous common-grid operations reject, not
+zero-cost operations. Per-operation process CPU, wall time, retained
+numeric payload, RSS before/live/peak and separate serialization
+wall/CPU/peak/text-bytes recorded in JSON. Linux VmHWM reset worked
+for every measurement. Since repeated sequential analyses and text
+exports run in one worker per workload, later peak RSS includes
+allocator-retained earlier allocations; not incremental allocation
+or a memory-leak claim. See raw records for baseline and reset values.
+
+Wall milliseconds (final sweep), MiB input payload and maximum RSS
+across numerical operations:
+
+| Grid / observations | Payload MiB | Nearest | Local AOV | Physical AOV | Ref AOV | Full int. | Physical int. | Channel int. | AOT | Peak | VI/FI/chi² | Peak MiB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Hom 128 | 4.02 | 0.8 | 1.4 | 1.8 | 1.4 | 5.7 | 2.8 | 2.4 | 1.4 | 4.3 | 21.4 | 93.9 |
+| Hom 1000 | 31.27 | 5.6 | 10.1 | 13.0 | 9.7 | 43.6 | 21.0 | 16.9 | 9.6 | 31.3 | 158.5 | 127.3 |
+| Hom 3600 | 112.52 | 20.2 | 35.4 | 45.7 | 35.1 | 151.6 | 74.8 | 59.9 | 33.3 | 107.7 | 549.1 | 228.8 |
+| Hom 10000 | 312.52 | 56.3 | 98.3 | 126.9 | 96.9 | 427.7 | 210.5 | 165.1 | 92.7 | 298.1 | 1488.6 | 478.8 |
+| Het 128 | 16.50 | 0.9 | 1.4 | 2.9 | 1.5 | 18.1 | 5.1 | — | — | — | — | 105.8 |
+| Het 1000 | 127.15 | 5.6 | 9.8 | 20.9 | 11.6 | 130.8 | 37.9 | — | — | — | — | 221.5 |
+| Het 3600 | 457.07 | 20.0 | 35.3 | 75.4 | 40.8 | 488.0 | 127.1 | — | — | — | — | 566.2 |
+| Het 10000 | 1269.17 | 55.7 | 96.8 | 205.1 | 113.6 | 1364.1 | 364.3 | — | — | — | — | 1415.4 |
+
+10k homogeneous process CPU milliseconds nearest/full integration/AOT/
+peak/variability 56.16/426.81/92.44/297.42/1485.81; heterogeneous
+nearest/full integration/physical integration 55.60/1360.01/363.51.
+The curves have no additional retained numerical ndarray payload;
+per-epoch scalar Python results have metadata/wrapper cost measured
+by RSS. Homogeneous AOT owns 65,536 bytes of Float64 output,
+variability 204,800 bytes (3×four Float64 output rows and four
+uint8 flag rows), each borrows the 16,384-byte existing axis.
+10k pre-analysis live RSS 450.6 MiB homogeneous, 1387.9 MiB
+heterogeneous. Measured result/allocator overhead remains small
+compared with existing input payload; no epoch×channel output
+rectangle or repeated coordinate arrays. Serialization max peak
+478.8/1415.4 MiB at 10k (strings included); exact row/result payload
+and memory accounting in the individual artifacts.
+
+Separate 10k serialization wall/CPU milliseconds: nearest
+430.13/429.24 (hom), 431.03/430.28 (het); full integration
+418.81/417.95 (hom), 426.23/425.50 (het); AOT 200.87/200.53;
+peak 443.42/442.66; all three variability CSV exports together
+595.17/594.25. Rich per-epoch original metadata provenance explains
+substantial text costs; not an identical schema to legacy DataFrame
+conversion. The per-size JSON records all other serialization times.
+
+Comparison context, **not matched speedups**:
+- S.1 10k homogeneous legacy operations: mean 230.21 ms,
+  exclusive integration 958.54 ms, first-axis light curve
+  166.10 ms (old i5, different input/operation and schema).
+  Heterogeneous exclusive integration 2777.91 ms and permissive
+  index-reuse curve 87.12 ms. New native nearest is physically
+  different and never silently reuses first-axis index.
+- S.0 Desktop 2.0 tagged core at 10k (old host/fixture):
+  local AOV 2.07, physical AOV 6.20, AOT 96.70,
+  peaks 98.02, VI/FI/chi² 2620.92 ms; heterogeneous physical
+  AOV 13.20 ms. New Python implementation not a matched speed test.
+- Desktop **2.10** tagged AGENTS.md controlled native integration
+  measurements report 3,600 homogeneous/heterogeneous full-native
+  science 10.64/11.93 ms, 10,000 26.17/28.22 ms, with native
+  parallel computation inside the application and GUI backend
+  labeled GPU (not evidence of GPU science calculation).
+  Different grids (1024..3072 heterogeneous near equal mean width),
+  threading and environment from this synthetic Python baseline.
+  Tagged earlier 10k velocity-aware measurements report nearest
+  snapshot 3.35/3.98 ms, physical AOV 3.89/9.69 ms on different
+  bounds/widths. These are optimization context, not validated
+  speed ratios. S.5 should perform matched reference-input,
+  repeated measurements and optimize only where parity remains.
+  No native backend or automatic parallelism added.
+
+### S.3 preservation verification and S.4 entry gate
+
+Baseline S.2 commit `d0ed289389c62884d69efa287caffea0c60a93f4`.
+Verified all original 21 historical inputs (including the historical
+SSDDR modules and on-off input staged in S.2), 12 frozen NPZ, four
+decompressed astronomy snapshots and the DE430 kernel. Verified all
+159 S.2 artifact hashes and 55 tagged source hashes, all S.2
+tracked inventory input and numerical TSV hashes. Original historical
+AGENTS.md prefix unchanged. Old S.0/S.0.1/S.1 ignored files unavailable
+as described in S.2; no reference regeneration. All original scientific
+and dependency source bytes unchanged (only additive modules and
+lazy public module exposure). The S.2 legacy fingerprint
+[replay](build/s3/legacy-fingerprints.json) is byte-identical:
+`4bc04153649af935451bdfb9f4e3a060b321c011fa6be9df4bd45a4005e3a8b2`.
+All 868 legacy arrays plus 16 native occurrences across frozen
+RAW/FITS and SSDDR boundaries match. No reference tolerance changes.
+The identical-input Desktop comparison covers 36,578 scalar results/
+coordinates/errors including missing masks (2,662 synthetic, 33,916
+real), maximum finite absolute delta zero. New focused final tests
+11 passed. Archived runs and comparison are in [build/s3](build/s3/).
+
+| Suite | Final verification |
+|---|---|
+| SALSA non-regression with current downstream fixture | [213 passed, 2 xfailed, 48 warnings, 83.38 s](build/s3/suite-current-final.log) |
+| Frozen historical SALSA | [22 passed, 31 warnings, 9.71 s](build/s3/suite-regression-final.log) |
+| SSDDR f03d0649... selected unit/integration | [298 passed, 1 skipped, 12 deselected, 70 warnings, 13.27 s](build/s3/ssddr.log) |
+| Online 7401a7dc... analysis/binary/viewer | [42 passed, 4.82 s](build/s3/online.log) |
+
+Combined SALSA **235 passed, 2 existing expected failures**, RAW
+pairing metadata and shared JSON destination. Existing ACF warnings
+remain. Separate suites with historical SSDDR fixture (same command
+as S.2; `SALSA_SSDDR_ROOT="$PWD/build/s2/historical-ssddr"` for
+`tests/regression`, `--ignore=tests/regression` for current fixture).
+Sibling tests used candidate SALSA first on PYTHONPATH, offscreen
+SSDDR and respective environments with bytecode/cache writes disabled;
+same selected workflows and exclusions as S.2. No sibling source or
+Git state changed. Both downstream checks exercise existing APIs,
+not integration of new S.3 APIs. [S.3 manifest](build/s3/manifest.json).
+Absent local Desktop reference captures on another checkout cause
+explicit test skip with reproduction instructions; no such skips in
+this run. S.2 reconstruction tool and checked inventory remain in
+place. No network or source change was needed.
+
+**S.4 entry gate:** review this additive API and Desktop parity,
+including exact coverage and missing-value semantics and the observed
+reader differences. Use immutable curve rows (source occurrence,
+MJD, ISO, sampled velocity/coverage, original RMS, unit diagnostics)
+as inputs to separately authorized Desktop 2.10-compatible time-series
+preparation and result/export records. Validate tagged first-valid
+exact-MJD deduplication only inside time-series preparation, selected
+epoch bounds, effective noise/calibration weighting, minimum sample
+count, constant/singular signals, GLS normalization, ordinary/weighted
+window, Baluev FAP, peak ordering and folding against the 18 independent
+Astropy cases prepared in S.2 before implementation. Do not deduplicate
+datasets, infer units, alter timestamps or change existing S.3 noise
+models. Preserve historical RAW and FITS baselines and S.3 result
+semantics. S.5 backlog remains unimplemented. A2S source/absolute
+reference-channel and on-off/switch origin, physical polarization and
+the reported 40–60 m/s VLBI discrepancy remain unresolved; no scientific
+coordinate migration authorized.
+
+**Verdict: S.3 complete; stop for maintainer review before S.4.**
+No GLS, phase folding, scientific migration, intensive optimization,
+new dependencies, version bump, commit, push or release.

@@ -89,7 +89,8 @@ _EXPORTS = {
     "SpectralDataset": "dataset",
     "ExcludedObservation": "dataset",
 }
-_SUBMODULES = ("scan", "scan_set", "scan_merged", "fits_spectrum", "fits_cube")
+_SUBMODULES = ("scan", "scan_set", "scan_merged", "fits_spectrum", "fits_cube",
+               "spectral_analysis", "scientific_exports")
 __all__ = [*_EXPORTS, *_SUBMODULES]
 
 
