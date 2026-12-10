@@ -12,6 +12,11 @@ from uuid import uuid4
 
 import numpy as np
 
+from .scientific_contracts import (
+    FitsUpstreamProvenance, NativeGridGeometry, SALSA_FITS, ScientificProfile,
+    UNKNOWN_FITS_UPSTREAM,
+)
+
 if TYPE_CHECKING:
     from .fits_spectrum import FitsSpectrum
 
@@ -183,6 +188,16 @@ class ObservationMetadata:
     def unit_diagnostics(self) -> AmplitudeUnitDiagnostics:
         return AmplitudeUnitDiagnostics.from_declarations((self.lhc_unit, self.rhc_unit))
 
+    @property
+    def scientific_profile(self) -> ScientificProfile:
+        """Reader convention only; not a claim about the upstream producer."""
+        return SALSA_FITS
+
+    @property
+    def upstream_provenance(self) -> FitsUpstreamProvenance:
+        """Original cards remain available; this reader does not establish their provenance."""
+        return UNKNOWN_FITS_UPSTREAM
+
     def header_value(self, keyword: str, default=None):
         """Return a preserved original HDU 1 card value (last occurrence)."""
         for card in reversed(self.header_cards):
@@ -241,6 +256,18 @@ class NativeVelocityAxis:
     @property
     def nbytes(self) -> int:
         return len(self._storage.data)
+
+    @property
+    def geometry(self) -> NativeGridGeometry:
+        """Measure the existing axis on demand; retain no additional buffers."""
+        values = self.values
+        if not self.size:
+            return NativeGridGeometry(0, None, None, None, None, None)
+        first, last = float(values[0]), float(values[-1])
+        spacing = np.diff(values)
+        return NativeGridGeometry(self.size, first, last, last - first,
+                                  float(spacing.min()) if spacing.size else None,
+                                  float(spacing.max()) if spacing.size else None)
 
 
 class _AxisPool:
@@ -326,6 +353,10 @@ class NativeSpectrum:
     @property
     def unit_diagnostics(self) -> AmplitudeUnitDiagnostics:
         return self.metadata.unit_diagnostics
+
+    @property
+    def scientific_profile(self) -> ScientificProfile:
+        return self.metadata.scientific_profile
 
     def to_fits_spectrum(self, *, writable: bool = True) -> FitsSpectrum:
         """Compatibility adapter: independent writable arrays or borrowed read-only views."""

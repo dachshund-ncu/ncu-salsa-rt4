@@ -18,6 +18,8 @@ from astropy.time import Time
 from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_archive
 from .scan import Scan, ScanLoadError
 from .scan_merged import MergedScan
+from .astronomy import configured_astronomy
+from .scientific_contracts import RawMode, RawReductionProvenance
 
 
 class ScanSet:
@@ -43,7 +45,12 @@ class ScanSet:
         self.archive_directory = os.path.dirname(archive_filename)
         self.archive_filename = archive_filename
 
+        astronomy = configured_astronomy()
         self.__load_data(self.archive_filename)
+        self.reduction_provenance = RawReductionProvenance(
+            RawMode.ON_OFF if on_off else RawMode.FREQUENCY_SWITCH,
+            bool(use_optimized_methods), astronomy,
+        )
 
     def __load_data(self, archive_filename: str):
         # Keep temporary files available throughout processing.

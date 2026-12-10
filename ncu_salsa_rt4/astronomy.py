@@ -207,3 +207,8 @@ def _initialize(a, b, leap, kernel, merge_b):
 def _ephemeris_options():
     # Keep the fork's default call intact for non-initialized clients.
     return {} if _diagnostics is None else {"ephemeris": str(_diagnostics.de430)}
+
+
+def configured_astronomy() -> AstronomyDiagnostics | None:
+    """Report explicit initialization only; do not inspect or open resources."""
+    return _diagnostics
