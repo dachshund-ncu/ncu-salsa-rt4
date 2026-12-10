@@ -506,13 +506,29 @@ class Scan:
 
         self.__correct_doppler_shift()
 
-    def __calculate_velocities(
+    def _doppset_with_lsr(
             self,
-            source_ra_now_deg: float,
-            source_dec_now_deg: float,
+            lsr_velocity: float,
             observatory_lattitude: float,
             observatory_longitude: float,
             observatory_height_m_asl: float) -> None:
+        """Observation-local reduction with a previously projected LSR scalar."""
+        self.__calculate_velocities(
+            None, None, observatory_lattitude, observatory_longitude,
+            observatory_height_m_asl, lsr_velocity=lsr_velocity,
+        )
+        self.__match_rest_frequencies()
+        self.__correct_doppler_shift()
+
+    def __calculate_velocities(
+            self,
+            source_ra_now_deg: float | None,
+            source_dec_now_deg: float | None,
+            observatory_lattitude: float,
+            observatory_longitude: float,
+            observatory_height_m_asl: float,
+            *,
+            lsr_velocity: float | None = None) -> None:
         # Keep barycorrpy's astronomy setup on the raw reduction path.
         import barycorrpy
         from .astronomy import _ephemeris_options
@@ -532,7 +548,10 @@ class Scan:
         self.baryvel = bar[0][0] / 1000.0
         # -- velocity in the local standard of the rest - projected into the observation direction --
         # (depedent only on the observation direction)
-        self.lsrvel = self.__lsr_motion(source_ra_now_deg, source_dec_now_deg, self.decimalyear)
+        self.lsrvel = (
+            self.__lsr_motion(source_ra_now_deg, source_dec_now_deg, self.decimalyear)
+            if lsr_velocity is None else lsr_velocity
+        )
         # -- final velocity for doppler shift calculation --
         self.Vdop = self.baryvel + self.lsrvel
 

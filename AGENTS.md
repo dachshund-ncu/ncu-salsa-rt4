@@ -4798,3 +4798,542 @@ implementation activated. S.5C–H, S.6–8 and longer-term Astropy
 migration require separate gates. Only AGENTS.md changed among
 tracked files; audit outputs/scripts live in ignored build/s5a.
 No release, version bump, commit, push or sibling modifications.
+
+## Phase S.5B — solar LSR and redundant precession optimization (10 December 2026)
+
+### Scope and accepted reference
+
+Maintainer explicitly authorized S.5B only. Primary scientific and
+performance control is accepted S.4 production revision
+`d2c531e51d8bee89ca95342446f0f5034b2390ad` (S.5A used exactly
+that code); accepted S.5A documentation revision at entry
+`9aaa3bba0650c5979826440f3616d27c9fb8e5a7` differs from S.4
+only in AGENTS.md. Worktree initially clean. [Archived control source](build/s5b/control/ncu_salsa_rt4/).
+SHA-256 of the two control files:
+scan.py `e9077e43443396a1ae01dc83cc66c7fb0595193fdf3e4c19eed798a6c10306af`,
+scan_set.py `72b44a8b8123d24a49e753a8280ee3e93235593008fecbbcfc182d395782b48e`.
+The independently executable [historical reference](tests/regression/lsr_reference.py)
+retains the original source equinox transformation and scalar
+spherical projection operation order, extracted from these files;
+SHA-256 `c1ad28256ad57eda079a4493efc58ad8f98003ffdeed0cf32cfecec86b188c6d`.
+The original production scalar formula also remains for standalone Scan
+calls, **not** used to generate the optimized path's expectations.
+
+Before editing production, verified all 431 S.5A artifact hashes,
+all constituent FITS fixture hashes and every S.4 production/dependency
+hash in the S.5A environment. [Fresh original experiment](build/s5b/before/lsr.json)
+reproduced the 440 historical results, 2,707 directions × eight
+epochs (21,656 comparisons) and their difference statistics exactly
+(excluding timings/resources). Original S.5A artifacts not rewritten.
+The audit uses the Phase 2 checksummed offline archive and astronomy
+resources and the staged historical SSDDR checkout from S.2.
+
+### Implementation and ownership
+
+The historical convention remains **20 km/s, apex RA 18h, Dec +30°,
+FK5 equinox B1900** (not FK4, not a standard modern LSRK vector).
+Derive the apex in FK5 J2000 with the same explicit Astropy
+Besselian/Julian time formats as S.5A. Store the resulting
+20 × Cartesian direction as an immutable tuple of three binary64
+Python floats, derived at first RAW projection, not hardcoded from
+rounded diagnostic values. The dot product operates in NumPy Float64:
+
+```
+V_solar,J2000 = 20 * Cartesian(FK5(B1900, 18h, +30°) -> FK5 J2000)
+V_lsr = dot(V_solar,J2000, Cartesian(first RAW pointing in FK5 J2000))
+Vdop = baryvel + lsrvel
+```
+
+Implementation [fixed vector and projection](ncu_salsa_rt4/_solar_lsr.py),
+[observation dispatch](ncu_salsa_rt4/scan_set.py),
+[scan velocity path](ncu_salsa_rt4/scan.py).
+A small lock protects first derivation and immutable tuple publication;
+only the fixed physical vector is cached, not source coordinates,
+epochs or observations. No resource downloads, IERS queries or
+ephemeris opens for the fixed projection. Package/FITS-only imports
+do not load the RAW helper. RAW-only import does not initialize the
+vector. Concurrent independent observations share only that constant;
+each computes its own projection before entering scan processing.
+A supported single-threaded pre-fork worker inherits either the
+immutable vector or its uninitialized state; no active-handle or
+mutable observation cache. No new arrays proportional to scan count;
+the projection scalar is passed by value/reference to the existing
+scan dispatch (the threaded map already held per-scan argument
+references). No additional persistent per-observation numerical storage.
+Re-entering either existing proceed_scans method recomputes once from
+the current source_J2000 rather than reusing a stale projection.
+
+Only transformations used **solely** for solar LSR are removed:
+per-scan source FK5 precession, per-scan apex construction and
+precession to J-year, and spherical projection. Initial settings still
+construct first RAW pointing FK5 J2000, first-epoch frame_now,
+source_JNOW, l_ga and Galactic metadata and sexagesimal fields
+exactly as before. Scan timestamp/pointing attributes and barycentric
+arguments retain their existing values and ownership.
+
+The public Scan.doppset five-argument signature and historical
+standalone behavior remain unchanged. Internal Scan._doppset_with_lsr
+feeds the scalar into the common velocity calculation; the rest
+matching and Doppler rotation calls keep their order. The private
+ScanSet._process_single_scan retains its positional arity and final
+index (used by SSDDR instrumentation); internal observation
+calls pass the scalar in the former source argument slot, while
+a direct caller supplying the original SkyCoord takes the old
+per-scan coordinate path. No public scientific API change.
+The regression capture hook now observes the shared
+_Scan__correct_doppler_shift stage rather than only doppset,
+capturing the same numerical arrays for both paths.
+Except for selection of the invariant LSR scalar, barycorrpy
+call, epoch=2000, each scan's own RA×15/DEC and UTC Time,
+station coordinates, DE430/IERS/leap configuration, subsequent
+Vdop addition, tuning, ACF/FFT and pair arithmetic unchanged.
+No S.5C batching or resident kernels.
+
+### Numerical and discrete preservation
+
+[New automated cases](tests/regression/test_solar_lsr.py) use the
+independent reference, all 15 historical observations (440 scans),
+dense S.5A direction mesh, eight epochs 1900–2100, poles,
+wrap boundaries, apex/anti-apex/near-zero, signed-zero
+declination. Test intentionally changes per-scan nominal pointing
+(including duplicate timestamps): one projection of first RAW
+pointing while each barycentric call receives its own precise
+two-part UTC JD, distinct pointing and unchanged site/epoch,
+in both sequential and threaded paths. Eight simultaneous first
+projections for different sources initialize the vector exactly
+once. Standalone historical formula matches reference. The existing
+explicit epoch format test now checks cold and reused fixed vector
+and required metadata equinox construction counts rather than
+require eliminated per-scan operations. It does not relax
+the historical numerical tolerance.
+
+[Independent production comparison](build/s5b/measurements/synthetic-lsr.json)
+and [full archived-control comparison](build/s5b/measurements/).
+All differences tested against the unmodified 1e-9 km/s
+absolute tolerance (no relative test near zero). S.5A used
+20 × (unit vector dot source); S.5B represents the 20 km/s
+Cartesian velocity explicitly as requested, so last-bit rounding
+of the multiplication may differ; new production candidate
+verified separately.
+
+| Population | Evaluations | Bitwise identical / non-bitwise compliant | Max absolute km/s | RMS km/s | median / p95 / p99 absolute km/s | Max m/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Historical 15 archives | 440 | 84 / 356 | 1.4211e-14 | 4.6945e-15 | 3.5527e-15 / 8.8818e-15 / 1.0658e-14 | 1.4211e-11 |
+| Synthetic 2,707 × 8 epochs | 21,656 | 4,348 / 17,308 | 2.5868e-14 | 4.7713e-15 | 3.1086e-15 / 1.0658e-14 / 1.4211e-14 | 2.5868e-11 |
+
+Candidate within-observation variation zero for every historical
+observation; historical maximum range 2.310e-14 km/s.
+Candidate fixed direction range zero across synthetic epochs,
+historical maximum 4.108e-14 km/s. No scientific interpretation
+changed; differences due to operation order and rotation rounding.
+No claim of independently improved absolute LSR accuracy.
+
+End-to-end audit [runner](build/s5b/scripts/compare_raw.py)
+uses archived S.4 in independent subprocesses, verifies archive
+hashes and captures **every scan's** corrected/windowed/rotated ACF,
+entire FFT and selected half, in addition to all legacy stage fields
+and calibrated/pair products (original frozen capture had
+representative stage indices). New control arrays in ignored
+build/s5b/control-arrays are comparison evidence only, not
+replacement goldens. Sequential optimized default for all 15
+observations; additional scalar default on four frozen archives
+and both modes in compact/sequential, default/threaded and
+compact/threaded: 43 candidate variants. Threaded capture compares
+complete per-scan metadata and final/pair products without
+the sequential stage hooks; full stage capture for both ACF
+modes and compact/default sequential. All arrays meet the unchanged
+quantity-specific tolerances and exact discrete/invalid-mask checks.
+
+**Only two fields differ bitwise** across these variants:
+scan_lsrvel and scan_Vdop, each max 1.4211e-14 km/s.
+All other fields bitwise identical, including scan_baryvel, fsky,
+f_IF, fvideo, signed sideband/FFT-half selection, integer
+kanalf/kanalv, q, fc, fr (negative phase sign and intentional +1),
+v1024f/v1024v, parsed/corrected/windowed ACF, rotated complex
+FFT input and Hermitian mirror, full FFT, selected half,
+calibrated mK spectra, K adjacent pairs, observation/scan times,
+source coordinate fields and frozen SSDDR baseline/fold/stack
+arrays and axes. Numerical difference after Vdop is **zero** on
+verified cases. Nine focused comparisons surrounding zero video
+frequency and positive/negative integer channel thresholds
+(one representable value on either side, plus exact threshold)
+preserve sign, mirrored channel indices and selected FFT output;
+the separate existing closed-form FFT test covers positive,
+negative and zero sideband. No discrete branch difference
+observed on verified inputs; no changed tolerance or reference.
+
+The 868-array legacy fingerprint report compares against S.5A:
+852 array hashes identical, 16 non-bitwise arrays (LSR and
+Vdop for eight frozen observation/mode combinations) pass
+existing numeric reference checks; all 16 native-record occurrences
+bitwise identical. [Candidate report](build/s5b/after/legacy.json).
+S.3 identical-input comparison and S.4 independent/direct
+Desktop parity reports are byte-identical to S.4.
+
+### First-use ownership investigation (material qualification)
+
+The first natural-GC matched 30-scan frequency-switch default
+request exposed a timing-sensitive **pre-existing Astropy
+first-UTC-conversion traceback cycle**. It retained the ScanSet,
+30 Scan and 15 MergedScan weakrefs (46) at the first discard in
+the optimized path, versus zero at that sample in S.4. The
+next request naturally released all tracked objects; its RSS
+high-water was temporarily higher because the first graph
+was still allocated. This is not a new cache or a new cycle;
+removing per-scan coordinate allocations changes natural
+GC collection timing. Investigated before continuing to accept
+any speed/memory claim.
+
+[Diagnostic referrer census](build/s5b/measurements/retention-cold.json):
+with GC suspended **only in an isolated diagnostic**, both
+S.4 and S.5B retain exactly 46 objects and two failed Astropy
+Time format probe traceback paths each. The traceback path is
+LeapSeconds.from_erfa -> auto_open -> update_leap_seconds ->
+_check_leapsec -> _set_scale -> JDUTC_to_JDTDB -> BCPy ->
+get_BC_vel -> existing scan velocity call. The dependency path
+exists in the control; does not involve the new vector helper.
+After releasing diagnostic frame references and collecting,
+both have zero tracked live objects. The ordinary unsuspended
+cold candidate reproduced the delay; suspended GC never used
+in production or normal benchmarks.
+
+[Existing explicit offline initializer comparison](build/s5b/measurements/retention-explicit.json):
+both versions initialize with existing checksum-verified resources
+and the established first UTC check outside request handling.
+Two 30-scan default requests in each version showed zero live
+weakrefs at every discard, identical first/second HWM about
+195.5/195.6 MiB, initializer wall ~0.56/0.57 s. No resource
+contract change. Preserve automatic initialization compatibility,
+report the transient cold memory penalty, and use the established
+explicit initialization for server worker readiness when applicable.
+Do not trigger new time conversions, change barycorrpy/leap
+handling, force GC/trim or manufacture allocations in the
+projection merely to alter the collection cadence. Long-lived
+natural-GC measurements below are the further gate for retained
+resource behavior.
+
+### Matched constructor performance and memory
+
+[Matched launcher](build/s5b/scripts/matched.py),
+[benchmark configuration](build/s5b/benchmark-environment.json).
+Same i7-13650HX reference workstation, CPython 3.11.18,
+installed dependency stack and checksummed archive/astronomy
+bytes; CPU affinity fixed to logical CPU 0 for both builds,
+all native numerical thread limits one. Pre-read archive pages;
+reference_astronomy prepares frozen resources outside measured
+span. Different fresh process per role/case/mode/repetition.
+Five alternating control/candidate worker pairs per
+20/30/40/60-scan default and compact workload (80 workers,
+160 measured constructors). Each worker measures first load
+after preparation, discard, then subsequent load with warmed
+fixed vector/astronomy state and natural collection. No test
+or independent benchmark running simultaneously. Raw timings
+below are uninstrumented medians in ms, not comparisons to
+different hosts or historical benchmark timings. Two separately
+instrumented worker pairs per configuration measure stage
+counts and inclusive/exclusive spans, not comparable to
+uninstrumented constructor timings.
+
+| Scans/mode | First wall S.4 → B | First CPU S.4 → B | Subsequent wall S.4 → B | Subsequent CPU S.4 → B | Subsequent wall ms saved |
+|---|---:|---:|---:|---:|---:|
+| 20 default | 278.3 → 249.6 | 272.9 → 246.2 | 270.6 → 242.7 | 269.5 → 240.6 | 27.9 |
+| 20 compact | 268.7 → 238.7 | 267.5 → 237.3 | 263.2 → 232.4 | 261.2 → 231.5 | 30.8 |
+| 30 default | 436.8 → 380.7 | 430.3 → 374.9 | 413.7 → 374.0 | 412.1 → 371.5 | 39.7 |
+| 30 compact | 412.4 → 366.4 | 406.0 → 365.1 | 403.3 → 356.8 | 397.9 → 353.1 | 46.5 |
+| 40 default (on-off) | 561.2 → 498.8 | 556.6 → 496.8 | 553.2 → 492.8 | 550.5 → 486.4 | 60.4 |
+| 40 compact (on-off) | 540.9 → 480.0 | 535.6 → 478.3 | 538.5 → 479.8 | 531.9 → 473.3 | 58.7 |
+| 60 default | 865.3 → 756.7 | 862.2 → 749.3 | 843.2 → 747.8 | 835.0 → 740.8 | 95.4 |
+| 60 compact | 819.9 → 736.5 | 812.6 → 729.2 | 819.0 → 722.0 | 811.3 → 717.0 | 97.0 |
+
+Warm 60-scan reduction saves ~95–97 ms wall, still above
+the provisional 500 ms target but below 1.5 s acceptable
+budget; extraction and barycentric work remain. Improvement
+quantified in absolute terms; no percentage acceptance rule.
+Full wall/CPU min/median/max and process metrics in the
+[summary](build/s5b/summary.json) and per-worker artifacts.
+
+First measured baseline after fixture preparation approximately
+150 MiB RSS. Table below subsequent median RSS high-water/live
+(equal at measured constructor boundaries), PSS, USS, and
+post-discard RSS in MiB. All tracked arrays and Python parsed
+lists unchanged exactly in payload size; default vs compact
+is the pre-existing mode distinction. Sampled PSS/USS are
+not high-water values, allocator retention is not a live leak.
+
+| Scans/mode | Peak/live RSS S.4 → B | Live PSS S.4 → B | Live USS S.4 → B | Released RSS S.4 → B | Retained NumPy / parsed lists MiB (both) |
+|---|---:|---:|---:|---:|---:|
+| 20 default | 180.8 → 180.7 | 167.1 → 167.1 | 161.2 → 161.1 | 160.7 → 158.0 | 25.0 / 10.0 |
+| 20 compact | 152.8 → 152.7 | 139.1 → 139.0 | 133.2 → 133.1 | 152.8 → 152.7 | 5.0 / 0 |
+| 30 default (cold-cycle overlap) | 199.6 → 256.1 | 186.0 → 242.5 | 180.0 → 236.6 | 161.1 → 205.2 | 37.5 / 15.0 |
+| 30 compact | 152.9 → 152.7 | 139.3 → 139.1 | 133.3 → 133.1 | 152.9 → 152.7 | 7.5 / 0 |
+| 40 default | 218.4 → 218.4 | 204.8 → 204.7 | 198.9 → 198.8 | 163.5 → 165.4 | 50.0 / 20.0 |
+| 40 compact | 154.6 → 154.7 | 141.0 → 141.1 | 135.1 → 135.1 | 154.6 → 154.7 | 10.0 / 0 |
+| 60 default | 256.1 → 256.0 | 242.5 → 242.5 | 236.5 → 236.5 | 171.0 → 169.3 | 75.1 / 30.1 |
+| 60 compact | 160.0 → 159.9 | 146.3 → 146.2 | 140.4 → 140.2 | 160.0 → 159.9 | 15.1 / 0 |
+
+30 default first peak 199.4 → 199.3 MiB, first discard
+158.9 → 199.3 MiB; candidate had 46 live weakrefs after
+cold discard and zero after subsequent discard for all five
+workers, as investigated above. Other six case/mode positions
+and 30 compact discard had zero tracked objects. This
+~56.5 MiB transient subsequent HWM increase must not be
+hidden by aggregating with other cases. The explicit initializer
+comparison eliminates the overlap without touching production.
+No retained buffer change; fixed vector memory is a constant
+three-float tuple + lock (not multiplied per scan/observation).
+All measured constructor arrays and parsed-list sizes
+are recorded, along with Python container size estimates,
+process descriptors and map counts. Source allocation effects
+are primarily fewer transient coordinate/time objects, not
+retained spectra.
+
+#### Coordinate work removed — actual construction counts
+
+Two scoped profile repetitions per case/mode, instrumented on
+the same host/affinity. The first source transform and Galactic
+transform remain; all per-scan source/apex transforms disappear
+on the normal observation path. The counts include Astropy's
+internal constructions within tracked spans, not only explicitly
+written constructor calls. Time includes raw timestamp
+construction and any first-use library work.
+
+| Warm scans | Time constructors S.4 → B | FK5 constructors | SkyCoord constructors | Source FK5 transforms | Solar apex transforms | Historical LSR calls | Observation projection calls |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 20 | 82 → 22 | 166 → 6 | 63 → 3 | 21 → 1 | 20 → 0 | 20 → 0 | 0 → 1 |
+| 30 | 122 → 32 | 246 → 6 | 93 → 3 | 31 → 1 | 30 → 0 | 30 → 0 | 0 → 1 |
+| 40 | 162 → 42 | 326 → 6 | 123 → 3 | 41 → 1 | 40 → 0 | 40 → 0 | 0 → 1 |
+| 60 | 242 → 62 | 486 → 6 | 183 → 3 | 61 → 1 | 60 → 0 | 60 → 0 | 0 → 1 |
+
+Cold 60 first request: 245 → 67 Time, 486 → 11 FK5,
+183 → 5 SkyCoord; 1 source/1 apex transform instead of 61/60.
+On all four cold inputs, the candidate performs exactly one
+vector derivation and one observation projection, and
+subsequent requests use the immutable vector cache. A
+60-scan default warm example removes 180 Time, 480 FK5,
+180 SkyCoord constructions, 60 historical solar projections
+and 120 redundant FK5 transformations. No repeated LSR
+work merely relocated into another stage.
+
+[60 control profile](build/s5b/measurements/matched-profile-large-default-control-0.json),
+[60 candidate profile](build/s5b/measurements/matched-profile-large-default-candidate-0.json).
+Default mode, two-profile median wall/CPU ms:
+
+| Instrumented span | Control warm wall / CPU | Candidate warm wall / CPU |
+|---|---:|---:|
+| Source FK5 transformations (incl first public epoch) | 37.26 / 37.04 | 0.74 / 0.73 |
+| Solar apex transformation | 36.37 / 36.12 | 0 / 0 |
+| Historical LSR evaluation | 85.15 / 84.24 | 0 / 0 |
+| FK5 construction | 21.10 / 20.72 | 0.30 / 0.30 |
+| SkyCoord construction | 23.94 / 23.57 | 0.69 / 0.68 |
+| Time construction | 19.07 / 19.00 | 6.65 / 6.61 |
+| Observation-local projection | 0 / 0 | 0.17 / 0.17 |
+| Per-scan astronomical correction (inclusive LSR for S.4) | 271.56 / 267.48 | 176.95 / 174.82 |
+| Required observation metadata coordinate setup | 2.47 / 2.45 | 2.54 / 2.53 |
+
+Cold candidate solar derivation (fixed vector access includes
+lock, both explicit equinox constructions, transform and Cartesian
+capture) 1.63/1.62 ms; entire projection 1.79/1.78 ms
+(includes derivation), apex transform child ~0.89 ms.
+Warm fixed vector access a few microseconds.
+Counts and all wall/CPU spans (including exclusive of tracked
+children) are recorded per case/mode in profile JSON.
+Spans overlap: historical LSR includes apex and frame/time
+construction, scan astronomy includes historical LSR, observation
+metadata includes first source transform, projection includes
+cold fixed-vector initialization. Do not add overlapping spans
+or infer measured savings from their sums. Timers and
+classification instrumentation inflate stage costs; use the
+uninstrumented matched constructors for absolute latency.
+
+### Matched concurrent requests and worker lifecycle
+
+[Concurrent replay driver](build/s5b/scripts/concurrent.sh).
+Same archived control and candidate with frozen prepared
+offline read-only cache; four distinct physical P cores
+(logical CPU 0,2,4,6), one native numerical thread, sequential
+scans inside each request. Sequential, four request threads,
+four independently spawned processes, four independent
+fork workers, and supported single-threaded preloaded fork.
+Both memory modes, two eight-request same-RAW bursts and
+two twelve-request mixed bursts (four 30/40 RAW + eight FITS).
+Aggregate CPU seconds per burst and PSS at boundaries,
+sampled aggregate peak RSS (shared pages counted per process).
+No change to worker configuration in production.
+These are brief capacity pilots, not server latency SLOs;
+host/drift and scheduler variation matter. Each version
+verified its own exact payload fingerprint across workers
+and request order; control/candidate numerical equivalence
+separately established above.
+
+| Mode / workers | Same RAW req/s S.4 → B | Mixed req/s | Same/mixed aggregate CPU seconds S.4 → B | Mixed max RSS MiB | Mixed boundary PSS MiB |
+|---|---:|---:|---:|---:|---:|
+| default sequential | 2.57 → 4.26 | 4.00 → 6.54 | 3.11/3.00 → 1.87/1.84 | 223 → 206 | 144 → 149 |
+| default threads 4 | 5.25 → 6.42 | 7.88 → 9.93 | 2.49/2.45 → 2.17/2.15 | 396 → 396 | 255 → 267 |
+| default spawn 4 | 12.24 → 12.78 | 13.82 → 16.75 | 2.37/2.42 → 2.08/2.22 | 738 → 712 | 522 → 508 |
+| default fork 4 | 13.05 → 12.42 | 14.56 → 15.85 | 2.30/2.42 → 2.02/2.17 | 703 → 742 | 499 → 544 |
+| default preloaded 4 | 12.79 → 11.53 | 14.18 → 17.77 | 2.26/2.49 → 2.00/2.24 | 827 → 861 | 487 → 505 |
+| compact sequential | 3.85 → 4.39 | 5.98 → 6.74 | 2.06/1.99 → 1.82/1.78 | 175 → 169 | 132 → 132 |
+| compact threads 4 | 5.37 → 6.52 | 8.50 → 10.16 | 2.46/2.33 → 2.15/2.11 | 215 → 210 | 193 → 182 |
+| compact spawn 4 | 12.22 → 14.96 | 17.31 → 19.32 | 2.22/2.36 → 1.98/2.12 | 670 → 673 | 518 → 519 |
+| compact fork 4 | 12.15 → 12.76 | 16.35 → 19.75 | 2.26/2.33 → 1.98/2.11 | 664 → 664 | 501 → 490 |
+| compact preloaded 4 | 13.47 → 16.13 | 14.51 → 18.88 | 2.20/2.46 → 1.95/2.16 | 786 → 795 | 484 → 505 |
+
+[Default control](build/s5b/measurements/concurrent-default-control-matrix-4.json),
+[default candidate](build/s5b/measurements/concurrent-default-candidate-matrix-4.json),
+[compact control](build/s5b/measurements/concurrent-compact-control-matrix-4.json),
+[compact candidate](build/s5b/measurements/concurrent-compact-candidate-matrix-4.json).
+Throughput and CPU are medians of two waves; RSS maximum
+across waves; PSS median at sampled boundaries. CPU work
+fell in every measured same/mixed case. Client-visible
+throughput does not improve uniformly (default fork/preload
+same-RAW waves are a counterexample); data do not justify
+new server pool defaults. Some process memory samples
+higher/lower due to allocator/scheduling and shared pages.
+Compact mode retains its capacity advantage. Separate
+natural-GC lifecycle probes distinguish process resident
+history from live scientific objects; zero new global
+observation cache.
+
+Natural-GC lifecycle replay, both memory modes and both builds:
+60 requests (20 RAW20, 20 RAW30, 15 FITS, five expected
+malformed archive errors); 300 (100/100/75/25).
+Service wall is sum of measured request spans; CLI CPU
+is GNU time user+system seconds of the full benchmark
+process tree, including preparation, warmup baseline and
+diagnostics, not pure service CPU. Peak and final RSS MiB.
+
+| Mode / request count | Service wall seconds S.4 → B | CLI CPU seconds | Peak RSS MiB | Final post-discard RSS MiB | Max live tracked refs |
+|---|---:|---:|---:|---:|---:|
+| default 60 | 13.85 → 12.43 | 17.47 → 15.91 | 204.3 → 204.4 | 156.6 → 160.4 | 0 → 0 |
+| compact 60 | 13.49 → 11.98 | 17.04 → 15.50 | 180.3 → 176.6 | 152.3 → 152.9 | 0 → 0 |
+| default 300 | 67.18 → 60.53 | 70.69 → 63.63 | 204.4 → 204.1 | 201.5 → 201.2 | 0 → 0 |
+| compact 300 | 66.47 → 59.04 | 69.89 → 62.18 | 180.3 → 180.4 | 153.4 → 153.8 | 0 → 0 |
+
+[Default 300 control](build/s5b/measurements/concurrent-default-control-lifecycle-300.json),
+[candidate](build/s5b/measurements/concurrent-default-candidate-lifecycle-300.json);
+[compact 300 control](build/s5b/measurements/concurrent-compact-control-lifecycle-300.json),
+[candidate](build/s5b/measurements/concurrent-compact-candidate-lifecycle-300.json).
+All 55/275 successful requests match their respective
+role fingerprint exactly; all five/25 failed requests recover,
+every request boundary has three FDs, extraction/temp cleanup
+assertions pass, zero tracked scientific weakrefs before any
+diagnostic collection. No new persistent graph retention in
+the 60/300 request workloads. Final post-discard RSS not
+necessarily returned to startup due to allocator arenas:
+default 300 post-run diagnostic trim ~150.8/150.4 MiB.
+GC/trim diagnostics only after whole sequence, never during
+normal requests or production. The cold first-UTC cycle
+qualification above is separate: real delayed release in one
+automatic cold input, already present as a dependency cycle
+in S.4, eliminated by the existing explicit worker initializer.
+Do not claim that the optimization uniformly reduces peak RSS;
+its demonstrated benefits are computing fewer objects and
+lower CPU cost at essentially unchanged retained payload and
+stable measured long-lived behavior.
+
+### Complete preservation gate and integrity
+
+[Suite driver](build/s5b/scripts/verify.sh). All final suites
+run against final source (including preserving historical
+NumPy Float64 scalar type for lsrvel), with existing S.4/S.5A
+references and pinned historic SSDDR fixtures. Initial development
+test failures diagnosed and test-only assertions corrected:
+a spherical separation of independently constructed identical
+RA/Dec objects need not be exactly zero (compare actual RA/Dec
+directly); duplicate scan UTC timestamps cannot be used as unique
+keys for the variable-pointing argument probe (compare full
+occurrence multiset). No changed science tolerance.
+Preliminary measurements are labelled under
+build/s5b/pretype-pilot; final matched samples use the final
+NumPy Float64 result type. Final benchmark aborted/resumed
+at completed checkpoints for first-use ownership diagnosis
+without changing measured source. Original historical
+goldens remain read-only.
+
+| Verification | Final result |
+|---|---|
+| SALSA non-regression | [259 passed, 2 xfailed, 48 warnings, 86.12 s](build/s5b/after/current.log) |
+| Frozen historical and new LSR regression | [60 passed, 73 warnings, 36.99 s](build/s5b/after/regression.log) |
+| Historical arrays and native occurrences | [868 arrays, 852 exact; 16 tolerance-compliant LSR/Vdop; 16 exact native records](build/s5b/after/integrity.json) |
+| S.3 36,578 identical-input numerical values | [Byte-identical comparison report](build/s5b/after/s3.json) |
+| S.4 all 18 independent Astropy/direct Desktop cases | [Byte-identical comparison report](build/s5b/after/s4.json), 126 fresh tagged capture hashes exact |
+| SSDDR selected unit/integration incl actual archives and overlapping observations | [298 passed, 1 skipped, 12 deselected, 70 warnings](build/s5b/after/ssddr.log) |
+| RT4SV++ Online analysis/binary/viewer | [42 passed](build/s5b/after/online.log) |
+
+Combined SALSA **319 passed, two expected historical xfails**
+(RAW pairing metadata and shared JSON destination); +38
+new LSR regression cases. Existing optimized ACF warnings,
+no new science failures. PowerShell 7 unavailable for
+SSDDR Windows verification; 12 prior excluded GUI/async/model
+and older numerical-comparison workflows intentionally not
+claimed. No missing mandatory reference. Package/FITS-only
+imports, RAW-only lazy constant, automatic and explicit offline
+initialization/read-only cache, recovery, spawn and preload,
+threaded mode and compact behavior covered. Fresh direct
+tagged executable ran 18 cases into new ignored output;
+126 tables match pinned S.4 hashes, not a historical
+reference regeneration.
+
+[Final integrity](build/s5b/after/integrity.json),
+[reverification log](build/s5b/after/integrity-final.log):
+21 frozen input hashes, all 15 original RAW archives,
+12 historical NPZs, four decompressed astronomy snapshots,
+verified DE430, 55 tagged Desktop source files,
+S.2/S.3/S.4/S.5A artifacts (159/35/270/431),
+three S.5A fixture manifests and 10,781 individual FITS
+fixture hashes all match. No unavailable S.2–S.5A manifest
+artifacts. 124 other tracked files including pyproject.toml
+unchanged from entry; only scope-appropriate RAW source,
+tests and this documentation differ, plus new helper
+and reference/test files. Sibling worktrees remain clean.
+[Summary](build/s5b/summary.json) includes all min/median/max
+constructor wall and CPU, RSS/PSS/USS, stage counts and
+timings, concurrency/lifecycle and numerical summaries.
+[Manifest](build/s5b/manifest.json) hashes final source,
+dependency declaration, historical control and 543 audit
+artifacts. Preserve S.5A directory unchanged.
+
+### Remaining Astropy scope and S.5C prerequisites
+
+S.5B keeps Astropy mandatory: FITS UTC/MJD parsing, RAW
+UTC/JD/MJD/decimalyear, required source J2000→initial JNOW
+and Galactic metadata, one-time historical solar vector
+derivation and standalone Scan compatibility, explicit
+astronomy resource readiness/coverage/UTC scale handling,
+barycorrpy's Time, EarthLocation, FK5/ERFA/IERS and JPL
+ephemeris dependencies all remain. No dependency changes.
+S.3/S.4 pure NumPy analysis remains isolated.
+
+S.5C needs separate authorization and must retain each
+scan's own UTC two-part JD and actual nominal pointing,
+historical epoch/site and relativistic/gravitational/Shapiro
+terms, distinct UT1 merge and PINT interpolation/endpoint
+behavior, pinned DE430 checksum and explicit/automatic
+readiness. Validate any vectorized time/station/ephemeris
+intermediate against original per-scan correction; never
+constant-approximate or temporally interpolate barycentric
+velocities. Worker-local SPK ownership and explicit close/
+map/FD lifecycle under threads/spawn/single-threaded preload
+need evidence; no resident handle introduced here. The
+existing first-use Astropy traceback-cycle observation is
+an ownership consideration for future separately authorized
+astronomy lifecycle work, not permission to change it now.
+Retain the S.4 frozen references, S.5A and S.5B exact/tolerance
+comparisons, full RAW/SSDDR boundary and discrete branch
+checks, matched default/compact constructor and concurrent
+memory/CPU comparisons. No new global observation store
+or production worker setting.
+
+**Verdict: S.5B implemented and verified, with the documented
+transient automatic cold-start memory qualification; stop
+for maintainer review.** Invariant solar projection replaces
+per-scan transformations, required public coordinates and
+standalone semantics preserved, no branch differences on
+verified inputs, all scientific regression gates pass, no
+new persistent memory retention observed in matched 60/300
+sequences. Warm 60-scan absolute savings ~95–97 ms; compiled
+backend, barycentric batching, DE430 lifetime changes, FITS/
+spectral/GLS/export optimization, dependency removal and
+downstream migration remain outside scope. Recommended next
+decision is S.5C authorization only after acceptance of S.5B.
+No version bump, commit, push or release.

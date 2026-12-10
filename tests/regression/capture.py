@@ -39,7 +39,7 @@ def load_raw(manifest, case_name, mode, *, compact_memory=False):
     unpack = ScanSet._ScanSet__unpack_archive
     correct = getattr(Scan, method)
     window = Scan.hanning_smooth
-    rotate = Scan.doppset
+    rotate = Scan._Scan__correct_doppler_shift
     fourier = Scan.perform_fourier_transform
 
     def remember_extraction(scan_set, filename, directory):
@@ -76,7 +76,7 @@ def load_raw(manifest, case_name, mode, *, compact_memory=False):
         patch.object(ScanSet, "_ScanSet__unpack_archive", remember_extraction),
         patch.object(Scan, method, capture_acf),
         patch.object(Scan, "hanning_smooth", capture_window),
-        patch.object(Scan, "doppset", capture_rotation),
+        patch.object(Scan, "_Scan__correct_doppler_shift", capture_rotation),
         patch.object(Scan, "perform_fourier_transform", capture_selected_fft),
     ):
         observation = ScanSet(str(archive), on_off=case["on_off"], compact_memory=compact_memory, **kwargs)

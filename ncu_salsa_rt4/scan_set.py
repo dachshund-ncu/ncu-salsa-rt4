@@ -17,6 +17,7 @@ from astropy.time import Time
 
 from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_archive
 from .scan import Scan, ScanLoadError
+from ._solar_lsr import _project_solar_lsr
 from .scan_merged import MergedScan
 from .astronomy import configured_astronomy
 from .scientific_contracts import RawMode, RawReductionProvenance
@@ -155,15 +156,16 @@ class ScanSet:
         debug,
         i,
     ):
-        # Calculate source position for this scan's epoch.
-        frame_now = FK5(
-            equinox=Time(f"J{scan.decimalyear}", format="jyear_str")
-        )
-
-        source_JNOW = source_J2000.transform_to(frame_now)
-
-        source_JNOW_RA = source_JNOW.ra.degree
-        source_JNOW_DEC = source_JNOW.dec.degree
+        # Normal observation processing supplies the invariant scalar in the
+        # historical source argument slot. A direct private caller supplying
+        # a SkyCoord still takes the historical per-scan path.
+        if isinstance(source_J2000, SkyCoord):
+            frame_now = FK5(
+                equinox=Time(f"J{scan.decimalyear}", format="jyear_str")
+            )
+            source_JNOW = source_J2000.transform_to(frame_now)
+        else:
+            source_JNOW = None
 
         # Signal processing
         if self.use_optimized_methods:
@@ -179,13 +181,15 @@ class ScanSet:
 
         scan.hanning_smooth()
 
-        scan.doppset(
-            source_JNOW_RA,
-            source_JNOW_DEC,
-            latitude_deg,
-            longitude_deg,
-            height_m_asl,
-        )
+        if source_JNOW is None:
+            scan._doppset_with_lsr(
+                source_J2000, latitude_deg, longitude_deg, height_m_asl,
+            )
+        else:
+            scan.doppset(
+                source_JNOW.ra.degree, source_JNOW.dec.degree,
+                latitude_deg, longitude_deg, height_m_asl,
+            )
 
         if debug:
             print(
@@ -207,13 +211,14 @@ class ScanSet:
 
     def proceed_scans(self):
         no_of_scans = len(self.scans)
+        lsr_velocity = _project_solar_lsr(self.source_J2000)
 
         with ThreadPoolExecutor() as executor:
             results = list(
                 executor.map(
                     self._process_single_scan,
                     self.scans,
-                    [self.source_J2000] * no_of_scans,
+                    [lsr_velocity] * no_of_scans,
                     [self.latitude_deg] * no_of_scans,
                     [self.longitude_deg] * no_of_scans,
                     [self.height_m_asl] * no_of_scans,
@@ -225,10 +230,11 @@ class ScanSet:
         return results
 
     def proceed_scans_sequential(self):
+        lsr_velocity = _project_solar_lsr(self.source_J2000)
         for i, scan in enumerate(self.scans):
             self.scans[i] = self._process_single_scan(
                 scan,
-                self.source_J2000,
+                lsr_velocity,
                 self.latitude_deg,
                 self.longitude_deg,
                 self.height_m_asl,

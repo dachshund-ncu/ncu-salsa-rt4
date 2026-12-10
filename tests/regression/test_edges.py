@@ -15,7 +15,10 @@ def test_fk5_equinoxes_bypass_astropy_format_detection(manifest, monkeypatch):
     from astropy.time import Time
 
     from ncu_salsa_rt4 import ScanSet
+    from ncu_salsa_rt4 import _solar_lsr
 
+    # Count the first-use fixed vector independently of test execution order.
+    monkeypatch.setattr(_solar_lsr, "_solar_velocity", None)
     original_init = Time.__init__
     epochs = Counter()
 
@@ -27,14 +30,16 @@ def test_fk5_equinoxes_bypass_astropy_format_detection(manifest, monkeypatch):
     monkeypatch.setattr(Time, "__init__", record_epoch)
     archive = input_path(manifest["raw_cases"]["astronomy"]["archive"])
     observation = ScanSet(str(archive), use_optimized_methods=False)
+    first_epoch = (f"J{observation.scans[0].decimalyear}", "jyear_str", "tt")
     expected = Counter({
-        ("J2000", "jyear_str", "tt"): 1,
-        ("B1900", "byear_str", "tt"): observation.noOfScans,
+        ("J2000", "jyear_str", "tt"): 2,  # source and fixed solar destination
+        ("B1900", "byear_str", "tt"): 1,
+        first_epoch: 1,                 # public observation coordinates
     })
-    expected[f"J{observation.scans[0].decimalyear}", "jyear_str", "tt"] += 1
-    for scan in observation.scans:
-        expected[f"J{scan.decimalyear}", "jyear_str", "tt"] += 2
     assert epochs == expected
+    epochs.clear()
+    ScanSet(str(archive), use_optimized_methods=False)
+    assert epochs == Counter({("J2000", "jyear_str", "tt"): 1, first_epoch: 1})
 
 
 def test_barycentric_correction_receives_a_one_element_utc_time(monkeypatch):

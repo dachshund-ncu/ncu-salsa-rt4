@@ -57,6 +57,8 @@ assert not {
     "ncu_salsa_rt4.fits_spectrum", "ncu_salsa_rt4.fits_cube", "fitsio",
     "pandas", "werkzeug", "barycorrpy",
 } & sys.modules.keys()
+from ncu_salsa_rt4 import _solar_lsr
+assert _solar_lsr._solar_velocity is None
 """, top_level_first)
 
 
@@ -84,7 +86,7 @@ cube = FitsCube(sys.argv[3], fits_files=[sys.argv[2]])
 assert spectrum.i_tab.size == 2048 and cube.get2_ddata_array().shape == (2048, 1)
 assert not {
     "ncu_salsa_rt4.scan", "ncu_salsa_rt4.scan_set", "ncu_salsa_rt4.scan_merged",
-    "ncu_salsa_rt4._raw_archive", "mpmath", "barycorrpy",
+    "ncu_salsa_rt4._raw_archive", "ncu_salsa_rt4._solar_lsr", "mpmath", "barycorrpy",
 } & sys.modules.keys()
 assert not any(item.is_file() for item in Path(sys.argv[3]).rglob("*"))
 """, top_level_first, FIXTURES / "fits_files/cepa_58341422_AVR.fits", tmp_path,
