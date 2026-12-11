@@ -18,6 +18,7 @@ from astropy.time import Time
 from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_archive
 from .scan import Scan, ScanLoadError
 from ._solar_lsr import _project_solar_lsr
+from ._barycentric import _observation_barycentric
 from .scan_merged import MergedScan
 from .astronomy import configured_astronomy
 from .scientific_contracts import RawMode, RawReductionProvenance
@@ -157,7 +158,8 @@ class ScanSet:
         i,
     ):
         # Normal observation processing supplies the invariant scalar in the
-        # historical source argument slot. A direct private caller supplying
+        # historical source argument slot, together with the occurrence velocity.
+        # A direct private caller supplying
         # a SkyCoord still takes the historical per-scan path.
         if isinstance(source_J2000, SkyCoord):
             frame_now = FK5(
@@ -182,8 +184,13 @@ class ScanSet:
         scan.hanning_smooth()
 
         if source_JNOW is None:
+            if isinstance(source_J2000, tuple):
+                lsr_velocity, barycentric_velocity = source_J2000
+            else:
+                lsr_velocity, barycentric_velocity = source_J2000, None
             scan._doppset_with_lsr(
-                source_J2000, latitude_deg, longitude_deg, height_m_asl,
+                lsr_velocity, latitude_deg, longitude_deg, height_m_asl,
+                barycentric_velocity=barycentric_velocity,
             )
         else:
             scan.doppset(
@@ -212,13 +219,16 @@ class ScanSet:
     def proceed_scans(self):
         no_of_scans = len(self.scans)
         lsr_velocity = _project_solar_lsr(self.source_J2000)
+        barycentric = _observation_barycentric(
+            self.scans, self.latitude_deg, self.longitude_deg, self.height_m_asl,
+        )
 
         with ThreadPoolExecutor() as executor:
             results = list(
                 executor.map(
                     self._process_single_scan,
                     self.scans,
-                    [lsr_velocity] * no_of_scans,
+                    zip([lsr_velocity] * no_of_scans, barycentric, strict=True),
                     [self.latitude_deg] * no_of_scans,
                     [self.longitude_deg] * no_of_scans,
                     [self.height_m_asl] * no_of_scans,
@@ -231,10 +241,13 @@ class ScanSet:
 
     def proceed_scans_sequential(self):
         lsr_velocity = _project_solar_lsr(self.source_J2000)
+        barycentric = _observation_barycentric(
+            self.scans, self.latitude_deg, self.longitude_deg, self.height_m_asl,
+        )
         for i, scan in enumerate(self.scans):
             self.scans[i] = self._process_single_scan(
                 scan,
-                lsr_velocity,
+                (lsr_velocity, barycentric[i]),
                 self.latitude_deg,
                 self.longitude_deg,
                 self.height_m_asl,

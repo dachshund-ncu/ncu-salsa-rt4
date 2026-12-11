@@ -78,7 +78,7 @@ def test_historical_archive_lsr(archive):
 @pytest.mark.usefixtures("astronomy")
 def test_first_pointing_and_own_barycentric_arguments(monkeypatch, manifest, threaded):
     import barycorrpy
-    from ncu_salsa_rt4 import scan_set
+    from ncu_salsa_rt4 import scan_set, _barycentric
 
     init = Scan.__init__
     seen = []
@@ -103,12 +103,23 @@ def test_first_pointing_and_own_barycentric_arguments(monkeypatch, manifest, thr
         calls.append(key)
         return np.array([1000.0 + kwargs["ra"]]), [], 0
 
+    def batch(time, ra, dec, location, diagnostics):
+        assert time.scale == "utc"
+        assert location.lat.degree == pytest.approx(53.09546)
+        assert location.lon.degree == pytest.approx(18.56406)
+        assert location.height.value == pytest.approx(133.61)
+        for key in zip(time.jd1, time.jd2, ra, dec, strict=True):
+            assert key in seen
+            calls.append(key)
+        return (1000.0 + ra) / 1000.
+
     def counted(src):
         projections.append(src)
         return project(src)
 
     monkeypatch.setattr(Scan, "__init__", vary)
     monkeypatch.setattr(barycorrpy, "get_BC_vel", bary)
+    monkeypatch.setattr(_barycentric, "_batch", batch)
     monkeypatch.setattr(scan_set, "_project_solar_lsr", counted)
     obs = ScanSet(str(input_path(manifest["raw_cases"]["astronomy"]["archive"])),
                   compact_memory=True, use_multithreaded_utils=threaded)

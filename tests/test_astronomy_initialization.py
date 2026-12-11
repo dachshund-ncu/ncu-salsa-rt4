@@ -180,3 +180,83 @@ if pid == 0:
     os._exit(0)
 assert os.waitpid(pid, 0) == (pid, 0)
 """)
+
+
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="POSIX preload")
+def test_resident_de430_fork_close_and_concurrent_requests(prepared):
+    run_prepared(prepared, OFFLINE + """
+from concurrent.futures import ThreadPoolExecutor
+import os
+from astropy.coordinates import solar_system_ephemeris
+from ncu_salsa_rt4 import ScanSet, initialize_astronomy
+from ncu_salsa_rt4.astronomy import close_astronomy_kernel
+from benchmarks.workloads import fingerprint
+from ncu_salsa_rt4._de430 import _owner
+
+report = initialize_astronomy(iers_a=root / "IERS_A", iers_b=root / "IERS_B",
+                 leap_seconds=root / "leap_seconds", ut1_iers_b=root / "IERS_B_bundled")
+def counts():
+    return len(list(Path("/proc/self/fd").iterdir())), sum(
+        str(report.de430) in line for line in Path("/proc/self/maps").read_text().splitlines())
+
+baseline = counts()
+def load():
+    return fingerprint(ScanSet(archive, compact_memory=True))
+expected = load()
+active = counts()
+assert active[0] == baseline[0] + 2 and active[1] == baseline[1] + 1, (baseline, active)
+assert _owner._kernel is not None
+with ThreadPoolExecutor(max_workers=4) as executor:
+    assert list(executor.map(lambda _: load(), range(8))) == [expected] * 8
+assert counts() == active
+assert solar_system_ephemeris._kernel is None
+# A retained coverage exception must not keep a coefficient mapping alive
+# after closure or cause inheritance through an otherwise safe fork.
+from astropy.time import Time
+from jplephem.exceptions import OutOfRangeError
+try:
+    _owner.states(report.de430, Time([1.], format="jd", scale="tdb"))
+except OutOfRangeError as exc:
+    held_error = exc
+else:
+    raise AssertionError("Out-of-coverage DE430 evaluation succeeded")
+assert held_error.__traceback__ is not None
+close_astronomy_kernel()
+assert counts() == baseline
+assert load() == expected and counts() == active
+# A master that has already used a kernel must close it before forking.
+pid = os.fork()
+if pid == 0:
+    try:
+        assert _owner._kernel is None
+        assert counts() == baseline
+        assert load() == expected
+        assert counts() == active
+        close_astronomy_kernel()
+        assert counts() == baseline
+    except BaseException:
+        import traceback
+        traceback.print_exc()
+        os._exit(1)
+    os._exit(0)
+assert os.waitpid(pid, 0)[1] == 0
+assert _owner._kernel is None and counts() == baseline
+assert load() == expected and counts() == active
+close_astronomy_kernel()
+close_astronomy_kernel()
+assert counts() == baseline
+assert load() == expected
+close_astronomy_kernel()
+assert counts() == baseline
+""")
+
+
+def test_automatic_raw_does_not_keep_resident_kernel(prepared):
+    run_prepared(prepared, OFFLINE + """
+from ncu_salsa_rt4 import ScanSet
+from ncu_salsa_rt4.astronomy import close_astronomy_kernel
+assert ScanSet(archive, compact_memory=True).noOfScans == 20
+assert "ncu_salsa_rt4._de430" not in sys.modules
+close_astronomy_kernel()
+assert "ncu_salsa_rt4._de430" not in sys.modules
+""")

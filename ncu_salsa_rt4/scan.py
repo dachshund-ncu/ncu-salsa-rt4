@@ -511,11 +511,13 @@ class Scan:
             lsr_velocity: float,
             observatory_lattitude: float,
             observatory_longitude: float,
-            observatory_height_m_asl: float) -> None:
+            observatory_height_m_asl: float,
+            *, barycentric_velocity: float | None = None) -> None:
         """Observation-local reduction with a previously projected LSR scalar."""
         self.__calculate_velocities(
             None, None, observatory_lattitude, observatory_longitude,
             observatory_height_m_asl, lsr_velocity=lsr_velocity,
+            barycentric_velocity=barycentric_velocity,
         )
         self.__match_rest_frequencies()
         self.__correct_doppler_shift()
@@ -528,24 +530,28 @@ class Scan:
             observatory_longitude: float,
             observatory_height_m_asl: float,
             *,
-            lsr_velocity: float | None = None) -> None:
-        # Keep barycorrpy's astronomy setup on the raw reduction path.
-        import barycorrpy
-        from .astronomy import _ephemeris_options
+            lsr_velocity: float | None = None,
+            barycentric_velocity: float | None = None) -> None:
+        if barycentric_velocity is None:
+            # Keep barycorrpy's astronomy setup on the raw reduction path.
+            import barycorrpy
+            from .astronomy import _ephemeris_options
 
-        # -- barycentric velocity of the observatory (variable with time) --
-        # NOTE: we use nominal coordinates here, because barycorrpy performs precession on its own
-        # A one-element Time array skips barycorrpy's scalar format-detection path.
-        bar = barycorrpy.get_BC_vel(
-            self.time_of_observation.reshape(1),
-            ra=self.RA * 15,
-            dec=self.DEC,
-            lat=observatory_lattitude,
-            longi=observatory_longitude,
-            alt=observatory_height_m_asl,
-            epoch=2000,
-            **_ephemeris_options())
-        self.baryvel = bar[0][0] / 1000.0
+            # -- barycentric velocity of the observatory (variable with time) --
+            # NOTE: we use nominal coordinates here, because barycorrpy performs precession on its own
+            # A one-element Time array skips barycorrpy's scalar format-detection path.
+            bar = barycorrpy.get_BC_vel(
+                self.time_of_observation.reshape(1),
+                ra=self.RA * 15,
+                dec=self.DEC,
+                lat=observatory_lattitude,
+                longi=observatory_longitude,
+                alt=observatory_height_m_asl,
+                epoch=2000,
+                **_ephemeris_options())
+            self.baryvel = bar[0][0] / 1000.0
+        else:
+            self.baryvel = barycentric_velocity
         # -- velocity in the local standard of the rest - projected into the observation direction --
         # (depedent only on the observation direction)
         self.lsrvel = (

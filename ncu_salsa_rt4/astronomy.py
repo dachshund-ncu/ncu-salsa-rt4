@@ -212,3 +212,20 @@ def _ephemeris_options():
 def configured_astronomy() -> AstronomyDiagnostics | None:
     """Report explicit initialization only; do not inspect or open resources."""
     return _diagnostics
+
+
+def close_astronomy_kernel() -> None:
+    """Release the worker's resident DE430 handle without changing readiness.
+
+    Safe between requests (or while other callers evaluate, serialized by
+    the owner). Later explicitly initialized RAW loads reopen lazily.
+    The automatic and FITS paths do not acquire a resident kernel.
+    """
+    from sys import modules
+
+    if "ncu_salsa_rt4._de430" in modules:
+        # Import locking also covers a concurrent first import. Do not load
+        # the resource module in a worker that has never used a resident SPK.
+        from ._de430 import close_kernel
+
+        close_kernel()
