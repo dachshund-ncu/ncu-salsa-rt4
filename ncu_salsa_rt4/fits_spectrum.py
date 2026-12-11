@@ -94,6 +94,10 @@ class FitsSpectrum:
                 hdu = stack.enter_context(fits.FITS(filename))[1]
             except (OSError, IndexError, ValueError) as exc:
                 raise self._load_error("HDU 1", f"could not open the spectrum extension ({exc})") from exc
+            context = getattr(self, "_native_load", None)
+            guard = getattr(context, "admit_hdu", None)
+            if guard is not None:
+                guard(hdu)
             self.read_data_from_header(hdu)
 
     def _header_value(self, header, key, kinds):

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         AmplitudeUnitDiagnostics as AmplitudeUnitDiagnostics, PolarizationRms as PolarizationRms,
         NativeVelocityAxis as NativeVelocityAxis, NativeSpectrum as NativeSpectrum,
     )
+    from ._process_fits import FitsIngestionPool as FitsIngestionPool
     from .dataset import SpectralDataset as SpectralDataset, ExcludedObservation as ExcludedObservation
     from .scientific_contracts import (
         Evidence as Evidence,
@@ -87,6 +88,7 @@ _EXPORTS = {
     "NativeVelocityAxis": "observation",
     "NativeSpectrum": "observation",
     "SpectralDataset": "dataset",
+    "FitsIngestionPool": "_process_fits",
     "ExcludedObservation": "dataset",
 }
 _SUBMODULES = ("scan", "scan_set", "scan_merged", "fits_spectrum", "fits_cube",

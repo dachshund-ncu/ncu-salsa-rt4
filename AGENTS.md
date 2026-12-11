@@ -6710,3 +6710,594 @@ guarded timestamp reuse, retain eager immutable numerical storage
 and scalar fallback. Lazy Stokes and file-backed representations
 not adopted. No S.5E, dependency removal, scientific convention
 change, sibling modification, version bump, commit, push or release.
+
+
+## Phase S.5D.1 — True multicore FITS ingestion
+
+**Authorization and scope (2026-12-11).** S.5D accepted; this is the
+separately authorized insertion before S.5E. Immediate scientific and
+performance control is S.5D commit
+`5aff7465e6a7ed36b0bfbb960ea907548872ea77`.
+No reconstruction, FITS decoding/arithmetic, coordinate, velocity,
+polarization, mask, RMS, units, dtype, science reference or astronomy
+resource convention has been changed. SALSA stays Python/NumPy/existing
+dependencies, version 0.2.0. No S.5E, prepared archive format, persistent
+mmap-backed dataset, lazy Stokes or automatic global worker/admission
+policy.
+
+[Exact archived control](build/s5d1/control),
+[environment and verified prior hashes](build/s5d1/before/preflight.json),
+[all numerical tables, ranges and accounting](build/s5d1/tables.md),
+[machine-readable summaries](build/s5d1/summary.json),
+[raw measurements](build/s5d1/measurements),
+[reproducible audit drivers](build/s5d1/scripts),
+[artifact manifest](build/s5d1/manifest.json).
+The audit-only A/B/C transport and faults are separate from the
+promoted code. All old artifact and reference files were read-only.
+
+### Matched controls and scope of measurement
+
+Fedora/Linux x86-64, Intel i7-13650HX (14 physical / 20 logical cores),
+CPython 3.11.18, NumPy 2.4.2, Astropy 7.2.0, fitsio 1.4.2,
+pandas 3.0.5, PyERFA 2.0.1.5; full dependency RECORD identities in
+preflight/integrity. Matched affinity uses eight distinct physical
+cores `0,2,4,6,8,10,12,13` (not all logical CPUs), one native numerical
+thread per process (OpenBLAS, OMP, MKL, BLIS, NumExpr, vecLib).
+Actual worker CPU and wall measured across publication, not just
+decoder timing. Parent process CPU + live-worker /proc user/system
+tick deltas (10 ms tick granularity); host per-core busy counters
+include unrelated processes. Peak cohort RSS (shared pages counted
+repeatedly), PSS (proportional) and USS (private) are sampled
+approximately 50 ms RSS / 200 ms PSS/USS, plus boundary samples;
+they are observed sampled peaks, not exact simultaneous OS HWM.
+Published graph is a reachable-object/immutable-byte size estimate,
+not process RSS. The measurement span includes admission, actual
+CFITSIO decode, snapshots, transfers, parent canonicalization,
+sorting, publication and transactional shard cleanup; input page
+preparation and post-load exact graph/digest traversal are outside it.
+Startup-inclusive values add measured pool setup and shutdown for a
+one-load lifetime; parent imports separately measured. Worker imports
+are in setup. Fresh repeated controls and candidate order alternate
+in five independent matched repetitions for the 10k shared, 10k
+distinct and 3.6k mixed32 representative configurations; screening
+1k/worker-count comparisons have 2–3 repeats, chunk sweeps and wider
+matrix cases 1–2, documented in the tables. Warm reusable pool runs
+also include three successive 10k datasets. Small case timings are
+sensitive to startup, CPU ticks and host scheduling; no p95/p99
+deployment claim. S.5D historical 11.07s/10.79s are not today's
+controls (S.5D previously used a different affinity/timing run).
+
+Real 128/512 = repeats of 13 historical Cep A AVR FITS observations;
+Desktop 128/512 = distinct externally prepared FITS metadata and
+spectra, not additional real Cep A epochs; shared32 = 13 physical
+2,048-channel Float32 templates; mixed32/mixed64 = 128 varying
+length/metadata templates; distinct32 = up to 10,000 distinct
+physical files copied from the shared32 templates, not 10,000
+independent astronomical observations. No deduplication. Old S.5A
+fixtures are unchanged. Warm page inputs pre-read; advisory evict
+uses POSIX_FADV_DONTNEED only, not a guaranteed cold cache. The
+unchanged 65k stress admission guard was evaluated (available
+16.91 GiB; system swap occupied 50.32 MiB; no finite cgroup
+memory.max in the recorded hierarchy). **Omitted** because zero
+active swap is required, despite available memory exceeding 12 GiB.
+No swap clearing, relaxed guard or extrapolated 65k result.
+[Stress preflight](build/s5d1/measurements/stress-preflight.json).
+
+### Architecture candidates and selected implementation
+
+All three audit candidates execute `FitsSpectrum._for_native` and
+`_to_record` in explicitly spawned workers using the real S.5D
+decoder. Input occurrence IDs/ordinals are assigned in the parent;
+ordered bounded in-flight batches permit out-of-order worker
+completion but parent admission is original order. S.5D stable MJD
+sort and publication remain authoritative.
+
+* **A (IPC)** pickles already immutable native records. Worker
+  numerical bytes, serialized payload and outer executor queue
+  representation overlap; parent result/unpickle temporarily copies
+  data again. Explicit payload serialize/unserialize and observed
+  result-ready-to-arrival intervals measured, not pure OS pipe
+  latency. Simpler transport, but expensive for heterogeneous rows.
+* **B (shared memory)** parent-owned per-slot segment, 8-byte
+  alignment, compact typed metadata and exact dtype/endian offset
+  descriptors, shared exact axis within chunk; final immutable
+  bytes copied in parent. No rectangular heterogeneous matrix and
+  no mutable shared data in a published dataset. Parent owns name
+  before submit; workers close mappings, parent closes/unlinks
+  incrementally, also after drain/cancel/broken pool. Tested
+  resource_tracker cleanup, but no robust speed/memory advantage
+  over file shards justifying additional shared-memory ownership.
+* **C (temporary numerical shards, selected)** parent owns private
+  transaction directory and one unique path per bounded slot;
+  worker guarded authoritative decode, sequential aligned writes,
+  independent compact serialized metadata/row descriptors; parent
+  validates count, identity, capacity, alignment, exact sequential
+  nonoverlap (repeated exact axis descriptors may alias), size/dtype,
+  reads directly into immutable bytes, merges and unlinks each shard.
+  No persistent file-backed or mmap-backed scientific data.
+  OS tmp is tmpfs here; staged pages are charged, not treated as free.
+  Scratch directory is configurable.
+
+Production C hardens the prototype with a separate incremental
+descriptor admission limit (one quarter of chunk_bytes); exact
+metadata memoization only when both metadata and its card sequence
+were actually admitted in the bounded parent pool. It retains
+S.5D's 4 MiB estimated / 16,384-entry exact pool policy; no sharing
+by numeric equality or approximate axis equality. Parent merges in
+input order, including after admission exhaustion; worker-local
+exact pools are discarded at each chunk. Normal ordinary FITS
+transport admission checks regular uncompressed local .fits path,
+stable file signature, HDU 1 metadata bounds and two fixed-length
+real scalar columns before the existing table decoder reads data.
+Oversized/unsupported table/header layouts use the old serial path,
+not new scientific invalidity. For admitted work the conservative
+per-row numerical upper check is 40 bytes/channel + alignment;
+actual numerical count includes repeated axes conservatively.
+One decoded row of bounded ordinary table/header scratch may
+overlap the chunk before a prefix retry; metadata objects and
+Python/CFITSIO allocator overhead are not exact byte-budget/RSS
+equivalents. Local contexts reuse pools/timestamps within a chunk;
+no reuse of mutable scientific row arrays or persisted worker
+science caches.
+
+Default chunk count 128, max 256; default numerical bound 16 MiB
+per in-flight slot, independent descriptor bytes 4 MiB per slot
+plus bounded executor envelope. At most the caller's worker count
+in tasks pending; incremental admission and release; a large
+heterogeneous chunk returns an ordered prefix and retries remaining
+indices (not a truncated dataset). No hidden whole-dataset future
+or shared-buffer allocation. Four workers: at most 64 MiB logical
+shard bound + 16 MiB inner descriptor bound, plus worker
+baseline, one-record scratch, final graph and old dataset if
+replacement. This is a transport bound, not a universal input
+resource limit or hard resident-memory ceiling.
+
+### Decision table — 10,000 shared32 observations
+
+Seconds, MiB; complete load after workers are ready. Prototype
+control/5-repetition results followed by actual hardened public
+mode against a new five-repetition S.5D control. Single extra
+10k thread/IPC/SHM-8 measurements are explicitly not medians of
+five. Graph column includes eager rows, axis and Python metadata;
+inner IPC payload is not all wire bytes. Every scientific status
+below means actual typed values, axes, rows/RMS/order validated on
+these fixtures, not independent physical validation.
+
+| Strategy | Workers | Wall s | Aggregate CPU s | Effective cores | Peak aggregate PSS MiB | Final graph MiB | Inner IPC MiB | Scientific status | Decision |
+|---|---:|---:|---:|---:|---:|---:|---:|---|---|
+| S.5D serial (5 runs) | 1 | 5.72 | 5.62 | 0.98 | 467.3 | 325.7 | 0.00 | exact | control/default retained |
+| S.5D thread (1 run) | 2 | 7.41 | 7.95 | 1.07 | 406.7 | 325.7 | 0.00 | exact | compatibility only |
+| S.5D thread (1 run) | 4 | 17.32 | 19.04 | 1.10 | 406.8 | 325.7 | 0.00 | exact | compatibility only |
+| S.5D thread (1 run) | 8 | 18.66 | 20.68 | 1.11 | 408.5 | 325.7 | 0.00 | exact | compatibility only |
+| A ordinary IPC (1 run) | 4 | 1.93 | 6.90 | 3.58 | 676.7 | 325.8 | 318.28 | exact | audit only |
+| B shared memory (5 runs) | 4 | 2.19 | 7.21 | 3.49 | 662.5 | 323.5 | 3.02 | exact | audit only |
+| B shared memory (1 run) | 8 | 1.10 | 6.94 | 6.30 | 910.1 | 323.5 | 3.02 | exact | audit only |
+| C shard prototype (5 runs) | 2 | 3.79 | 7.26 | 1.91 | 541.1 | 323.5 | 3.02 | exact | hardened below |
+| C shard prototype (5 runs) | 4 | 1.98 | 7.15 | 3.61 | 662.8 | 323.5 | 3.02 | exact | hardened below |
+| C shard prototype (5 runs) | 8 | 1.42 | 8.10 | 5.85 | 910.9 | 323.5 | 3.02 | exact | not memory-first default |
+| Fresh S.5D serial (5 runs) | 1 | 5.35 | 5.34 | 1.00 | 481.5 | 325.7 | 0.00 | exact | default retained |
+| C public pool (5 runs) | 2 | 3.47 | 6.82 | 1.97 | 544.3 | 323.5 | 5.02 | exact | accepted opt-in |
+| C public pool (5 runs) | 4 | 1.90 | 7.16 | 3.76 | 675.3 | 323.5 | 5.02 | exact | accepted opt-in |
+
+Actual public 2-worker shared32 median 3.47s (3.39–3.48), 3.82s
+including pool lifetime, versus serial 5.35s (5.29–5.58):
+**1.88s saved**, +62.8 MiB peak PSS, +1.48 CPU-s.
+Four workers 1.90s (1.86–1.92), 2.30s pool-inclusive:
+**3.45s saved / 2.82×**, +193.8 MiB PSS, +1.82 CPU-s.
+Individual worker CPU utilization 83–88% of one core across the
+five representative loads, plus parent merge. Host busy fractions
+(0,2,4,6,8,10,12,13) were 46,72,78,81,33,68,17,14%; not all
+host CPU time attributable to SALSA; the measured process-tree
+CPU/wall ratio, not a count of workers, establishes multicore
+execution. Median setup/shutdown 0.28/0.07s (2) and 0.30/0.09s
+(4); process lifetime aggregate CPU medians (worker CPU reaped
+plus measured parent setup/load/shutdown) 7.53 / 8.68s versus
+5.34s serial, excluding caller import and post-load audit graph
+walk. Worker baseline ~60–65 MiB PSS each. 4-worker median peak
+RSS/PSS/USS 796/675/656 MiB versus serial 493/482/476; median
+sampled peak allocated tmpfs pages ~15 MiB (2 workers ~7.7).
+Budget conservatively PSS plus staging (690 MiB measured separate
+peak sum, up to 64 MiB numerical staging reservation); PSS does
+not include un-mapped tmpfs/page-cache/kernel charges. Cumulative
+313.7 MiB staged is not a simultaneous memory reservation.
+Peak published graph ~324 MiB, eager numeric bytes essentially
+unchanged at ~312.5 MiB. Small graph differences reflect Python
+dtype/metadata identity, not numerical changes.
+
+### Broader matched matrix and absolute budgets
+
+End-to-end warm seconds, compact view; all memory/CPU/IPC/worker
+counts and exact ranges in [tables](build/s5d1/tables.md).
+Most wider cases are one run (screening only); 1k controls and
+three representative finals repeated as specified. Public
+4-worker values from actual hardened implementation.
+
+| Workload | N | S.5D serial | Thread 4 | A IPC 4 | B SHM 4 | C shard 4 pilot | C public 4 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| real | 128 | 0.07 | 0.13 | 0.10 | 0.08 | 0.09 | 0.06 |
+| real | 512 | 0.27 | 0.44 | 0.14 | 0.11 | 0.11 | 0.16 |
+| desktop | 128 | 0.10 | 0.14 | 0.17 | 0.15 | 0.15 | — |
+| desktop | 512 | 0.45 | 0.58 | 0.28 | 0.21 | 0.21 | 0.21 |
+| shared32 | 1000 | 0.54 | 0.87 | 0.24 | 0.21 | 0.21 | 0.23 |
+| shared32 | 3600 | 2.26 | 3.60 | 1.10 | 1.00 | 1.06 | 0.69 |
+| shared32 | 10000 | 5.72 | 17.32 | 1.93 | 2.19 | 1.98 | 1.90 |
+| mixed32 | 1000 | 0.66 | 1.12 | 0.54 | 0.38 | 0.34 | — |
+| mixed32 | 3600 | 2.26 | 5.13 | 1.98 | 1.27 | 1.16 | 1.31 |
+| mixed32 | 10000 | 6.58 | 12.63 | 4.83 | 3.48 | 3.32 | 3.64 |
+| mixed64 | 128 | 0.12 | 0.18 | 0.11 | 0.07 | 0.07 | 0.09 |
+| mixed64 | 1000 | 0.70 | 1.25 | 0.72 | 0.43 | 0.37 | 0.46 |
+| distinct32 | 1000 | 0.54 | 0.92 | 0.23 | 0.19 | 0.19 | 0.22 |
+| distinct32 | 10000 | 6.30 | 18.04 | 2.08 | 1.83 | 1.80 | 1.90 |
+
+Actual hardened distinct 10k: serial 5.37s, public 2/4 workers
+3.48/1.90s (3.86/2.29s pool-inclusive), 551/682 MiB PSS versus
+477, CPU 6.87/7.10 versus 5.37s. Thus both homogeneous workloads
+reach the ~5s acceptable budget, four workers reach ~2s warm
+(target; not a hard guarantee). Public mixed32 3.6k: serial
+2.27s / 563 MiB PSS, 2 workers 2.36s / 691 MiB (reject for this
+workload), 4 workers 1.31s / 823 MiB, CPU 4.65s vs 2.27s.
+Public mixed32 10k 3.64s one-run / 1,653 MiB PSS; not a memory
+saving. Advisory-evicted distinct 10k one-run 6.80s serial vs
+2.41s public4 (2.81s pool-inclusive), actual aggregate CPU
+5.91/7.86s; not guaranteed physical disk cold. Transactional
+10k shared replacement old dataset held: 5.34 vs 1.91s,
+849 vs 1,062 MiB sampled PSS; 3.6k mixed replacement 2.26 vs
+1.30s, 1,044 vs 1,307 MiB. Old graphs remain immutable and
+referenced during measurement, not evicted to manufacture savings.
+
+Chunk sweep 1/8/32/64/128/256, all A/B/C at four workers and 1k
+shared/mixed, capacity 16 MiB: tiny tasks amplify scheduling,
+large heterogeneous chunks cause byte-prefix retries/head-of-line
+delay. 128 homogeneous and 32 mixed tested for final representative
+configuration, not automatic chunk policy. See per-task
+`numeric_guard_bytes`, actual staging and retry counts in raw JSON.
+2 MiB heterogeneous probe completed in 16 ordered prefixes for
+128 observations (or serial fallback if an individual record alone
+exceeded the bound); production durable test asserts both numeric
+and descriptor ceilings and actual prefix count.
+
+### CPU, serialization and storage diagnostics
+
+Fresh scoped S.5D 1k shared32 (instrumented 0.649s): inclusive
+read/validate 0.482s, header list 0.194s, header representation
+0.030s, table decode 0.033s, card intern 0.027s, metadata intern
+0.018s, timestamp parse/MJD 13 calls 0.0021s, immutable capture
+5,000 rows/axes 0.011s, snapshot 0.048s, publication 0.0011s.
+Mixed32 1k (instrumented 0.812s): header list 0.203s,
+table 0.043s, card intern 0.033s, metadata 0.024s, 128
+timestamp parses 0.0325s, capture 0.023s, snapshot 0.078s.
+[Exclusive/inclusive scopes and call counts](build/s5d1/measurements/control-profile-shared32.json)
+and [mixed](build/s5d1/measurements/control-profile-mixed32.json).
+Nested scopes are not additive. Shared/mixed: 53/298 new
+HeaderCards, 13/128 typed metadata objects, 1,000 native record
+creations (exclusive 5.2/6.6 ms), 2,002 unit constructions,
+1,000 open/close operations. Counts confirm the existing exact
+sharing mechanism remains relevant.
+
+1k shared control serial 0.54s, thread4/8 0.87/1.13s with
+1.10/1.11 effective cores; mixed serial 0.66s, thread4/8
+1.12/1.20s and 1.11/1.15 cores. Independent-per-thread
+pure Python metadata pools, no shared application lock, 4,000
+card-intern calls: 1 vs 4 threads 0.061/0.063s, ~0.94/0.96
+cores. Pre-opened independent CFITSIO handles, header-list
+4,000 calls: 0.646/1.019s, ~1.00/0.99 cores; full header
+0.695/0.859s. Table-only calls 0.046/0.049s, ~1.00/1.10
+cores. CPU time and switch-interval sensitivity support a
+serialized Python/header-object path under CPython's GIL
+(e.g. thread8 wall 0.80/1.02/1.09s at 1/5/20 ms switch
+interval; tens of thousands of voluntary context switches),
+not a direct measurement of GIL wait time or proof that the
+GIL is the sole bottleneck. CFITSIO reports reentrant; these
+experiments do not isolate allocator, internal CFITSIO locking
+or storage contention. [Thread probes](build/s5d1/measurements/thread-probe.json)
+and raw per-thread CPU traces. Do not label all thread slowdown
+as GIL.
+
+Ordinary IPC vs compact descriptors: actual isolated 128-slot
+worker payload sent through a standard-library pipe (five
+repetitions per workload/transport), separate outer pickle,
+send/receive and unpickle timing. Shared32: A 4.074 MiB wire
+payload, 1.31 ms outer pickle, 3.26 ms send / 4.58 ms receive,
+0.36 ms outer unpickle; B/C ~0.039 MiB descriptor payload,
+4.016 MiB staged, 0.02–0.03 ms send and 0.08–0.10 ms receive.
+Mixed32 bounded prefix: A 16.05 MiB payload, 5.03 ms outer
+pickle, 12.44/12.47 ms send/receive, 5.63 ms unpickle;
+B/C ~0.049 MiB descriptor, 15.99 MiB staged. Send and receive
+overlap, not additive; executor envelope/framing and input
+messages distinct from inner result bytes. Full prototype raw
+tasks include decoder, snapshot, write/flush, inner serialization,
+parent deserialization, metadata/axis and immutable capture and
+publication CPU/wall; arrival delay includes scheduling.
+[Actual pipe probe](build/s5d1/measurements/ipc-probe.json).
+Mixed 1k IPC4 ~0.54s/557 MiB PSS versus file4 ~0.34s/476;
+homogeneous large IPC can be fast but copies ~318 MiB results
+over IPC vs ~3 MiB prototype descriptor / 5 MiB hardened
+bounded descriptors. Byte transport work is additional CPU, not a
+scientific operation. Scoped public 10k four-worker parent merge
+median ~0.45s across matched runs; task profiling at separate
+host timing records all workers' task/outside-task wall fractions
+and CPU, including scheduling/wait/IPC, not all idle attributable
+to a bottleneck. [Public worker profiles](build/s5d1/measurements/public-profile-shared32.json)
+and [mixed](build/s5d1/measurements/public-profile-mixed32.json).
+
+Read vs read-only mmap isolated actual 40.61 MiB heterogeneous
+shard: median 6.43 ms sequential immutable reads, 5.40 ms
+mmap→bytes capture + 0.022 ms map / 0.71 ms unmap; mapped
+pages added ~40.61 MiB PSS while touched, allocator retention
+in repeated read case prevents interpreting incremental RSS as
+allocation volume. No persistent mapping selected and no
+scientific array backed by temporary file/shared memory.
+
+Fresh isolated imports medians ~54 ms dataset / 360 ms decoder /
+64 ms pool class, FITS-only, no barycorrpy/DE430 loaded. Isolated
+4-worker spawn ~0.29–0.30s setup, forkserver ~0.307s
+(initial sandbox local Unix socket failure retained in log,
+approved isolated rerun), fork ~0.007s only from a single-threaded
+process before sampler, no active RAW/DE430 and one numerical
+thread; forkserver ~328 MiB setup PSS, fork ~87 MiB (CoW).
+1k file4 warm ~0.19–0.22s all three methods. Fork/CoW pilot
+not a deployment safety proof; forkserver/helper process and
+resource_tracker live until interpreter exit, not scientific
+workers. Production deliberately **spawn only**, no automatic
+inheritance of parent native library/astronomy state.
+
+### Application concurrency, resource ownership and lifecycle
+
+Independent explicit request coordinators (not nested pools
+automatically created by SALSA), identical 8-core affinity.
+One large request = 3,600 shared32, two large = 2×3,600;
+four independent smaller = 4×1,000. Setup, warm service
+and shutdown/burst disposal separately measured; prior data
+held while published result is analyzed. These are bounded
+one-burst pilots, not production tail latency.
+
+| Workload | Warm burst s | Obs/s | Effective cores | Peak aggregate PSS MiB | Full burst s |
+|---|---:|---:|---:|---:|---:|
+| analysis-file4 | 1.20 | 2993 | 4.20 | 690.4 | 2.50 |
+| analysis-serial | 2.32 | 1554 | 1.95 | 458.6 | 3.22 |
+| four-small-file2 | 0.71 | 5607 | 6.65 | 1017.2 | 2.16 |
+| four-small-serial | 0.86 | 4633 | 3.78 | 543.1 | 1.57 |
+| mixed | 2.37 | 1997 | 3.90 | 1183.1 | 3.98 |
+| one-large-file2 | 1.78 | 2027 | 1.88 | 447.2 | 2.86 |
+| one-large-file4 | 1.18 | 3052 | 3.51 | 572.8 | 2.45 |
+| one-large-file8 | 0.82 | 4404 | 5.74 | 823.0 | 2.25 |
+| one-large-serial | 2.22 | 1618 | 1.03 | 345.5 | 2.87 |
+| two-large-file2 | 1.89 | 3800 | 3.90 | 750.8 | 3.22 |
+| two-large-file4 | 1.43 | 5045 | 6.52 | 1001.5 | 2.91 |
+| two-large-serial | 2.55 | 2828 | 1.99 | 562.9 | 3.23 |
+
+Small independent serial processes are the memory-first choice:
+four small serial vs four 2-worker internal pools 0.86/0.71s
+warm but 1.57/2.16s full, 543/1,017 MiB PSS. Two large
+serial vs two 4-worker pools 2.55/1.43s, 563/1,002 MiB.
+One 3.6k file8 reaches 5.74 effective cores but 823 MiB PSS
+vs file4 573 and serial 346. Mixed 3.6k process4 + 1k serial +
+128 Float64 serial succeeded with accurate independent results.
+Concurrent analysis of 3.6k older data (nearest curve + exact
+result repr/hash; not just numerical kernel) remained consistent,
+5/9 rounds for process4/serial, median 234/269 ms per round.
+Full data, CPU and observation-level digests in
+[application measurements](build/s5d1/measurements).
+Do not give every request all available cores. Begin with
+independent sequential requests; consider explicitly owned
+2-worker pool for homogeneous large individual request when
+memory and latency budget permit; 4 for latency-critical
+10k homogeneous on this host, 8 not recommended default.
+Ragged data, retained replacement and overlapping pools charge
+actual payload and cohort memory. No automatic worker-count or
+server-wide admission policy is introduced.
+
+Natural 60/300-request repeated mixed small FITS constructions
+(real 13, shared 128, mixed 32; every tenth malformed, older
+dataset retained; external immutable view retained periodically)
+for serial and A/B/C audit and public C. 300-request peak
+RSS/PSS/USS MiB: serial 101/93/93; A 518/391/369;
+B 488/364/343; C prototype 480/358/336; public C 483/358/337.
+Public 60-request PSS 357, 300 last live PSS 357 (including live
+cohort), post-close parent RSS 95/97. No forced GC/allocator
+trim, no claim of zero allocator retention. Zero live tracked
+datasets/records after release; external views exact and
+unwriteable, old dataset exact after failed replacement.
+Public 300-request cohort FDs 76–77 (76 at end), maps
+3273→3278 (warm module/allocator mappings), parent after
+shutdown 6 FDs; mp helper persists only with interpreter.
+No retained transport mappings/shards or orphan worker PIDs
+at tested boundaries. All B segment names absent after every
+load/failure including injected worker death and cancellation;
+no resource_tracker orphan segment warnings.
+[Lifecycle measurements](build/s5d1/tables.md#native-lifecycle).
+
+Audit A/B/C each 283 real/mixed/edge warning-free occurrences
+actually process-decoded, all records typed metadata/RMS and
+five rows including dtype, endian and exact bytes compared.
+296 independent path occurrences with overflow/dubious-year
+warnings (18 warnings) use original serial fallback, exact
+content/multiplicity/order and warning-as-error first result.
+Early/middle/late invalid FITS/date/complex-header/missing
+(12 positions per strategy), out-of-order actual arrival
+[64,0] retains first ordinal error. Spawn worker death during
+decode and B/C transport, broken pool disposal/new pool;
+parent publication fault, cancellation with in-flight slots,
+descriptor corruption and oversized fallback; stable ordering,
+flags, stream EOF/untouched later stream, duplicate timestamps
+and filenames, exact cross-worker metadata/axis sharing,
+external immutable views and independent writable adapters.
+Public tests also check five warning filter actions and
+NumPy callback serial behavior, copied/changing ERFA leap
+table across reused pool, unsupported HDU and budget guard,
+partial pool exhaustion, strict descriptor overlap/range,
+broken worker and startup failure recovery. No RAW astronomy
+initialization or DE430 handle in FITS workers.
+
+At 512 distinct high-cardinality Desktop headers the original
+audit protocol-5 fingerprint drifted with object memo identity
+(serial vs threads vs process). It is *not* a value-canonical
+hash at exhausted metadata pool. The failed pilot is retained;
+rerun direct typed per-field/per-row byte comparison, canonical
+value SHA-256, original indices, masks and axes proved exact.
+All three transports and thread checked; hardened public actual
+512 and 608 (repeat exhausted tail) occurrences exactly equal,
+metadata and card-sequence counts exactly 512 and 608,
+respectively, matching serial admission. No tolerance or
+historical reference changed. [Direct checks](build/s5d1/measurements/public-high-cardinality-exact.json),
+[transport verification](build/s5d1/measurements/transport-verification.json).
+
+### Accepted explicit public API and limitations
+
+Production changes limited to
+[`_process_fits.py`](ncu_salsa_rt4/_process_fits.py),
+lazy export, the optional `SpectralDataset.from_fits` parameter,
+one guarded private native HDU admission hook before the
+unaltered authoritative decoder, and private metadata admission
+status. [Durable tests](tests/test_fits_process_ingestion.py).
+Sequential default and existing threaded max_workers behavior
+unchanged. Pool is explicitly entered, caller-owned, process-local,
+reusable one active process transaction at a time and closed
+deterministically; no hidden executor or observation store.
+`max_workers` on the pool is separate from existing threaded
+`max_workers` on from_fits; combining non-default threaded count
+with a pool raises ValueError. Optional scratch_dir is a writable
+local directory, default OS temporary directory. Pool defaults
+2 workers, chunk_size=128, chunk_bytes=16*1024**2; validated
+worker range 1–32, chunk 1–256, bytes 64 KiB–64 MiB. Set native
+numerical thread limits before worker startup at application
+level. Spawn requires safe main-module import, e.g.:
+
+```python
+from ncu_salsa_rt4 import FitsIngestionPool, SpectralDataset
+
+def main():
+    paths = [...]  # stable ordinary local FITS paths
+    with FitsIngestionPool(max_workers=2, chunk_size=128) as pool:
+        dataset = SpectralDataset.from_fits(paths, process_pool=pool)
+        # Later request may reuse this explicitly owned pool.
+        # dataset remains valid even after pool closure.
+    return dataset
+
+if __name__ == "__main__":
+    main()
+```
+
+Existing input admission, explicit flag_file/flagged_names,
+sorting and occurrence IDs belong to parent. No new data
+rejection/exclusion/conversion by units. Stable file contents
+and scientific configuration required for transaction (do not
+modify files, ERFA table or scientific global config concurrently).
+State snapshot includes ERFA leap table, Astropy time parser
+and NumPy error policy; worker compares after a chunk, parent
+before publication. No warning replay with a different registry:
+any worker warning/data error/unsupported or oversized category
+drains/cancels bounded work, drops partial result and rereads the
+original transaction serially under caller filters. Stream and
+custom numeric callback/log modes take serial path before worker
+dispatch, preserving caller-owned stream state. This intentionally
+costs extra I/O/latency for fallback categories; no claim of speedup
+there. Stable paths required, no stronger guarantee for
+concurrently rewritten files or arbitrary monkeypatch/global
+config race. Actual data-error order preserved; infrastructure
+failure (broken worker pool, parent publication failure) is a
+transaction failure, not assigned a scientific input ordinal.
+A broken pool must be closed and replaced explicitly. Cancellation
+drains in-flight bounded tasks before removing directory (not
+instant forced asynchronous native cancellation).
+`loading_workers` reports distinct workers contributing to
+successful process publication; serial fallback reports 1.
+Returned datasets and views are independent of pool, shard,
+worker and lifecycle. Existing legacy FitsCube entry points
+unchanged; from_directory forwards explicit options.
+
+Native libraries, kernel cache and allocator memory are not
+bounded solely by descriptor/row cap; no application-wide
+admission or unsupported arbitrary input resource guarantee.
+Other OS/platform/dependency combinations and sustained
+multi-user service budgets need deployment validation in their
+authorized phase. No forced parent SIGKILL/power-loss recovery
+promise; tested normal exceptions, cancellation, worker death,
+explicit shutdown and successful disposal. Process helper/IPC
+resources have standard multiprocessing interpreter lifetime.
+No production numerical shared-memory segments or persistent
+file mapping (standard multiprocessing synchronization still uses
+its own allocator/IPC resources). No scientific correction authorized.
+
+### Final filesystem, canonicalization and pool-cycle diagnostics
+
+| Scratch filesystem | Workload | 3-run median warm s | CPU s | Sampled peak PSS MiB | Sampled peak staged allocated MiB |
+|---|---|---:|---:|---:|---:|
+| btrfs | mixed32 | 2.76 | 9.91 | 822.7 | 21.4 |
+| tmpfs | mixed32 | 3.49 | 12.62 | 824.2 | 22.1 |
+| btrfs | shared32 | 7.46 | 28.38 | 677.1 | 14.9 |
+| tmpfs | shared32 | 5.39 | 19.62 | 677.1 | 15.4 |
+
+Scratch Btrfs is local NVMe filesystem, tmpfs uses RAM; no fsync/persistence requirement, file cache may remain until reclaimed. Sampled allocated bytes are not all necessarily resident on Btrfs; charge page-cache/kernel/reserve in application budget. Three alternating matched runs per workload/filesystem, not a generic disk latency promise. These later runs had substantially slower CPU/wall timing than the early matched interval despite unchanged source, dependency versions and affinity; do not extrapolate early timing as a universal host guarantee.
+
+| Later 10k shared32 sanity | 3-run median warm s | Range s | CPU s | Cores | PSS MiB | Pool-inclusive s |
+|---|---:|---:|---:|---:|---:|---:|
+| archived | 8.01 | 6.74–11.16 | 8.09 | 1.01 | 471.3 | 8.01 |
+| promoted | 8.63 | 6.99–9.18 | 8.54 | 1.01 | 471.8 | 8.63 |
+| public4 | 4.80 | 4.10–5.95 | 18.10 | 3.75 | 675.3 | 5.61 |
+
+These three alternating contemporaneous triples use the actual promoted default and public4 versus archived S.5D. A standalone later promoted default sample (9.70s) is not compared to the early 5.35s control. The late run detects host timing drift; use matched controls, not cross-interval ratios. The provisional 2/5s budgets are achieved in the primary matched five repetitions, not guaranteed under changing host conditions. The opt-in decision is supported by the matched multicore relative improvement, explicit memory charge and complete preservation gates.
+
+Later fixed single-core (CPU 0) 1k serial sanity, five alternating pairs: archived median 1.46s [0.87–1.87], promoted 1.59s [1.06–1.95]. Overlapping broad ranges even with identical fixed affinity; no precise attribution of this difference to tiny guard/admission-status code changes. Default behavior exactly preserved; do not claim performance identity or benchmark cross-interval ratios. Further controlled steady-host timing can refine the estimate.
+
+| Public scoped parent canonicalization | Calls | Admitted | Wall s | CPU s | Total merge s |
+|---|---:|---:|---:|---:|---:|
+| shared32 (10000) | 1027 | 1027 | 0.114 | 0.109 | 0.891 |
+| mixed32 (3600) | 3600 | 3600 | 0.330 | 0.321 | 1.439 |
+| desktop (512) | 512 | 447 | 0.087 | 0.086 | 0.187 |
+
+20 additional fresh public 2-worker pool startup/close cycles after real 13-file loads, natural cleanup: parent FDs 3 initially, 6–6 post-close, stable maps (630), standard multiprocessing deleted arena FDs and tracker pipe, no growing worker PID set, no shard mappings, all scientific weakrefs dead. [FD/map targets](build/s5d1/measurements/pool-cycles.json).
+
+### Scientific regression and final integrity
+
+| Gate | Outcome |
+|---|---|
+| Current SALSA suite (including new tests) | [289 passed, 2 xfailed, 48 warnings in 309.51s (0:05:09)](build/s5d1/after/current.log) |
+| Frozen historical + S.5B/S.5C | [88 passed, 106 warnings in 173.27s (0:02:53)](build/s5d1/after/regression.log) |
+| Focused S.5D.1 process tests | [17 passed in 33.26s](build/s5d1/after/focused.log) |
+| SSDDR selected unit/integration | [298 passed, 1 skipped, 12 deselected, 70 warnings in 45.36s](build/s5d1/after/ssddr.log) |
+| Online analysis/binary/viewer | [42 passed in 20.14s](build/s5d1/after/online.log) |
+
+Frozen historical gates used the checksum-verified archived SSDDR
+revision under build/s2/historical-ssddr; selected consumer tests
+used the current unchanged sibling. 377 distinct SALSA passes and
+two existing expected failures (289 current + 88 frozen), including
+17 new focused process tests.
+
+All 868 historical array hashes **exact** against accepted S.5D,
+all 16 native-record occurrences exact; previous accepted S.4
+16 LSR/Vdop differences only (852 historical hashes against
+that older control), not hidden by regenerated references.
+S.5D independent 632-occurrence FITS comparison through
+public process API (including serial fallback for warning and
+stream categories) byte-identical to S.5D; fresh promoted
+source capture also exact. Actual warning-free and high-cardinality
+process transfer tests complement fallback coverage.
+All 36,578 S.3 Desktop values and all 18 S.4 time-series cases
+unchanged, fresh 126 Desktop output table hashes checked.
+Prior input/fixture/frozen NPZ/astronomy/artifact hashes,
+including 10,781 fixture hashes, 635 S.5D artifacts and all
+S.2–S.5C manifests, dependency RECORD and installed record entries
+reverified. All 14 measured payload workload groups accounted
+for, with direct typed comparisons for the memo-sensitive
+high-cardinality case.
+No RAW/DE430 lifecycle change, no changed numerical conventions,
+no relaxed tolerance, no changed project version/dependency,
+no sibling repository change. Earlier AGENTS.md byte prefix
+unchanged. [Verification driver](build/s5d1/scripts/verify.sh),
+[final integrity](build/s5d1/after/integrity.json),
+[exact capture](build/s5d1/measurements/exact-public-process.json).
+
+**Verdict: S.5D.1 implemented and verified for explicit opt-in
+temporary-shard spawned FITS ingestion on the recorded host.**
+Retain S.5D sequential default/thread compatibility; A/B and
+fork/forkserver remain audited alternatives, not production
+execution strategies. Meaningful single-dataset multicore
+acceleration and the ~5s acceptable homogeneous budget met in
+the primary matched interval, ~2s warm with four workers;
+latency is not guaranteed under later host timing drift. Pay the
+measured additional cohort
+memory/CPU, explicitly choose resource budget and lifecycle.
+No automatic application concurrency/admission change.
+Stop for maintainer review; do not begin S.5E, commit, push or
+release.

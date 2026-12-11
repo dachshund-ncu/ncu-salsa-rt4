@@ -17,6 +17,7 @@ from .observation import AmplitudeUnitDiagnostics, NativeSpectrum, ObservationId
 
 if TYPE_CHECKING:
     from .fits_cube import FitsCube
+    from ._process_fits import FitsIngestionPool
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +56,8 @@ class SpectralDataset:
 
     @classmethod
     def from_fits(cls, sources: Iterable = (), *, flagged_names: Iterable[str] = (),
-                  flag_file: str | PathLike | None = None, max_workers: int = 1) -> SpectralDataset:
+                  flag_file: str | PathLike | None = None, max_workers: int = 1,
+                  process_pool: FitsIngestionPool | None = None) -> SpectralDataset:
         """Load paths or seekable streams. Flags explicitly exclude basenames.
 
         No implicit flags file is read. The optional flag file is whitespace
@@ -63,11 +65,22 @@ class SpectralDataset:
         Caller-owned streams remain open at EOF; any stream input disables
         parallelism, avoiding races between aliases. Path inputs may be
         decoded in parallel only with a verified reentrant fitsio backend.
+        An explicit, entered FitsIngestionPool opts into spawned decoding
+        with temporary bounded shards. It cannot be combined with threaded
+        max_workers. Unsupported categories use the original serial path.
+        Path contents and caller scientific configuration must remain stable
+        for the transaction.
         """
         from .fits_spectrum import FitsSpectrum
         from ._fits_metadata import _NativeDecode
 
         validate_workers(max_workers)
+        if process_pool is not None:
+            from ._process_fits import FitsIngestionPool
+            if not isinstance(process_pool, FitsIngestionPool):
+                raise TypeError("process_pool must be a FitsIngestionPool")
+            if max_workers != 1:
+                raise ValueError("process_pool cannot be combined with threaded max_workers")
         if isinstance(flagged_names, str):
             raise TypeError("flagged_names must be an iterable of filenames, not a string")
         flags = set(flagged_names)
@@ -94,6 +107,10 @@ class SpectralDataset:
                 continue
             identities.append(ObservationIdentity.create(filename, path, index))
             admitted.append(source)
+        if process_pool is not None:
+            parallel = process_pool._load(cls, admitted, identities, excluded, flags)
+            if parallel is not None:
+                return parallel
         workers = effective_workers(admitted, max_workers)
         pool = _AxisPool()
         records = []

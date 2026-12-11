@@ -114,7 +114,7 @@ class _MetadataPool:
             unit = replace(unit, **values)
         return self._remember(self._units, key, unit)
 
-    def metadata(self, **values):
+    def metadata(self, *, _admission_status=False, **values):
         """Build typed metadata once, or reuse exactly equivalent metadata."""
         with self._lock:
             values["lhc_unit"] = self._unit(values["lhc_unit"])
@@ -126,14 +126,18 @@ class _MetadataPool:
             shareable = all(item is not None for item in scalars.values())
             hit = self._metadata.get(key) if shareable else None
             if hit is not None:
-                return hit
+                return (hit, True) if _admission_status else hit
             for name in scalars:
                 values[name] = self._scalar(values[name])
             values["polarization_grid_mismatches"] = tuple(
                 self._scalar(item) for item in values["polarization_grid_mismatches"]
             )
             metadata = ObservationMetadata(**values)
-            return self._remember(self._metadata, key, metadata) if shareable else metadata
+            if shareable:
+                self._remember(self._metadata, key, metadata)
+            if _admission_status:
+                return metadata, shareable and self._metadata.get(key) is metadata
+            return metadata
 
 
 # Reuse only canonical, ordinary timestamps; leap-second and unusual
