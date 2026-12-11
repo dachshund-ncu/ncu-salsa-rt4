@@ -8294,3 +8294,434 @@ targets still unmet. Reference-dispatch and downstream gates pass,
 native-dispatch pre-existing astronomy failures and absent older local
 artifact qualifications recorded. Stop for maintainer review. No S.5G,
 native backend migration, commit, push or release.
+
+## Phase S.5G — scientific serialization and bounded streaming (11 December 2026)
+
+**Scope.** S.5F accepted at
+`7e8ce2e045e7ff95894ee8fe49eeb7c54ee39e03`. This phase changes
+scientific formatting/delivery only and the RAW JSON method only.
+No scientific algorithms, RAW stages, FITS loading, S.3/S.4 numerical
+code, immutable result representation, astronomy, dependency/version,
+sibling, archive or transport changes. Preserve every existing column,
+option, precision, escaping/newline, identity, status, unit declaration,
+provenance and file-publication behavior. Do not infer units, truncate
+provenance, alter estimates or repair the accepted CPU-dispatch finding.
+
+[Archived S.5F source](build/s5g/control/),
+[preflight and dependency inventory](build/s5g/control/environment.json),
+[complete matched tables](build/s5g/tables.md),
+[measurements](build/s5g/measurements/),
+[replay scripts](build/s5g/scripts/),
+[verification](build/s5g/verification/),
+[manifest](build/s5g/manifest.json).
+
+### Inventory and ownership
+
+| Existing path | Surface and contract | S.5G |
+|---|---|---|
+| Nearest velocity, local/physical/reference AOV, full/physical/channel integration, peak | `serialize_result(CurveResult)` / `write_result`, comma/tab, optional ISO, MJD and export-only legacy decimal year, I,V,LHC,RHC paired value/error, rich per-row JSON provenance; 7 decimal samples, 17 significant digit coordinate fields | Same schema, bounded record producer, shallow typed scalar metadata projection; reuse row diagnostics, last ISO label, constant selection/reference fields and one encoder per export |
+| AOT | Same entry points on `TimeAverageResult`, comment metadata/provenance, channel rows and original uncertainty specification | One scalar RMS format per polarization; existing CSV writer for rows and same JSON comments |
+| VI/FI/chi2red | `VariabilityResult` with explicit statistic; observation comments, flags and existing native array views | Same rows/flags/variance semantics; no aggregation at export |
+| Prepared/folded | `PreparedTimeSeries` and `FoldedTimeSeries`, both with original source occurrence comments, strict JSON nonfinite→null, prepared order, rejected rows, optional ISO and fitted model | Source arrays indexed through existing membership (no full prepared projected copies); linear walk over canonical rejection sequence, bounded 256-index fallback for manually reordered/duplicated records |
+| GLS and both windows | `PeriodogramResult` default or explicit kind incl. ordinary/weighted; standalone `SpectralWindowResult`; status, FAP/grid and source comments retained | Numeric-only rows use identical .17g scalar formatting and same period operations/enum names without CSV quoting dispatch for fields that cannot need escaping; user strings/CSV headers still use stdlib CSV |
+| Peaks, significance, coefficients | Existing kind options, standalone `PeriodicModel`, ordering and metadata | Same code for calculating/displaying derived model properties, no hidden fit, no automatic filter |
+| RAW JSON | `ScanSet.save_to_file_json`, existing schema, overwrite and historical shared default pathname, mK samples and four BBCs in original scan order | Snapshot native Float64 data before open in packed arrays; box/format one scan at a time; original JSON conversion/encoder fallback for nonstandard arrays |
+| FITS compatibility adapters | `FitsSpectrum.get_header_data/get_dataframe/get_integrated_flux_density`, `FitsCube.get2_ddata_array/get_vel_array/get_mjd_array/get_mean_spectrum/get_light_curve/get_integrated_flux_density`, native writable adapters | Unchanged; these return data/schema-compatible arrays/frames, not scientific CSV/TSV writers. Do not redirect them to export or migrate SSDDR FITS writing. |
+
+Rich CSV with quoted cells continues to use the exact standard library
+CSV dialect and LF terminators. Comment rows retain their historical
+spectral-vs-time-series JSON spacing/NaN differences, percent/FAP tags,
+optional fields, CR/LF label escapes and full identity. No user text is
+placed in the numeric-only fast row formatter. Scientific result types
+remain the only data owner; visible field schemas and defaults unchanged.
+
+### Shared formatting and additive delivery API
+
+[Record helpers](ncu_salsa_rt4/_export_records.py),
+[spectral/export entry points](ncu_salsa_rt4/scientific_exports.py),
+[time-series records](ncu_salsa_rt4/_time_series_exports.py).
+A local CSV writer's write callback returns one logical record.
+Curve/spectrum/time-series generators emit CSV/TSV rows or identical
+comment records from the same formatter, consumed by StringIO, buffered
+local file, or pull iterator. The S.5F file path **already** wrote
+incrementally; this is not a full-text-to-file memory rewrite.
+`serialize_result` necessarily returns a complete Unicode str. No
+full list of formatted rows is retained by production iteration.
+File writer still writes records to the original buffered UTF-8 stream
+with newline="" and directly opens "x" by default / "w" on overwrite,
+validating configuration before opening. File close flushes normally;
+no fsync, atomic rename, change to partial-file behavior or rollback.
+
+`iter_serialized_result(result, *, delimiter=",", include_iso=True,
+statistic=None, time_series_kind=None, chunk_bytes=65536)` returns a
+**closable iterator of immutable UTF-8 bytes**. Configuration and
+positive integer budget validated at call; formatting/encoding failures
+occur on consumption. Concatenation is byte-for-byte identical to
+encoding the valid materialized string. Budget is in **UTF-8 bytes**
+(not Unicode character count or Python object memory); whole logical
+records only, a single oversized record is emitted uncut, alone.
+Embedded quoted newlines or multi-byte characters are never split.
+A fixed bytearray reused per iterator, one pending row, yielded bytes
+and CSV working storage are additional. Consecutive generator frames
+can overlap the prior and next records briefly; no accumulation across
+rows. CSV may keep its native working buffer at the largest record
+encountered. A caller retaining emitted chunks owns them and can consume
+unbounded memory independently of SALSA's guarantees.
+
+Use `with contextlib.closing(iter_serialized_result(result)) as chunks:`
+when early exit is possible. It retains only the passed result and
+operation-local state until close/exhaustion; no hidden thread/queue,
+prefetch beyond synchronous filling (at most one pending record at a
+boundary), file, cache, seek, truncate, flush or destination ownership.
+Application is responsible for handling partial writes, consumer
+failures, closing an abandoned iterator and deciding publication
+semantics. No HTTP, browser, RT4B, archive policy, compression or
+transaction responsibility in core.
+
+### Control, benchmark and profile methodology
+
+Fresh controls from archived S.5F against the **same prepared immutable
+objects** in each timed pair (shared numerical classes unchanged).
+i5-11400F x86-64, six physical/twelve logical CPUs, Fedora/Linux
+7.3.8, CPython 3.11.18, NumPy 2.4.2, Astropy 7.2.0, fitsio 1.4.2;
+native X86_V4/AVX512_ICL and OpenBLAS SkylakeX. One native numerical
+thread (OpenBLAS/OMP/MKL/BLIS/NumExpr); core 0 for single-operation
+timings; CPUs 0–7 for request waves. Initial available ~21.7 GiB,
+no occupied swap; no unrelated 65k stress or host-memory limit change.
+Btrfs workspace output vs anonymous Linux tmpfs (memfd, opened through
+its owned fd), no fsync and no claim of cold physical storage latency.
+Take Linux VmHWM, live/post RSS/PSS/USS and process CPU; tracing is
+separate. Warm allocator and shared dependency pages can conceal live
+allocation changes. Separate stat/call/row probes include actual
+encoding, buffered write and close; compare formatting-only text/UTF-8
+non-retaining sinks separately vs file and returned output.
+
+Matched alternation five samples/role for representative 10k rich
+curve, wide AOT/VI, 128×1k, 1k×100k and 128×200001 periodogram,
+10k prepared, and representative RAW; broader cases single/limited
+pairs are screening. Both wall and CPU, paired absolute differences,
+range, peak/result memory and exact hashes in the JSON/tables.
+Preparation, FITS ingestion, RAW and spectral/GLS computations done
+outside export timing; separate full analysis/export workflows.
+Native dispatch unchanged for benchmarks. No historical performance
+ratio from other intervals or machines.
+
+Covered real Cep A 13/128/512 occurrences (larger counts repeat known
+observations, not new epochs), homogeneous and heterogeneous
+128/1k/3.6k/10k synthetic spectra, shared/mixed Float64 (deterministically promoted synthetic rows) as well as
+Float32, plus 22,000-channel AOT/variability. Synthetic high-cardinality
+identity/time and shared-unit/metadata cases; rich Unicode paths/JSON,
+caller mixed/missing declarations, coverage/duplicates, differing
+selection bounds. Ragged common-grid rejects are not successful exports.
+Time-series 128×1k, 1k×10k, 3.6k×10k, 10k×1k, 128×100k, 1k×100k,
+128×200001, with every export kind and no-window scan result. Both CSV
+and TSV, ISO flags, exception cases included in exact matrix.
+
+Initial profile: on rich 10k curve the retained CSV string is wider
+than encoded bytes due to Unicode; returning it is not equivalent to
+writing it. Standalone control row sink did **not** assemble all rows;
+`asdict` and repeated diagnostics dominated control curve cProfile
+(asdict recursion ~.788 s cumulative, 176,667 deep copies, 40,000
+diagnostic calculations; instrumented, not matched wall). CSV writer
+~.146 s internal and numeric format .051 s internal in same profile;
+JSON encoder ~.090 s internal. Control 100k trial cProfile ~.792 s
+instrumented: numeric formatting ~.145 s internal plus conversion,
+CSV writer ~.105 s, enum calls ~.055 s cumulative, preamble dataclass
+walk ~.067 s cumulative. Significant Python property/traversal, not
+just storage. Prepared/folded control also created three full
+gathered/projection arrays and per-export rejection dictionary; now
+scalar source lookups, no per-result-sized output scratch. Actual
+files already performed incremental writes through TextIOWrapper,
+which coalesces Python calls into fewer OS writes. [Profiles](build/s5g/measurements/)
+and [scoped probes](build/s5g/measurements/scoped-probes.json);
+instrumentation overhead/nested spans not additive.
+
+Representative five-pair returned-string medians; wall/CPU ms.
+Formatting-to-encoded-sink CPU separately, no filesystem/collection.
+
+| Export | UTF-8 bytes | str wall C→N | wall ranges C / N | paired ms saved | str CPU C→N | encoded row sink CPU C→N | input array bytes | result graph MiB |
+|---|---|---|---|---|---|---|---|---|
+| Rich nearest 10k | 12074511 | 656.21→369.78 | 651.4–671.7 / 367.5–373.4 | 283.91 | 654.44→368.86 | 670.89→383.28 | 0 | 11.757 |
+| Wide AOT 22k channels | 2422135 | 110.48→89.94 | 109.4–110.8 / 89.5–90.4 | 20.36 | 110.30→89.81 | 117.67→96.73 | 880000 | 0.875 |
+| Wide VI 22k channels | 1769671 | 89.98→90.14 | 89.0–91.7 / 89.6–91.7 | 0.01 | 89.86→90.01 | 95.06→96.52 | 2376000 | 2.303 |
+| GLS 128×1k | 142839 | 8.04→3.86 | 8.0–8.2 / 3.8–3.9 | 4.19 | 8.02→3.84 | 8.00→4.07 | 48168 | 0.078 |
+| GLS 1k×100k | 7496351 | 376.58→189.41 | 374.9–382.3 / 187.8–192.7 | 188.07 | 375.97→189.05 | 404.52→214.19 | 4156000 | 4.139 |
+| GLS 128×200001 | 15028242 | 721.56→359.76 | 719.7–724.0 / 359.2–360.0 | 362.35 | 720.34→359.17 | 771.47→412.42 | 8207209 | 7.86 |
+| Prepared 10k | 6684989 | 352.90→207.56 | 351.4–367.1 / 206.2–212.1 | 144.58 | 352.18→207.16 | 356.85→210.19 | 560000 | 3.321 |
+
+Separate delivery medians (wall ms). S.5F byte sink consumes materialized
+text + UTF-8 once; S.5G uses pull bytes and a non-retaining sink.
+First chunk indexed from consumption; eager option checks are outside
+that small span. File routes open/write/close, no durable flush.
+
+| Export | workspace C→N | tmpfs C→N | complete byte sink C→N | 1st bytes C→N | chunks C→N | largest chunk B C→N |
+|---|---|---|---|---|---|---|
+| Rich nearest 10k | 706.63→402.22 | 684.40→394.17 | 677.99→397.57 | 677.59→2.27 | 1→186 | 12074511→65239 |
+| Wide AOT 22k channels | 111.31→91.33 | 110.72→89.82 | 109.77→94.12 | 109.77→1.09 | 1→37 | 2422135→65524 |
+| Wide VI 22k channels | 90.34→91.20 | 89.66→89.75 | 89.69→95.29 | 89.68→1.09 | 1→28 | 1769671→65527 |
+| GLS 128×1k | 7.85→3.84 | 7.73→3.74 | 7.61→4.06 | 7.61→1.82 | 1→3 | 142839→65509 |
+| GLS 1k×100k | 377.05→190.81 | 373.63→188.23 | 373.67→209.09 | 373.67→1.78 | 1→115 | 7496351→65535 |
+| GLS 128×200001 | 720.61→358.65 | 714.06→356.24 | 726.91→402.89 | 725.19→1.78 | 1→230 | 15028242→65536 |
+| Prepared 10k | 356.54→211.22 | 352.75→207.95 | 355.95→210.98 | 355.71→1.82 | 1→103 | 6684989→65536 |
+
+Targets met for 10k rich curve and 100k trial: returned formatting
+CPU falls ~44% and ~50%, encoded row sink similarly. Wide VI
+essentially unchanged; retaining precision and escape rules preferred
+to numerical replacement. Byte iterator's bounded copying/call cost
+is visible on numeric cases; not a universal latency improvement
+over candidate file/materialized routes.
+
+Scoped 1k rich curve control→candidate instrumented metadata construction
+wall 26.39→3.03 ms (CPU 26.32→3.04), unit label work 10.95→2.38
+(CPU 11.01→2.38), numeric helper 13.65→12.42 (CPU 13.67→12.51)
+and decimal label 5.46→4.35 (CPU 5.50→4.29) for distinct times.
+Actual Btrfs open/write/close ~.056/77.92/.021 → .054/43.43/.015 ms
+single scoped sample, 143 OS writes both despite 1,001 CSV writes;
+1k×10k periodogram 148 OS writes unchanged. These include formatting,
+UTF-8/TextIO buffering and cache-backed storage, not standalone
+physical device performance. End-to-end medians separately:
+real nearest analysis+export (128 occurrences, preloaded) 8.58→4.79 ms;
+prepare, 128×1k GLS and export 18.08→14.38 ms.
+
+
+### Allocation and buffer decisions
+
+[Trace](build/s5g/measurements/memory-trace.json),
+[buffer sweep](build/s5g/measurements/buffer-sweep.json).
+Compare requested capacities with actual traced high-water; memoryview,
+Unicode/UTF-8 allocation, encoded delivery and csv native scratch all
+count. 64 KiB bytes path: 0.321 MiB traced peak for 153,758, 1,201,950
+and 12,074,511-byte rich curves; 0.316 MiB for 1,213,184, 7,496,351
+and 15,028,242-byte periodograms. Thus approximately fixed
+incremental memory on ordinary records rather than scaling with
+output length; individual oversized record policy above. On the other
+hand 10k rich returned Unicode live 22.97 MiB and trace peak 46.73 MiB
+both roles; 100k periodogram old/new trace peak 19.99/19.73 MiB;
+200001 trials 28.70/28.67 MiB. Existing direct file still lower than
+bytes iterator scratch (10k rich .154→.155 MiB); faster formatting,
+not a new storage buffering guarantee. All retained science graphs
+and input payloads unchanged; graphs are distinct-object size
+estimates, not RSS. Largest returned object sizes, actual chunk
+lengths, output bytes and post-release process samples in tables.
+
+Five repetitions each, ms and actual peak traced allocation MiB.
+Bytes→text prototypes, both consumed through a non-retaining UTF-8 sink.
+
+| case | target KiB | first ms | complete ms | calls | trace MiB |
+|---|---|---|---|---|---|
+| curve-1000 | 4 | 0.21→0.21 | 39.53→39.83 | 334→334 | 0.146→0.157 |
+| curve-1000 | 16 | 0.65→0.64 | 38.52→38.73 | 77→77 | 0.180→0.240 |
+| curve-1000 | 64 | 2.26→2.21 | 38.69→39.01 | 19→19 | 0.321→0.570 |
+| curve-1000 | 256 | 8.46→8.39 | 38.10→38.54 | 5→5 | 0.884→1.895 |
+| curve-1000 | 1024 | 35.18→36.34 | 40.18→42.74 | 2→2 | 2.152→7.180 |
+| periodogram-1000-10000 | 4 | 0.22→0.22 | 34.30→34.12 | 313→313 | 0.140→0.143 |
+| periodogram-1000-10000 | 16 | 0.55→0.54 | 34.11→33.08 | 75→75 | 0.175→0.188 |
+| periodogram-1000-10000 | 64 | 1.86→1.86 | 34.41→32.19 | 19→19 | 0.316→0.367 |
+| periodogram-1000-10000 | 256 | 7.52→7.75 | 36.62→35.41 | 5→5 | 0.878→1.086 |
+| periodogram-1000-10000 | 1024 | 28.93→28.89 | 33.76→33.59 | 2→2 | 2.159→3.604 |
+
+Paced 1k rich bytes consumer (+.25 ms sleep/call), median 4 KiB 143.2 ms, 64 KiB 44.8 ms, 1024 KiB 40.2 ms.
+
+Text-chunk prototype accumulates record strings, joins them, then a
+byte sink encodes the joined output (non-ASCII records were also
+measured for exact byte capacity). Often slightly faster for ASCII
+periodograms, but more temporary Unicode/string ownership,
+particularly when one non-ASCII row widens an entire chunk.
+One explicit bytes abstraction gives predictable UTF-8 limits and
+avoids a second caller encode. Default 64 KiB lowers call counts
+relative to 4/16 KiB while preserving fast first chunk and much
+smaller allocation than 256 KiB/1 MiB. No automatic oversized
+buffer, complete-text staging or other hidden output queue.
+Slow consumers pull one chunk at a time; smaller chunks produce
+more consumer calls/sleeps. Measured memory not a limit on consumer
+retention. See [table](build/s5g/tables.md).
+
+RAW JSON: control for 60 scans 30,673,680 bytes, trace peak ~30.06 MiB
+from whole lists of Python floats, even though `json.dump` emitted
+tokens incrementally. Native sample snapshots take 8 bytes/cell,
+then one scan dictionary/list, encoder string and indentation string
+at a time. This is intentionally **O(input samples)** snapshot
+memory, not claimed constant streaming scratch: mutating live RAW
+samples after destination open could historically not change already
+captured bytes, so borrowing live views during writes was rejected.
+Both unmodified raw modes and packed-copy path mean the same
+snapshot before opening. Default filename and non-transactional
+partial write risk remain; use explicit unique destinations for
+concurrent jobs. For non-native Float64/non-array structures old
+pre-open tolist and legacy `json.dump(indent=4)` fallback preserve
+exceptional values and partial formatting failures. No newline
+added; native per-scan indent shifted one level, same JSON keys,
+digits, NaN/Infinity and scan order. [RAW timings](build/s5g/measurements/raw-matched.json).
+
+| Scans | Mode | Retained RAW | Pairs | Output bytes | Btrfs wall ms | CPU ms | Trace peak MiB |
+|---|---|---|---|---|---|---|---|
+| 20 | frequency-switch | default | 2 | 10298559 | 254.12→229.60 | 253.58→229.11 | 10.05→5.24 |
+| 20 | frequency-switch | compact | 2 | 10298559 | 254.06→231.27 | 253.53→230.77 | 10.05→5.22 |
+| 30 | frequency-switch | default | 2 | 15473830 | 381.46→354.57 | 380.65→353.86 | 15.06→6.48 |
+| 30 | frequency-switch | compact | 2 | 15473830 | 380.02→346.99 | 379.23→346.02 | 15.06→6.49 |
+| 40 | on-off | default | 2 | 20613669 | 507.27→461.08 | 506.12→460.11 | 20.06→7.75 |
+| 40 | on-off | compact | 5 | 20613669 | 508.21→462.13 | 507.18→461.15 | 20.06→7.75 |
+| 60 | frequency-switch | default | 5 | 30673680 | 756.87→691.10 | 755.49→689.68 | 30.06→10.23 |
+| 60 | frequency-switch | compact | 2 | 30673680 | 764.58→705.82 | 762.91→704.29 | 30.06→10.23 |
+
+All counts and memory modes exact, including representative tmpfs outputs.
+
+
+### Concurrency and natural disposal
+
+[Request waves](build/s5g/measurements/concurrent.json),
+[lifecycle](build/s5g/measurements/lifecycle.json),
+[end-to-end analysis+export](build/s5g/measurements/workflows.json).
+Caller-only 1/2/4/8 threads, shared and independent immutable results,
+mixed result/options/files, pacing, real concurrent 130-path FITS
+ingestion and existing native integration. No worker/threads introduced
+in serialization. Paired aggregate process CPU/wall realized cores,
+per-request elapsed, sampled process RSS/PSS/USS and throughput.
+Same SHA for all completed matched destinations. Observer metrics
+sampling separate from work, PSS/USS peak is sampled, not an exact
+kernel maximum. Do not infer scaling from nominal worker count.
+
+| Wave | Requests | Requests/s C→N | CPU/wall C→N | Median request ms C→N | Peak PSS MiB C→N | Peak USS MiB C→N |
+|---|---|---|---|---|---|---|
+| shared | 1 | 14.26→24.97 | 0.99→0.98 | 70.01→40.05 | 129.6→128.4 | 129.4→128.3 |
+| shared | 2 | 13.55→24.14 | 0.99→1.00 | 141.98→77.46 | 131.8→129.2 | 131.6→129.0 |
+| shared | 4 | 13.90→24.21 | 1.01→1.01 | 231.96→133.52 | 132.8→130.0 | 132.6→129.8 |
+| shared | 8 | 13.71→23.86 | 1.01→1.00 | 426.57→200.80 | 136.5→131.4 | 136.3→131.2 |
+| independent | 1 | 26.71→46.75 | 1.00→1.00 | 37.44→21.39 | 130.6→130.6 | 130.4→130.4 |
+| independent | 2 | 26.10→44.04 | 1.02→1.01 | 57.51→32.57 | 134.9→133.5 | 134.7→133.3 |
+| independent | 4 | 26.99→45.08 | 1.03→1.04 | 113.62→66.40 | 140.6→139.3 | 140.4→139.1 |
+| independent | 8 | 26.27→42.17 | 1.02→1.02 | 165.40→91.73 | 149.4→148.0 | 149.2→147.8 |
+| mixed | 1 | 13.25→21.45 | 0.98→0.95 | 75.50→46.62 | 150.7→150.7 | 150.6→150.6 |
+| mixed | 2 | 14.23→25.68 | 1.02→1.02 | 122.69→62.85 | 152.2→151.2 | 152.0→151.0 |
+| mixed | 4 | 14.15→25.44 | 1.02→1.04 | 223.87→133.72 | 152.4→149.9 | 152.2→149.7 |
+| mixed | 8 | 13.87→25.22 | 1.01→1.03 | 452.84→242.14 | 153.1→148.7 | 152.9→148.5 |
+| mixed_ingestion | 1 | 14.73→25.05 | 1.01→1.00 | 67.68→39.91 | 148.6→148.1 | 148.4→147.9 |
+| mixed_ingestion | 2 | 10.88→12.90 | 1.01→1.03 | 128.03→101.82 | 149.8→145.6 | 149.6→145.4 |
+| mixed_ingestion | 4 | 10.69→14.00 | 1.04→1.06 | 185.04→128.59 | 150.3→149.2 | 150.1→149.0 |
+| mixed_ingestion | 8 | 12.18→17.45 | 1.03→1.05 | 296.03→215.86 | 152.4→148.0 | 152.3→147.8 |
+
+Caller-thread throughput improved vs control but effective cores
+near 1 on this Python/formatting workload; not a reason to add
+parallelism. Different wave sizes in mixed cases have different
+composition, so do not equate tasks across those configurations.
+
+| Requests | Complete | Early close | Consumer errors | Path failures | Final RSS/PSS/USS MiB | FDs |
+|---|---|---|---|---|---|---|
+| 60 | 51 | 3 | 3 | 3 | 156.36/148.62/148.44 | 3 |
+| 300 | 255 | 15 | 15 | 15 | 156.36/148.62/148.44 | 3 |
+
+Lifecycle exercises natural 60 and 300 request sequences, alternating
+small and larger rich data, same results reused, slow consumers,
+explicit abandonment, consumer exception, unavailable output path,
+externally retained results. Held results match afterward; completed
+or closed generator frames gone, weakref to unretained result and
+native source record released. No GC/allocator trim, hidden staging
+or file leaks. Stable physical samples are evidence of bounded
+retention on these cases, not a guarantee of universal allocator RSS.
+
+### Scientific/byte gates and integrity
+
+[Dedicated pinned S.5F formatting fixture](tests/data/scientific_exports_s5f.json),
+[durable tests](tests/test_scientific_streaming.py),
+[exact archive comparison](build/s5g/verification/exact-exports.json).
+132 configurations with CSV/TSV and both ISO settings, all supported
+result classes and kinds; archived S.5F materialized/file, candidate
+materialized/file and 1/113/1024/65536-byte streams exact. Unicode
+and astral chars, embedded delimiters/quotes/newlines, long metadata,
+empty/singleton results, −0/subnormal/nonfinite, valid/invalid status,
+duplicates and rejections, mixed/missing units, unavailable coverage.
+Also exercise invalid options before creation, exclusive/overwrite,
+permission/unavailable path, partial consumer writes, consumer
+exception, early close, Unicode encode failure, RAW snapshots and
+fallback partial-file behavior. No historical golden regenerated.
+Fixture SHA created directly from archived S.5F for this new test only.
+
+Native numerical dispatcher retained. For frozen reference gate,
+scope `NPY_DISABLE_CPU_FEATURES=X86_V4,AVX512_ICL` and
+`OPENBLAS_CORETYPE=Haswell` to those subprocesses only (same
+documented S.5F reference dispatch). Prior two exact barycentric
+S.5C failures on native SIMD dispatch reproduced against archived
+S.5F; no code/tolerance workaround. Reused checksum-pinned S.5F
+verification copies of S.2 and S.4 reference data, not regenerated.
+Original ignored S.2–S.5E artifact directories unavailable as noted
+in S.5F. Reused fixture bytes/replayed available S.5F supplemental
+632/570 comparisons, not a claim about missing original prior-phase
+audit outputs.
+
+| Gate | Final outcome |
+|---|---|
+| Current SALSA, reference-compatible | [329 passed, 2 xfailed, 48 warnings](build/s5g/verification/current-reference.log) |
+| Current SALSA, native dispatch | [329 passed, 2 xfailed, 48 warnings](build/s5g/verification/current-native.log) |
+| Frozen historical/astronomy, reference-compatible | [88 passed, 106 warnings](build/s5g/verification/regression-reference.log) |
+| Frozen on native dispatch, separately reported | [86 passed; same 2 pre-existing exact failures](build/s5g/verification/regression-native.log), [archived S.5F reproductions](build/s5g/verification/native-astronomy-control.log) |
+| S.5G dedicated tests | [9 passed](build/s5g/verification/focused.log), including 132 exact byte/option fixtures |
+| S.5D.1 process ingestion | existing 17 cases included in full current suite |
+| Frozen fingerprints | [868 historical arrays, 16 native occurrences exact](build/s5g/verification/legacy-compare.exit), also equal to recorded S.5F |
+| S.5D/S.5E available supplemental | [632 FITS occurrences](build/s5g/verification/fits-compare-s5f.exit), [570 spectral fingerprints](build/s5g/verification/spectral-compare-s5f.exit) exact to archived control and S.5F replay artifacts |
+| Tagged S.3 spectral | [36,578 values with zero delta, report byte-exact](build/s5g/verification/s3-compare-s5f.exit) |
+| Independent S.4 | [18 complete typed cases and exports, 126 tagged tables](build/s5g/verification/s4-exact.json), [exact to recorded S.5F](build/s5g/verification/s5f-s4-compare.exit) |
+| S.5F numerical replay | [170 distinct staged fingerprints from 810 pairs and 18 rank cases from 90 pairs](build/s5g/verification/s5f-fingerprints.json); [81 final public and 10 workflow pairs](build/s5g/verification/s5f-final-check.log) |
+| S.5F adversarial/serialization | [1,015 edge comparisons, 448 archived-vs-candidate exports, same record](build/s5g/verification/s5f-edge-compare.exit) |
+| SSDDR selected compatibility | [298 passed, 1 skipped, 12 deselected, 70 warnings](build/s5g/verification/ssddr.log) |
+| Online analysis/binary/viewer | [42 passed](build/s5g/verification/online.log) |
+
+417 distinct SALSA passes on reference-compatible configuration.
+Expected native gate failures are exactly the S.5F multiple-block
+barycentric bit check and Shapiro conjunction masks, including in the
+archived S.5F source; do not fix through serialization or change
+scientific tolerances. Current suite passes in both environments.
+Dataset-only numerical source files byte-identical to S.5F. Consumer
+tests ran on disposable copies using existing sibling environments;
+original sibling trees unmodified. [Integrity](build/s5g/verification/integrity.json):
+434 checked hashes exact (252 historical inputs/reference tables and
+182 S.5F audit artifacts); installed dependency RECORD hashes,
+pyproject and original AGENTS byte prefix retained.
+
+
+### Decisions and next gates
+
+| Candidate | Export type | Absolute wall impact | CPU impact | Peak memory impact | Retained | Exact status | Decision |
+|---|---|---|---|---|---|---|---|
+| Shallow scalar fields, local diagnostics/encoder, date | rich 10k | 656→370 ms returned | 654→369 ms | full string still 46.73 MiB trace peak | same result | exact | accepted |
+| Direct safe numeric row formatting | 100k periodogram | 377→189 ms returned | 376→189 ms | 19.99→19.73 MiB full string peak; no row accumulator of all rows | same | exact | accepted |
+| Source membership views and rejection merge | 10k prepared | 353→208 ms returned | 352→207 ms | drops whole gathered arrays/dict for prepared | same | exact | accepted |
+| UTF-8 pull iterator 64 KiB | 10k rich delivered bytes | 678→398 ms; first ~2 ms | 676→397 ms | complete string/encode replaced by ~.321 MiB tracked scratch | caller choice | exact | accepted additive |
+| Packed pre-open snapshot / per-scan encoding | 60 default RAW | 757→691 ms | 755→690 ms | 30.06→10.23 MiB trace | same | exact | accepted |
+| ASCII/text chunk join | curve/window | some faster ASCII screens | mixed | higher Unicode/list/encode peaks | caller would keep text | exact tested | not adopted |
+| 4/16 KiB, 256 KiB/1 MiB default | iterable | first/call tradeoffs | mixed | 1 MiB may exceed 2 MiB actual | same | exact | 64 KiB default |
+| Join all records vs StringIO | materialized | 38.74→38.43 ms 1k rich | small | same 4.65 MiB on probe; explicit full record list | same | exact | not adopted |
+| Binary coalescing for existing file API | CSV file | 43.61→41.44 ms rich; 32.38→33.80 ms periodogram | mixed | ~.154→.325 MiB rich | same | exact success, failure boundaries differ | not adopted |
+| Generic str/alternate float writer | scientific rows | not a valid comparison | — | — | — | format differs e.g. .1/signed zero/subnormal | rejected |
+| Live RAW views after open | RAW | would avoid packed copy | — | smaller but no snapshot | would observe edits | publication semantics differ | rejected |
+| Change scientific calculation, FITS or transactional publication | all | not measured | — | — | same | not authorized | unchanged |
+
+Known limitations: large complete strings remain O(output), wide
+VI/FI formats still dominated by row format/escaping and may have
+small latency regressions, true filesystem durability not measured,
+provenance still must be produced in full, malformed external
+noncanonical rejections use a bounded but slower compatibility scan.
+Per-export buffering and caller-held output multiply with independent
+requests; no application admission changed. Packed RAW snapshot remains
+input-sized by design. Native-dispatch astronomy sensitivity stays on
+the S.5H checklist (confirm under load/worker configurations; no
+numerical correction without independent approval). S.5H should replay
+sustained mixed admission and disposal with actual server payload sizes,
+including stalled consumers and concurrent ingestion, on deployment
+hardware; do not begin it here.
+
+S.7 prospective Online integration: use the pull iterator for an
+explicit scientific CSV/TSV route only after schema and provenance
+parity review. Existing Online Desktop-style text/CSV and ZIP assembly
+([export code](../rt4-simple-fits-viewer/src/rt4_simple_fits_viewer/api/exports.py))
+and RT4B are different contracts; do not silently substitute.
+Application should authorize/snapshot the requested immutable result,
+account for slow clients and per-response buffers, close iterators on
+disconnect, own MIME/download headers and compression, and keep archive
+publication/cancellation outside SALSA. Direct expected UTF-8 bytes
+can be consumed incrementally without full payload materialization;
+transport atomicity is not supplied by iteration. No sibling integration
+or SSDDR migration during S.5G.
+
+**Verdict:** S.5G implementation and verification complete, stop for
+maintainer review. No S.5H, SSDDR/native backend migration, commit,
+push or release.

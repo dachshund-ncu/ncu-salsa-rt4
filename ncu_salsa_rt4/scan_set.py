@@ -24,6 +24,10 @@ from .astronomy import configured_astronomy
 from .scientific_contracts import RawMode, RawReductionProvenance
 
 
+def _json_scan(spectra):
+    return {f"bbc_{i + 1}": spectrum.tolist() for i, spectrum in enumerate(spectra)}
+
+
 class ScanSet:
     def __init__(
         self,
@@ -275,23 +279,32 @@ class ScanSet:
         self,
         filename: str = "spectral_data.json",
     ) -> None:
-        dictionaries = []
-
-        for scan_single in self.scans:
-            scan_dictionary = {}
-
-            for bbc_index, spectrum in enumerate(
-                scan_single.spectr_bbc_final
-            ):
-                scan_dictionary[
-                    f"bbc_{bbc_index + 1}"
-                ] = spectrum.tolist()
-
-            dictionaries.append(scan_dictionary)
-
+        # Snapshot mutable samples before opening/truncating the output,
+        # as the legacy Python lists did. Keep normal RAW snapshots packed
+        # and box only one scan at a time. Nonstandard caller-edited arrays
+        # keep the original conversion and json.dump path.
+        snapshots = []
+        legacy = None
+        for scan in self.scans:
+            spectra = scan.spectr_bbc_final
+            if (legacy is None and type(spectra) is np.ndarray
+                    and spectra.ndim == 2 and spectra.dtype == np.dtype(np.float64)):
+                snapshots.append(spectra.copy())
+            else:
+                if legacy is None:
+                    legacy = [_json_scan(item) for item in snapshots]
+                    snapshots.clear()
+                legacy.append(_json_scan(spectra))
         with open(filename, "w", encoding="utf-8") as json_file:
-            json.dump(
-                dictionaries,
-                json_file,
-                indent=4,
-            )
+            if legacy is not None or not snapshots:
+                json.dump(legacy if legacy is not None else [], json_file, indent=4)
+                return
+            prefix = "[\n    "
+            for spectra in snapshots:
+                # The outer list contributes exactly one four-space
+                # indentation level to each standalone object.
+                body = json.dumps(_json_scan(spectra), indent=4)
+                json_file.write(prefix)
+                json_file.write(body.replace("\n", "\n    "))
+                prefix = ",\n    "
+            json_file.write("\n]")
