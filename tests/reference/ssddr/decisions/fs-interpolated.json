@@ -1,0 +1,1036 @@
+{
+  "source": "cepa",
+  "observation_mjd": 59618.066550925934,
+  "raw_first_iso": "2022-02-08T01:29:49",
+  "observation_is_synthetic": false,
+  "on_off": false,
+  "raw_scan_count": 20,
+  "raw_member_basenames": [
+    "CEPA_0001.DAT",
+    "CEPA_0002.DAT",
+    "CEPA_0003.DAT",
+    "CEPA_0004.DAT",
+    "CEPA_0005.DAT",
+    "CEPA_0006.DAT",
+    "CEPA_0007.DAT",
+    "CEPA_0008.DAT",
+    "CEPA_0009.DAT",
+    "CEPA_0010.DAT",
+    "CEPA_0011.DAT",
+    "CEPA_0012.DAT",
+    "CEPA_0013.DAT",
+    "CEPA_0014.DAT",
+    "CEPA_0015.DAT",
+    "CEPA_0016.DAT",
+    "CEPA_0017.DAT",
+    "CEPA_0018.DAT",
+    "CEPA_0019.DAT",
+    "CEPA_0020.DAT"
+  ],
+  "channel_count": 2048,
+  "grid_differences": null,
+  "effective": {
+    "LHC": {
+      "bbc": 3,
+      "acceptance_order_zero_based": [
+        1,
+        2,
+        4,
+        5,
+        7,
+        8
+      ],
+      "statuses": [
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED"
+      ],
+      "scans": [
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 6,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 7,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 6,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 6,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 6,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 6,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        }
+      ],
+      "final": {
+        "baseline": {
+          "order": 4,
+          "bounds": [
+            [
+              2,
+              512
+            ],
+            [
+              1536,
+              2046
+            ]
+          ],
+          "edge_fraction": 0.01
+        },
+        "rfi": [
+          [
+            6,
+            8
+          ]
+        ],
+        "reason": "",
+        "model": null,
+        "has_labels": false,
+        "coefficient": 14.8946743899715,
+        "calibration": {
+          "method": "INTERP",
+          "table": "CALTAB_M/CALTAB_L1",
+          "checksum": "96c2044ee7c08c292053282aa8814e5b4f75d10b718f794f1945d011d9e4c75f",
+          "generation": "9f99ca4608174dd4a14e6cd46436f3bc",
+          "epochs": [
+            59618.0,
+            59619.0
+          ],
+          "observation_mjd": 59618.066550925934,
+          "coverage": [
+            59140.0,
+            61386.0
+          ]
+        }
+      },
+      "calibration": {
+        "method": "INTERP",
+        "table": "CALTAB_M/CALTAB_L1",
+        "checksum": "96c2044ee7c08c292053282aa8814e5b4f75d10b718f794f1945d011d9e4c75f",
+        "generation": "9f99ca4608174dd4a14e6cd46436f3bc",
+        "epochs": [
+          59618.0,
+          59619.0
+        ],
+        "observation_mjd": 59618.066550925934,
+        "coverage": [
+          59140.0,
+          61386.0
+        ]
+      }
+    },
+    "RHC": {
+      "bbc": 4,
+      "acceptance_order_zero_based": [
+        0,
+        2,
+        3,
+        4,
+        6,
+        7,
+        8
+      ],
+      "statuses": [
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED"
+      ],
+      "scans": [
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 5,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        }
+      ],
+      "final": {
+        "baseline": {
+          "order": 3,
+          "bounds": [
+            [
+              2,
+              512
+            ],
+            [
+              1536,
+              2046
+            ]
+          ],
+          "edge_fraction": 0.01
+        },
+        "rfi": [
+          [
+            6,
+            8
+          ]
+        ],
+        "reason": "",
+        "model": null,
+        "has_labels": false,
+        "coefficient": 12.660855124954951,
+        "calibration": {
+          "method": "INTERP",
+          "table": "CALTAB_M/CALTAB_R1",
+          "checksum": "18e0f4448582f86bf0a1b74662ca4954f74b5b968bb99378cba71d355358b627",
+          "generation": "9f99ca4608174dd4a14e6cd46436f3bc",
+          "epochs": [
+            59618.0,
+            59619.0
+          ],
+          "observation_mjd": 59618.066550925934,
+          "coverage": [
+            59140.0,
+            61386.0
+          ]
+        }
+      },
+      "calibration": {
+        "method": "INTERP",
+        "table": "CALTAB_M/CALTAB_R1",
+        "checksum": "18e0f4448582f86bf0a1b74662ca4954f74b5b968bb99378cba71d355358b627",
+        "generation": "9f99ca4608174dd4a14e6cd46436f3bc",
+        "epochs": [
+          59618.0,
+          59619.0
+        ],
+        "observation_mjd": 59618.066550925934,
+        "coverage": [
+          59140.0,
+          61386.0
+        ]
+      }
+    }
+  },
+  "fits_headers": [
+    [
+      [
+        "SIMPLE",
+        true,
+        "conforms to FITS standard"
+      ],
+      [
+        "BITPIX",
+        8,
+        "array data type"
+      ],
+      [
+        "NAXIS",
+        0,
+        "number of array dimensions"
+      ],
+      [
+        "EXTEND",
+        true,
+        ""
+      ],
+      [
+        "ORIGIN",
+        "TCfA",
+        "Torun Centre for Astronomy"
+      ],
+      [
+        "SOFTWARE",
+        "simpleSingleDishDataReductor",
+        "Reduction software"
+      ],
+      [
+        "VERSION",
+        "1.30",
+        "Reduction software release"
+      ],
+      [
+        "AUTHOR",
+        "Michal Durjasz (TCfA)",
+        "Software author."
+      ],
+      [
+        "CONTACT",
+        "md@astro.umk.pl",
+        "Contact to software author."
+      ]
+    ],
+    [
+      [
+        "XTENSION",
+        "BINTABLE",
+        "binary table extension"
+      ],
+      [
+        "BITPIX",
+        8,
+        "array data type"
+      ],
+      [
+        "NAXIS",
+        2,
+        "number of array dimensions"
+      ],
+      [
+        "NAXIS1",
+        8,
+        "length of dimension 1"
+      ],
+      [
+        "NAXIS2",
+        2048,
+        "length of dimension 2"
+      ],
+      [
+        "PCOUNT",
+        0,
+        "number of group parameters"
+      ],
+      [
+        "GCOUNT",
+        1,
+        "number of groups"
+      ],
+      [
+        "TFIELDS",
+        2,
+        "number of table fields"
+      ],
+      [
+        "TTYPE1",
+        "Pol 1",
+        ""
+      ],
+      [
+        "TFORM1",
+        "E",
+        ""
+      ],
+      [
+        "TUNIT1",
+        "Jy",
+        ""
+      ],
+      [
+        "TTYPE2",
+        "Pol 2",
+        ""
+      ],
+      [
+        "TFORM2",
+        "E",
+        ""
+      ],
+      [
+        "TUNIT2",
+        "Jy",
+        ""
+      ],
+      [
+        "AUTHOR",
+        "Michal Durjasz",
+        ""
+      ],
+      [
+        "INSTRUME",
+        "MYLOVE",
+        ""
+      ],
+      [
+        "TELESCOP",
+        "RT4",
+        ""
+      ],
+      [
+        "ORIGIN",
+        "TRAO",
+        ""
+      ],
+      [
+        "OBSERVER",
+        null,
+        "Observer unavailable in reader metadata"
+      ],
+      [
+        "OBJECT",
+        "cepa",
+        "Name of the observed object"
+      ],
+      [
+        "EQUINOX",
+        2000.0,
+        "Equinox of celestial coordinate system"
+      ],
+      [
+        "SRC_RA",
+        "22h56m18s",
+        "RA of source"
+      ],
+      [
+        "SRC_DEC",
+        "62d01m50s",
+        "DEC of source"
+      ],
+      [
+        "DATE-OBS",
+        "2022-02-08T01:29:49",
+        "Format: 'yyyy-mm-ddTHH:MM:SS[.sss]'"
+      ],
+      [
+        "GRIDMATCH",
+        true,
+        "LHC and RHC spectral grids match"
+      ],
+      [
+        "FREQ",
+        6668518000.0,
+        "Rest frequency in Hz"
+      ],
+      [
+        "FRQ_BEG",
+        6667.5847316790805,
+        "Frequency of first FITS row [MHz]"
+      ],
+      [
+        "FRQ_MID",
+        6668.5847316790805,
+        "Center frequency [MHz]"
+      ],
+      [
+        "FRQ_END",
+        6669.5847316790805,
+        "Frequency of last FITS row [MHz]"
+      ],
+      [
+        "FRQ_RANG",
+        2.0,
+        "Bandwidth [MHz]"
+      ],
+      [
+        "VEL_BEG",
+        41.95636930153123,
+        "Radio LSR velocity of first FITS row [km/s]"
+      ],
+      [
+        "VEL_END",
+        -47.956399322629416,
+        "Radio LSR velocity of last FITS row [km/s]"
+      ],
+      [
+        "VSYS",
+        -3.0,
+        "System velocity in km/s."
+      ],
+      [
+        "DOPP_VSU",
+        11.192448359715975,
+        "First raw scan solar LSR term [km/s]"
+      ],
+      [
+        "DOPP_VOB",
+        -14.27327617573621,
+        "First raw scan barycentric correction [km/s]"
+      ],
+      [
+        "DOPP_VTO",
+        0.0,
+        "Residual Doppler correction on LSR grid [km/s]"
+      ],
+      [
+        "RESTFRQ",
+        6668518000.0,
+        ""
+      ],
+      [
+        "MOLECULE",
+        "CH3OH 6668",
+        "Nominal transition for LHC rest setting"
+      ],
+      [
+        "TIME",
+        "2022-02-08T01:29:49",
+        ""
+      ],
+      [
+        "AZ",
+        187.542,
+        ""
+      ],
+      [
+        "Z",
+        64.158,
+        ""
+      ],
+      [
+        "SCAN_TYP",
+        "FINAL",
+        ""
+      ],
+      [
+        "BBC1",
+        3,
+        "LHC BBC slot (one-based)"
+      ],
+      [
+        "BBCID1",
+        3,
+        "LHC hardware BBC ID from first raw scan"
+      ],
+      [
+        "TSYS1",
+        23.3,
+        "LHC reader Tsys, first raw scan [K]"
+      ],
+      [
+        "FREQ1",
+        6668518000.0,
+        "LHC rest frequency [Hz]"
+      ],
+      [
+        "FRQ_MIN1",
+        6667.5847316790805,
+        "LHC minimum frequency [MHz]"
+      ],
+      [
+        "FRQ_MAX1",
+        6669.5847316790805,
+        "LHC maximum frequency [MHz]"
+      ],
+      [
+        "VEL_MIN1",
+        -47.956399322629416,
+        "LHC minimum radio LSR velocity [km/s]"
+      ],
+      [
+        "VEL_MAX1",
+        41.95636930153123,
+        "LHC maximum radio LSR velocity [km/s]"
+      ],
+      [
+        "CALCOEF1",
+        14.8946743899715,
+        "LHC calibration factor [Jy/K]"
+      ],
+      [
+        "CALMETH1",
+        "INTERP",
+        "LHC calibration method"
+      ],
+      [
+        "CALTAB1",
+        "CALTAB_M/CALTAB_L1",
+        ""
+      ],
+      [
+        "CALSHA1",
+        "96c2044ee7c08c292053282aa8814e5b4f75d10b718f794f1945d011d9e4c75f",
+        ""
+      ],
+      [
+        "CALGEN1",
+        "9f99ca4608174dd4a14e6cd46436f3bc",
+        ""
+      ],
+      [
+        "CALOBS1",
+        59618.066550925934,
+        "Observation epoch used [MJD]"
+      ],
+      [
+        "CALMJD1A",
+        59618.0,
+        "Lower calibration epoch [MJD]"
+      ],
+      [
+        "CALMJD1B",
+        59619.0,
+        "Upper calibration epoch [MJD]"
+      ],
+      [
+        "BBC2",
+        4,
+        "RHC BBC slot (one-based)"
+      ],
+      [
+        "BBCID2",
+        8,
+        "RHC hardware BBC ID from first raw scan"
+      ],
+      [
+        "TSYS2",
+        25.8,
+        "RHC reader Tsys, first raw scan [K]"
+      ],
+      [
+        "FREQ2",
+        6668518000.0,
+        "RHC rest frequency [Hz]"
+      ],
+      [
+        "FRQ_MIN2",
+        6667.5847316790805,
+        "RHC minimum frequency [MHz]"
+      ],
+      [
+        "FRQ_MAX2",
+        6669.5847316790805,
+        "RHC maximum frequency [MHz]"
+      ],
+      [
+        "VEL_MIN2",
+        -47.956399322629416,
+        "RHC minimum radio LSR velocity [km/s]"
+      ],
+      [
+        "VEL_MAX2",
+        41.95636930153123,
+        "RHC maximum radio LSR velocity [km/s]"
+      ],
+      [
+        "CALCOEF2",
+        12.660855124954951,
+        "RHC calibration factor [Jy/K]"
+      ],
+      [
+        "CALMETH2",
+        "INTERP",
+        "RHC calibration method"
+      ],
+      [
+        "CALTAB2",
+        "CALTAB_M/CALTAB_R1",
+        ""
+      ],
+      [
+        "CALSHA2",
+        "18e0f4448582f86bf0a1b74662ca4954f74b5b968bb99378cba71d355358b627",
+        ""
+      ],
+      [
+        "CALGEN2",
+        "9f99ca4608174dd4a14e6cd46436f3bc",
+        ""
+      ],
+      [
+        "CALOBS2",
+        59618.066550925934,
+        "Observation epoch used [MJD]"
+      ],
+      [
+        "CALMJD2A",
+        59618.0,
+        "Lower calibration epoch [MJD]"
+      ],
+      [
+        "CALMJD2B",
+        59619.0,
+        "Upper calibration epoch [MJD]"
+      ]
+    ]
+  ],
+  "warning_events": []
+}

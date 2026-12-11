@@ -8797,3 +8797,63 @@ changes are documentation and ignored audit artifacts.
 This is a scientific migration entry recommendation. The actual archive
 server and unrestricted native RAW inputs remain subject to the documented
 deployment gates. Stop for maintainer review.
+
+
+## Phase S.6A — SSDDR migration audit and scientific reference baseline
+
+S.5H was accepted and the S.5 optimization programme is closed.
+S.6A adds a tracked scientific migration reference, architecture
+and contract inventory, proposed public interfaces and staged plan.
+Production algorithms and existing historical references are preserved.
+ASCII AVR ingestion is outside SALSA 1.0. This supersedes its S.5H
+active checklist entry and preserves that historical audit.
+
+- **Source and branch policy.** SALSA entry
+  `ecd8d4f5dc216c79cec4a63a5635cf9251c3a324` on clean `main`.
+  Audited SSDDR `421f70b80b619b5427fa7eeb2994cce332c99934` on clean
+  `main`, two commits above `origin/main`, latest local tag `v1.30`.
+  This exact audited SSDDR revision is the proposed origin of the later
+  `salsa-backend-migration` branch, subject to explicit authorization.
+  Execute scientific reference through the exact pinned SSDDR source
+  and SALSA RAW `9aeeb15dc6bbd3adba2a7e074186ffa2877d7a7f`, independently
+  of later migrated code. [Branch and packaging plan](docs/ssddr-migration/migration-plan.md)
+- **Frozen evidence.** Five products span two real frequency-switch
+  archives, one real on-off archive, a factory-automatic decision replay
+  and a short synthetic mismatched-grid case. Complete replay matched
+  1,703 array fingerprints, six metadata records and five byte-identical
+  FITS files from effective decisions without ONNX inference. Pin the
+  actual CALTAB_M/X payloads, generation and provenance. The artifacts
+  exercise strict in-range interpolation, explicit endpoint fallback,
+  absent calibration, manual factors, validity masks and invalid
+  transactions. The verified calibration corpus lacks a 22 GHz table.
+  [Reference manifest](tests/reference/ssddr/manifest.json) ·
+  [Baseline and replay](docs/ssddr-migration/baseline.md)
+- **Scientific ownership.** Preserve SSDDR scan/final boundary conventions,
+  ordinary polynomial fits, phase folding, order-sensitive equal means,
+  diagnostic RMS, direct calibration state/provenance and final FITS
+  sample orientation/types. SSDDR's working Stokes V is RHC minus LHC
+  before Float32 FITS export. SALSA's existing FITS reader divides the
+  difference by two after reading and masking. Deterministic kernels
+  and science serialization belong in SALSA. SSDDR retains user and
+  model decisions, Qt, CLI and automation orchestration, calibration
+  acquisition, workspace history/drafts and publication.
+  [Architecture](docs/ssddr-migration/architecture.md) ·
+  [Scientific contracts](docs/ssddr-migration/scientific-contracts.md)
+- **Regression.** SALSA had 329 existing reference-compatible passes,
+  six new reference tests, and 88 frozen reference-compatible passes.
+  Current native had 335 passes with two known RAW xfails. Native
+  frozen replay reproduced both known exact barycentric failures.
+  Each complete SSDDR run gave 382 passed and one PowerShell-dependent
+  skip, once with its pinned reader and once with current SALSA.
+  Current RAW handoff was pair-sample exact on all three real archives;
+  the largest LSR difference was 1.42e-14 km/s within the existing
+  tolerance. The unrestricted native Shapiro deployment limitation
+  remains documented. [Regression details](docs/ssddr-migration/baseline.md)
+- **Next gate.** S.6B should implement and verify the deterministic
+  kernels one operation at a time against the frozen reference.
+  Independent calibration/writer, complete reduction composition,
+  SSDDR integration and duplicate removal are separate S.6C–S.6F
+  stages. [API, risks and implementation sequence](docs/ssddr-migration/migration-plan.md)
+
+**Recommended status: S.6A COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6B.**
+Stop for maintainer review.

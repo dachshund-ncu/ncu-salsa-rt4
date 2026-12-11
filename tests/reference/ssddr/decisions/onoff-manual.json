@@ -1,0 +1,1485 @@
+{
+  "source": "g111p25",
+  "observation_mjd": 57830.94540133102,
+  "raw_first_iso": "2017-03-18T22:28:13",
+  "observation_is_synthetic": false,
+  "on_off": true,
+  "raw_scan_count": 40,
+  "raw_member_basenames": [
+    "G111P25_0001.DAT",
+    "G111P25_0002.DAT",
+    "G111P25_0003.DAT",
+    "G111P25_0004.DAT",
+    "G111P25_0005.DAT",
+    "G111P25_0006.DAT",
+    "G111P25_0007.DAT",
+    "G111P25_0008.DAT",
+    "G111P25_0009.DAT",
+    "G111P25_0010.DAT",
+    "G111P25_0011.DAT",
+    "G111P25_0012.DAT",
+    "G111P25_0013.DAT",
+    "G111P25_0014.DAT",
+    "G111P25_0015.DAT",
+    "G111P25_0016.DAT",
+    "G111P25_0017.DAT",
+    "G111P25_0018.DAT",
+    "G111P25_0019.DAT",
+    "G111P25_0020.DAT",
+    "G111P25_0021.DAT",
+    "G111P25_0022.DAT",
+    "G111P25_0023.DAT",
+    "G111P25_0024.DAT",
+    "G111P25_0025.DAT",
+    "G111P25_0026.DAT",
+    "G111P25_0027.DAT",
+    "G111P25_0028.DAT",
+    "G111P25_0029.DAT",
+    "G111P25_0030.DAT",
+    "G111P25_0031.DAT",
+    "G111P25_0032.DAT",
+    "G111P25_0033.DAT",
+    "G111P25_0034.DAT",
+    "G111P25_0035.DAT",
+    "G111P25_0036.DAT",
+    "G111P25_0037.DAT",
+    "G111P25_0038.DAT",
+    "G111P25_0039.DAT",
+    "G111P25_0040.DAT"
+  ],
+  "channel_count": 4096,
+  "grid_differences": null,
+  "effective": {
+    "LHC": {
+      "bbc": 3,
+      "acceptance_order_zero_based": [
+        1,
+        2,
+        4,
+        5,
+        7,
+        8,
+        10,
+        11,
+        13,
+        14,
+        16,
+        17,
+        19
+      ],
+      "statuses": [
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED"
+      ],
+      "scans": [
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 5,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 4,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        }
+      ],
+      "final": {
+        "baseline": {
+          "order": 1,
+          "bounds": [
+            [
+              2,
+              1024
+            ],
+            [
+              3072,
+              4094
+            ]
+          ],
+          "edge_fraction": 0.02
+        },
+        "rfi": [
+          [
+            6,
+            8
+          ]
+        ],
+        "reason": "",
+        "model": null,
+        "has_labels": false,
+        "coefficient": 1.15,
+        "calibration": null
+      },
+      "calibration": {
+        "method": "MANUAL",
+        "table": null,
+        "checksum": null,
+        "generation": null,
+        "epochs": null,
+        "observation_mjd": null,
+        "coverage": null
+      }
+    },
+    "RHC": {
+      "bbc": 2,
+      "acceptance_order_zero_based": [
+        0,
+        2,
+        3,
+        4,
+        6,
+        7,
+        8,
+        10,
+        11,
+        12,
+        14,
+        15,
+        16,
+        18,
+        19
+      ],
+      "statuses": [
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "DISCARDED",
+        "ADDED",
+        "ADDED"
+      ],
+      "scans": [
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 3,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": null,
+          "rfi": [],
+          "reason": "Explicit audit rejection",
+          "model": null,
+          "has_labels": false,
+          "accepted": false
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [
+            [
+              13,
+              15
+            ],
+            [
+              2048,
+              2048
+            ]
+          ],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 2,
+            "bounds": [
+              [
+                2,
+                819
+              ],
+              [
+                1365,
+                2048
+              ],
+              [
+                3072,
+                4094
+              ]
+            ],
+            "edge_fraction": 0.02
+          },
+          "rfi": [],
+          "reason": "",
+          "model": null,
+          "has_labels": false,
+          "accepted": true
+        }
+      ],
+      "final": {
+        "baseline": {
+          "order": 3,
+          "bounds": [
+            [
+              2,
+              1024
+            ],
+            [
+              3072,
+              4094
+            ]
+          ],
+          "edge_fraction": 0.02
+        },
+        "rfi": [
+          [
+            6,
+            8
+          ]
+        ],
+        "reason": "",
+        "model": null,
+        "has_labels": false,
+        "coefficient": 1.35,
+        "calibration": null
+      },
+      "calibration": {
+        "method": "MANUAL",
+        "table": null,
+        "checksum": null,
+        "generation": null,
+        "epochs": null,
+        "observation_mjd": null,
+        "coverage": null
+      }
+    }
+  },
+  "fits_headers": [
+    [
+      [
+        "SIMPLE",
+        true,
+        "conforms to FITS standard"
+      ],
+      [
+        "BITPIX",
+        8,
+        "array data type"
+      ],
+      [
+        "NAXIS",
+        0,
+        "number of array dimensions"
+      ],
+      [
+        "EXTEND",
+        true,
+        ""
+      ],
+      [
+        "ORIGIN",
+        "TCfA",
+        "Torun Centre for Astronomy"
+      ],
+      [
+        "SOFTWARE",
+        "simpleSingleDishDataReductor",
+        "Reduction software"
+      ],
+      [
+        "VERSION",
+        "1.30",
+        "Reduction software release"
+      ],
+      [
+        "AUTHOR",
+        "Michal Durjasz (TCfA)",
+        "Software author."
+      ],
+      [
+        "CONTACT",
+        "md@astro.umk.pl",
+        "Contact to software author."
+      ]
+    ],
+    [
+      [
+        "XTENSION",
+        "BINTABLE",
+        "binary table extension"
+      ],
+      [
+        "BITPIX",
+        8,
+        "array data type"
+      ],
+      [
+        "NAXIS",
+        2,
+        "number of array dimensions"
+      ],
+      [
+        "NAXIS1",
+        8,
+        "length of dimension 1"
+      ],
+      [
+        "NAXIS2",
+        4096,
+        "length of dimension 2"
+      ],
+      [
+        "PCOUNT",
+        0,
+        "number of group parameters"
+      ],
+      [
+        "GCOUNT",
+        1,
+        "number of groups"
+      ],
+      [
+        "TFIELDS",
+        2,
+        "number of table fields"
+      ],
+      [
+        "TTYPE1",
+        "Pol 1",
+        ""
+      ],
+      [
+        "TFORM1",
+        "E",
+        ""
+      ],
+      [
+        "TUNIT1",
+        "Jy",
+        ""
+      ],
+      [
+        "TTYPE2",
+        "Pol 2",
+        ""
+      ],
+      [
+        "TFORM2",
+        "E",
+        ""
+      ],
+      [
+        "TUNIT2",
+        "Jy",
+        ""
+      ],
+      [
+        "AUTHOR",
+        "Michal Durjasz",
+        ""
+      ],
+      [
+        "INSTRUME",
+        "MYLOVE",
+        ""
+      ],
+      [
+        "TELESCOP",
+        "RT4",
+        ""
+      ],
+      [
+        "ORIGIN",
+        "TRAO",
+        ""
+      ],
+      [
+        "OBSERVER",
+        null,
+        "Observer unavailable in reader metadata"
+      ],
+      [
+        "OBJECT",
+        "g111p25",
+        "Name of the observed object"
+      ],
+      [
+        "EQUINOX",
+        2000.0,
+        "Equinox of celestial coordinate system"
+      ],
+      [
+        "SRC_RA",
+        "23h16m10s",
+        "RA of source"
+      ],
+      [
+        "SRC_DEC",
+        "59d55m29s",
+        "DEC of source"
+      ],
+      [
+        "DATE-OBS",
+        "2017-03-18T22:28:13",
+        "Format: 'yyyy-mm-ddTHH:MM:SS[.sss]'"
+      ],
+      [
+        "GRIDMATCH",
+        true,
+        "LHC and RHC spectral grids match"
+      ],
+      [
+        "FREQ",
+        22235080000.0,
+        "Rest frequency in Hz"
+      ],
+      [
+        "FRQ_BEG",
+        22233.935660748473,
+        "Frequency of first FITS row [MHz]"
+      ],
+      [
+        "FRQ_MID",
+        22237.935660748473,
+        "Center frequency [MHz]"
+      ],
+      [
+        "FRQ_END",
+        22241.935660748473,
+        "Frequency of last FITS row [MHz]"
+      ],
+      [
+        "FRQ_RANG",
+        8.0,
+        "Bandwidth [MHz]"
+      ],
+      [
+        "VEL_BEG",
+        15.428965265766847,
+        "Radio LSR velocity of first FITS row [km/s]"
+      ],
+      [
+        "VEL_END",
+        -92.43391015453821,
+        "Radio LSR velocity of last FITS row [km/s]"
+      ],
+      [
+        "VSYS",
+        -38.5,
+        "System velocity in km/s."
+      ],
+      [
+        "DOPP_VSU",
+        10.447265452865244,
+        "First raw scan solar LSR term [km/s]"
+      ],
+      [
+        "DOPP_VOB",
+        -8.3453843900473,
+        "First raw scan barycentric correction [km/s]"
+      ],
+      [
+        "DOPP_VTO",
+        0.0,
+        "Residual Doppler correction on LSR grid [km/s]"
+      ],
+      [
+        "RESTFRQ",
+        22235080000.0,
+        ""
+      ],
+      [
+        "MOLECULE",
+        "H2O 22235",
+        "Nominal transition for LHC rest setting"
+      ],
+      [
+        "TIME",
+        "2017-03-18T22:28:13",
+        ""
+      ],
+      [
+        "AZ",
+        -178.968,
+        ""
+      ],
+      [
+        "Z",
+        28.469,
+        ""
+      ],
+      [
+        "SCAN_TYP",
+        "FINAL",
+        ""
+      ],
+      [
+        "BBC1",
+        3,
+        "LHC BBC slot (one-based)"
+      ],
+      [
+        "BBCID1",
+        3,
+        "LHC hardware BBC ID from first raw scan"
+      ],
+      [
+        "TSYS1",
+        109.0,
+        "LHC reader Tsys, first raw scan [K]"
+      ],
+      [
+        "FREQ1",
+        22235080000.0,
+        "LHC rest frequency [Hz]"
+      ],
+      [
+        "FRQ_MIN1",
+        22233.935660748473,
+        "LHC minimum frequency [MHz]"
+      ],
+      [
+        "FRQ_MAX1",
+        22241.935660748473,
+        "LHC maximum frequency [MHz]"
+      ],
+      [
+        "VEL_MIN1",
+        -92.43391015453821,
+        "LHC minimum radio LSR velocity [km/s]"
+      ],
+      [
+        "VEL_MAX1",
+        15.428965265766847,
+        "LHC maximum radio LSR velocity [km/s]"
+      ],
+      [
+        "CALCOEF1",
+        1.15,
+        "LHC calibration factor [Jy/K]"
+      ],
+      [
+        "CALMETH1",
+        "MANUAL",
+        "LHC calibration method"
+      ],
+      [
+        "BBC2",
+        2,
+        "RHC BBC slot (one-based)"
+      ],
+      [
+        "BBCID2",
+        2,
+        "RHC hardware BBC ID from first raw scan"
+      ],
+      [
+        "TSYS2",
+        115.3,
+        "RHC reader Tsys, first raw scan [K]"
+      ],
+      [
+        "FREQ2",
+        22235080000.0,
+        "RHC rest frequency [Hz]"
+      ],
+      [
+        "FRQ_MIN2",
+        22233.935660748473,
+        "RHC minimum frequency [MHz]"
+      ],
+      [
+        "FRQ_MAX2",
+        22241.935660748473,
+        "RHC maximum frequency [MHz]"
+      ],
+      [
+        "VEL_MIN2",
+        -92.43391015453821,
+        "RHC minimum radio LSR velocity [km/s]"
+      ],
+      [
+        "VEL_MAX2",
+        15.428965265766847,
+        "RHC maximum radio LSR velocity [km/s]"
+      ],
+      [
+        "CALCOEF2",
+        1.35,
+        "RHC calibration factor [Jy/K]"
+      ],
+      [
+        "CALMETH2",
+        "MANUAL",
+        "RHC calibration method"
+      ]
+    ]
+  ],
+  "warning_events": [
+    [
+      "RuntimeWarning",
+      "divide by zero encountered in divide"
+    ],
+    [
+      "RuntimeWarning",
+      "invalid value encountered in cast"
+    ],
+    [
+      "RuntimeWarning",
+      "divide by zero encountered in divide"
+    ],
+    [
+      "RuntimeWarning",
+      "invalid value encountered in cast"
+    ],
+    [
+      "RuntimeWarning",
+      "invalid value encountered in divide"
+    ],
+    [
+      "RuntimeWarning",
+      "divide by zero encountered in divide"
+    ]
+  ]
+}

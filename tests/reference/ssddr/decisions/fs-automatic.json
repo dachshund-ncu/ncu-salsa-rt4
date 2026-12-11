@@ -1,0 +1,1837 @@
+{
+  "source": "g30p398",
+  "observation_mjd": 57525.98765084876,
+  "raw_first_iso": "2016-05-17T23:32:57",
+  "observation_is_synthetic": false,
+  "on_off": false,
+  "raw_scan_count": 30,
+  "raw_member_basenames": [
+    "G30P398_0001.DAT",
+    "G30P398_0002.DAT",
+    "G30P398_0003.DAT",
+    "G30P398_0004.DAT",
+    "G30P398_0005.DAT",
+    "G30P398_0006.DAT",
+    "G30P398_0007.DAT",
+    "G30P398_0008.DAT",
+    "G30P398_0009.DAT",
+    "G30P398_0010.DAT",
+    "G30P398_0011.DAT",
+    "G30P398_0012.DAT",
+    "G30P398_0013.DAT",
+    "G30P398_0014.DAT",
+    "G30P398_0015.DAT",
+    "G30P398_0016.DAT",
+    "G30P398_0017.DAT",
+    "G30P398_0018.DAT",
+    "G30P398_0019.DAT",
+    "G30P398_0020.DAT",
+    "G30P398_0021.DAT",
+    "G30P398_0022.DAT",
+    "G30P398_0023.DAT",
+    "G30P398_0024.DAT",
+    "G30P398_0025.DAT",
+    "G30P398_0026.DAT",
+    "G30P398_0027.DAT",
+    "G30P398_0028.DAT",
+    "G30P398_0029.DAT",
+    "G30P398_0030.DAT"
+  ],
+  "channel_count": 2048,
+  "grid_differences": null,
+  "effective": {
+    "LHC": {
+      "bbc": 3,
+      "acceptance_order_zero_based": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "statuses": [
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED"
+      ],
+      "scans": [
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                628
+              ],
+              [
+                713,
+                2381
+              ],
+              [
+                2395,
+                4090
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                675
+              ],
+              [
+                684,
+                2381
+              ],
+              [
+                2395,
+                4086
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              676,
+              683
+            ],
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                679
+              ],
+              [
+                688,
+                1122
+              ],
+              [
+                1141,
+                2381
+              ],
+              [
+                2395,
+                4089
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              680,
+              687
+            ],
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                636
+              ],
+              [
+                715,
+                1071
+              ],
+              [
+                1076,
+                2381
+              ],
+              [
+                2395,
+                4090
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              680,
+              685
+            ],
+            [
+              1072,
+              1075
+            ],
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                675
+              ],
+              [
+                684,
+                1114
+              ],
+              [
+                1117,
+                2381
+              ],
+              [
+                2395,
+                4089
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              676,
+              683
+            ],
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                624
+              ],
+              [
+                742,
+                1102
+              ],
+              [
+                1170,
+                2381
+              ],
+              [
+                2395,
+                3050
+              ],
+              [
+                3053,
+                3092
+              ],
+              [
+                3225,
+                4088
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                159
+              ],
+              [
+                162,
+                677
+              ],
+              [
+                689,
+                768
+              ],
+              [
+                784,
+                873
+              ],
+              [
+                880,
+                1010
+              ],
+              [
+                1012,
+                2380
+              ],
+              [
+                2395,
+                3004
+              ],
+              [
+                3061,
+                3084
+              ],
+              [
+                3237,
+                3772
+              ],
+              [
+                3780,
+                4089
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              160,
+              161
+            ],
+            [
+              678,
+              688
+            ],
+            [
+              874,
+              879
+            ],
+            [
+              2381,
+              2394
+            ],
+            [
+              3773,
+              3779
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                675
+              ],
+              [
+                685,
+                963
+              ],
+              [
+                977,
+                2381
+              ],
+              [
+                2395,
+                4089
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              676,
+              684
+            ],
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                618
+              ],
+              [
+                745,
+                2381
+              ],
+              [
+                2395,
+                4089
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              677,
+              681
+            ],
+            [
+              2382,
+              2394
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                674
+              ],
+              [
+                687,
+                2380
+              ],
+              [
+                2394,
+                3156
+              ],
+              [
+                3159,
+                4086
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              675,
+              686
+            ],
+            [
+              2381,
+              2393
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                677
+              ],
+              [
+                684,
+                728
+              ],
+              [
+                765,
+                2381
+              ],
+              [
+                2394,
+                4089
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              678,
+              683
+            ],
+            [
+              2382,
+              2393
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                675
+              ],
+              [
+                687,
+                698
+              ],
+              [
+                705,
+                2381
+              ],
+              [
+                2394,
+                3202
+              ],
+              [
+                3213,
+                4089
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              676,
+              686
+            ],
+            [
+              2382,
+              2393
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                650
+              ],
+              [
+                661,
+                678
+              ],
+              [
+                686,
+                696
+              ],
+              [
+                713,
+                2381
+              ],
+              [
+                2394,
+                3158
+              ],
+              [
+                3177,
+                4088
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              679,
+              685
+            ],
+            [
+              2382,
+              2393
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                642
+              ],
+              [
+                733,
+                2381
+              ],
+              [
+                2394,
+                4088
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              2382,
+              2393
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                652
+              ],
+              [
+                661,
+                702
+              ],
+              [
+                708,
+                708
+              ],
+              [
+                723,
+                723
+              ],
+              [
+                725,
+                726
+              ],
+              [
+                749,
+                764
+              ],
+              [
+                771,
+                771
+              ],
+              [
+                775,
+                2380
+              ],
+              [
+                2394,
+                3160
+              ],
+              [
+                3170,
+                4088
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              2381,
+              2393
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        }
+      ],
+      "final": {
+        "baseline": {
+          "order": 10,
+          "bounds": [
+            [
+              0,
+              676
+            ],
+            [
+              687,
+              986
+            ],
+            [
+              1209,
+              2040
+            ],
+            [
+              2047,
+              2048
+            ]
+          ],
+          "edge_fraction": 0.01
+        },
+        "rfi": [
+          [
+            676,
+            686
+          ],
+          [
+            2040,
+            2046
+          ]
+        ],
+        "reason": "",
+        "model": {
+          "stage": "final",
+          "filename": "final_scan_annotator.onnx",
+          "sha256": "0e6e9938bb019873275e927217a7d3ffd3c57da67756a03bd5920ea0a9703061",
+          "device": "cpu",
+          "runtime": "ONNX Runtime 1.32.0",
+          "bundle_version": "0.1.0",
+          "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+        },
+        "has_labels": true,
+        "coefficient": null,
+        "calibration": null
+      },
+      "calibration": null
+    },
+    "RHC": {
+      "bbc": 2,
+      "acceptance_order_zero_based": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14
+      ],
+      "statuses": [
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED",
+        "ADDED"
+      ],
+      "scans": [
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                675
+              ],
+              [
+                688,
+                4086
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              676,
+              687
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                677
+              ],
+              [
+                686,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              678,
+              685
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                677
+              ],
+              [
+                687,
+                708
+              ],
+              [
+                725,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              678,
+              686
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                677
+              ],
+              [
+                686,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              678,
+              685
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                636
+              ],
+              [
+                719,
+                719
+              ],
+              [
+                721,
+                4081
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              675,
+              685
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                677
+              ],
+              [
+                684,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              678,
+              683
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                674
+              ],
+              [
+                688,
+                692
+              ],
+              [
+                721,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              675,
+              687
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                677
+              ],
+              [
+                685,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              678,
+              684
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                678
+              ],
+              [
+                687,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              679,
+              686
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                681
+              ],
+              [
+                686,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              682,
+              685
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                679
+              ],
+              [
+                685,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [
+            [
+              680,
+              684
+            ]
+          ],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        },
+        {
+          "baseline": {
+            "order": 10,
+            "bounds": [
+              [
+                1,
+                4096
+              ]
+            ],
+            "edge_fraction": 0.01
+          },
+          "rfi": [],
+          "reason": "",
+          "model": {
+            "stage": "scan",
+            "filename": "scan_annotator.onnx",
+            "sha256": "b1e2b6d6933cef318b10a5eb56e71e21b37d6b2c61902969ea31ae1f356ce7c1",
+            "device": "cpu",
+            "runtime": "ONNX Runtime 1.32.0",
+            "bundle_version": "0.1.0",
+            "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+          },
+          "has_labels": true,
+          "accepted": true
+        }
+      ],
+      "final": {
+        "baseline": {
+          "order": 10,
+          "bounds": [
+            [
+              0,
+              336
+            ],
+            [
+              342,
+              678
+            ],
+            [
+              688,
+              980
+            ],
+            [
+              1210,
+              2010
+            ]
+          ],
+          "edge_fraction": 0.01
+        },
+        "rfi": [
+          [
+            336,
+            341
+          ],
+          [
+            678,
+            687
+          ],
+          [
+            2038,
+            2046
+          ]
+        ],
+        "reason": "Excluded 8 short continuum-gap channels bracketed by predicted emission.",
+        "model": {
+          "stage": "final",
+          "filename": "final_scan_annotator.onnx",
+          "sha256": "0e6e9938bb019873275e927217a7d3ffd3c57da67756a03bd5920ea0a9703061",
+          "device": "cpu",
+          "runtime": "ONNX Runtime 1.32.0",
+          "bundle_version": "0.1.0",
+          "bundle_sha256": "300c5fa221a8fcfb7e1241ba0564228438489d15637e9cb3a8f0fca2fef5308d"
+        },
+        "has_labels": true,
+        "coefficient": null,
+        "calibration": null
+      },
+      "calibration": null
+    }
+  },
+  "fits_headers": [
+    [
+      [
+        "SIMPLE",
+        true,
+        "conforms to FITS standard"
+      ],
+      [
+        "BITPIX",
+        8,
+        "array data type"
+      ],
+      [
+        "NAXIS",
+        0,
+        "number of array dimensions"
+      ],
+      [
+        "EXTEND",
+        true,
+        ""
+      ],
+      [
+        "ORIGIN",
+        "TCfA",
+        "Torun Centre for Astronomy"
+      ],
+      [
+        "SOFTWARE",
+        "simpleSingleDishDataReductor",
+        "Reduction software"
+      ],
+      [
+        "VERSION",
+        "1.30",
+        "Reduction software release"
+      ],
+      [
+        "AUTHOR",
+        "Michal Durjasz (TCfA)",
+        "Software author."
+      ],
+      [
+        "CONTACT",
+        "md@astro.umk.pl",
+        "Contact to software author."
+      ]
+    ],
+    [
+      [
+        "XTENSION",
+        "BINTABLE",
+        "binary table extension"
+      ],
+      [
+        "BITPIX",
+        8,
+        "array data type"
+      ],
+      [
+        "NAXIS",
+        2,
+        "number of array dimensions"
+      ],
+      [
+        "NAXIS1",
+        8,
+        "length of dimension 1"
+      ],
+      [
+        "NAXIS2",
+        2048,
+        "length of dimension 2"
+      ],
+      [
+        "PCOUNT",
+        0,
+        "number of group parameters"
+      ],
+      [
+        "GCOUNT",
+        1,
+        "number of groups"
+      ],
+      [
+        "TFIELDS",
+        2,
+        "number of table fields"
+      ],
+      [
+        "TTYPE1",
+        "Pol 1",
+        ""
+      ],
+      [
+        "TFORM1",
+        "E",
+        ""
+      ],
+      [
+        "TUNIT1",
+        "K",
+        ""
+      ],
+      [
+        "TTYPE2",
+        "Pol 2",
+        ""
+      ],
+      [
+        "TFORM2",
+        "E",
+        ""
+      ],
+      [
+        "TUNIT2",
+        "K",
+        ""
+      ],
+      [
+        "AUTHOR",
+        "Michal Durjasz",
+        ""
+      ],
+      [
+        "INSTRUME",
+        "MYLOVE",
+        ""
+      ],
+      [
+        "TELESCOP",
+        "RT4",
+        ""
+      ],
+      [
+        "ORIGIN",
+        "TRAO",
+        ""
+      ],
+      [
+        "OBSERVER",
+        null,
+        "Observer unavailable in reader metadata"
+      ],
+      [
+        "OBJECT",
+        "g30p398",
+        "Name of the observed object"
+      ],
+      [
+        "EQUINOX",
+        2000.0,
+        "Equinox of celestial coordinate system"
+      ],
+      [
+        "SRC_RA",
+        "18h47m52s",
+        "RA of source"
+      ],
+      [
+        "SRC_DEC",
+        "-02d23m16s",
+        "DEC of source"
+      ],
+      [
+        "DATE-OBS",
+        "2016-05-17T23:32:57",
+        "Format: 'yyyy-mm-ddTHH:MM:SS[.sss]'"
+      ],
+      [
+        "GRIDMATCH",
+        true,
+        "LHC and RHC spectral grids match"
+      ],
+      [
+        "FREQ",
+        6668518000.0,
+        "Rest frequency in Hz"
+      ],
+      [
+        "FRQ_BEG",
+        6665.334018268011,
+        "Frequency of first FITS row [MHz]"
+      ],
+      [
+        "FRQ_MID",
+        6666.334018268011,
+        "Center frequency [MHz]"
+      ],
+      [
+        "FRQ_END",
+        6667.334018268011,
+        "Frequency of last FITS row [MHz]"
+      ],
+      [
+        "FRQ_RANG",
+        2.0,
+        "Bandwidth [MHz]"
+      ],
+      [
+        "VEL_BEG",
+        143.1403063859114,
+        "Radio LSR velocity of first FITS row [km/s]"
+      ],
+      [
+        "VEL_END",
+        53.22753776175075,
+        "Radio LSR velocity of last FITS row [km/s]"
+      ],
+      [
+        "VSYS",
+        98.2,
+        "System velocity in km/s."
+      ],
+      [
+        "DOPP_VSU",
+        16.569609441183506,
+        "First raw scan solar LSR term [km/s]"
+      ],
+      [
+        "DOPP_VOB",
+        20.049959499847926,
+        "First raw scan barycentric correction [km/s]"
+      ],
+      [
+        "DOPP_VTO",
+        0.0,
+        "Residual Doppler correction on LSR grid [km/s]"
+      ],
+      [
+        "RESTFRQ",
+        6668518000.0,
+        ""
+      ],
+      [
+        "MOLECULE",
+        "CH3OH 6668",
+        "Nominal transition for LHC rest setting"
+      ],
+      [
+        "TIME",
+        "2016-05-17T23:32:57",
+        ""
+      ],
+      [
+        "AZ",
+        -48.098,
+        ""
+      ],
+      [
+        "Z",
+        59.925,
+        ""
+      ],
+      [
+        "SCAN_TYP",
+        "FINAL",
+        ""
+      ],
+      [
+        "BBC1",
+        3,
+        "LHC BBC slot (one-based)"
+      ],
+      [
+        "BBCID1",
+        3,
+        "LHC hardware BBC ID from first raw scan"
+      ],
+      [
+        "TSYS1",
+        23.7,
+        "LHC reader Tsys, first raw scan [K]"
+      ],
+      [
+        "FREQ1",
+        6668518000.0,
+        "LHC rest frequency [Hz]"
+      ],
+      [
+        "FRQ_MIN1",
+        6665.334018268011,
+        "LHC minimum frequency [MHz]"
+      ],
+      [
+        "FRQ_MAX1",
+        6667.334018268011,
+        "LHC maximum frequency [MHz]"
+      ],
+      [
+        "VEL_MIN1",
+        53.22753776175075,
+        "LHC minimum radio LSR velocity [km/s]"
+      ],
+      [
+        "VEL_MAX1",
+        143.1403063859114,
+        "LHC maximum radio LSR velocity [km/s]"
+      ],
+      [
+        "CALCOEF1",
+        null,
+        "LHC calibration factor [Jy/K]"
+      ],
+      [
+        "CALMETH1",
+        "NONE",
+        "LHC calibration method"
+      ],
+      [
+        "BBC2",
+        2,
+        "RHC BBC slot (one-based)"
+      ],
+      [
+        "BBCID2",
+        2,
+        "RHC hardware BBC ID from first raw scan"
+      ],
+      [
+        "TSYS2",
+        24.7,
+        "RHC reader Tsys, first raw scan [K]"
+      ],
+      [
+        "FREQ2",
+        6668518000.0,
+        "RHC rest frequency [Hz]"
+      ],
+      [
+        "FRQ_MIN2",
+        6665.334018268011,
+        "RHC minimum frequency [MHz]"
+      ],
+      [
+        "FRQ_MAX2",
+        6667.334018268011,
+        "RHC maximum frequency [MHz]"
+      ],
+      [
+        "VEL_MIN2",
+        53.22753776175075,
+        "RHC minimum radio LSR velocity [km/s]"
+      ],
+      [
+        "VEL_MAX2",
+        143.1403063859114,
+        "RHC maximum radio LSR velocity [km/s]"
+      ],
+      [
+        "CALCOEF2",
+        null,
+        "RHC calibration factor [Jy/K]"
+      ],
+      [
+        "CALMETH2",
+        "NONE",
+        "RHC calibration method"
+      ]
+    ]
+  ],
+  "warning_events": [
+    [
+      "RuntimeWarning",
+      "divide by zero encountered in divide"
+    ],
+    [
+      "RuntimeWarning",
+      "invalid value encountered in cast"
+    ],
+    [
+      "RuntimeWarning",
+      "divide by zero encountered in divide"
+    ],
+    [
+      "RuntimeWarning",
+      "invalid value encountered in cast"
+    ],
+    [
+      "RuntimeWarning",
+      "invalid value encountered in divide"
+    ],
+    [
+      "RuntimeWarning",
+      "divide by zero encountered in divide"
+    ]
+  ]
+}

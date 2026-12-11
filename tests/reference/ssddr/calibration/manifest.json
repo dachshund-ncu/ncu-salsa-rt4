@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "generation": "9f99ca4608174dd4a14e6cd46436f3bc",
+  "original_snapshot_sha256": "9b7130e717e4480184ce69b4193cf028f2d9b681ef05e2115e7e83bb1b0e705a",
+  "bands": [
+    {
+      "label": "CALTAB_M",
+      "bounds_ghz": [
+        5.9,
+        7.0
+      ],
+      "tables": [
+        {
+          "name": "CALTAB_L1",
+          "url": "https://box.pionier.net.pl/f/1c0e1b6693824e55b4d7/?dl=1",
+          "sha256": "96c2044ee7c08c292053282aa8814e5b4f75d10b718f794f1945d011d9e4c75f",
+          "coverage_mjd": [
+            59140.0,
+            61386.0
+          ],
+          "snapshot": "CALTAB_M-CALTAB_L1.txt.gz"
+        },
+        {
+          "name": "CALTAB_R1",
+          "url": "https://box.pionier.net.pl/f/32f583cc01724a859bbc/?dl=1",
+          "sha256": "18e0f4448582f86bf0a1b74662ca4954f74b5b968bb99378cba71d355358b627",
+          "coverage_mjd": [
+            59140.0,
+            61386.0
+          ],
+          "snapshot": "CALTAB_M-CALTAB_R1.txt.gz"
+        }
+      ]
+    },
+    {
+      "label": "CALTAB_X",
+      "bounds_ghz": [
+        8.0,
+        14.0
+      ],
+      "tables": [
+        {
+          "name": "CALTAB_L1",
+          "url": "https://box.pionier.net.pl/f/e496a685c022464a8eb2/?dl=1",
+          "sha256": "617c39ceb44c0d26c28be0ae1c58957b03c3814c04ec9214e2625fb66c81ee4a",
+          "coverage_mjd": [
+            58705.0,
+            59740.0
+          ],
+          "snapshot": "CALTAB_X-CALTAB_L1.txt.gz"
+        },
+        {
+          "name": "CALTAB_R1",
+          "url": "https://box.pionier.net.pl/f/62c8d2e0bbbd4290a39e/?dl=1",
+          "sha256": "ebcf01c0efd5d8d2b8d3c33105dd70d4fee5c136fcdce28cbeb2b45c900fb559",
+          "coverage_mjd": [
+            58705.0,
+            59740.0
+          ],
+          "snapshot": "CALTAB_X-CALTAB_R1.txt.gz"
+        }
+      ]
+    }
+  ]
+}

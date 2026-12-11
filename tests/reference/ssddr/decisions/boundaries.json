@@ -1,0 +1,92 @@
+{
+  "no_anchor": {
+    "exception": "ValueError",
+    "message": "Channel removal needs at least one finite channel outside the selection.",
+    "warnings": []
+  },
+  "edge_only": {
+    "exception": "BaselineSupportError",
+    "message": "Baseline order 1 needs at least 2 distinct finite samples after edge exclusion.",
+    "warnings": []
+  },
+  "duplicate_fit_support": {
+    "exception": "BaselineSupportError",
+    "message": "Baseline order 1 needs at least 2 distinct finite samples after edge exclusion.",
+    "warnings": []
+  },
+  "rank_deficient": {
+    "exception": "BaselineSupportError",
+    "message": "Baseline order 4 is rank deficient on the selected samples.",
+    "warnings": []
+  },
+  "outside_channel": {
+    "exception": "ValueError",
+    "message": "Channel range is outside the 10-channel spectrum.",
+    "warnings": []
+  },
+  "noninteger_channel": {
+    "exception": "ValueError",
+    "message": "Channel bounds must be integer indices.",
+    "warnings": []
+  },
+  "invalid_edge_fraction": {
+    "exception": "ValueError",
+    "message": "The baseline edge fraction must be at least zero and less than 0.5 per side.",
+    "warnings": []
+  },
+  "missing_epoch": {
+    "exception": "ValueError",
+    "message": "synthetic RHC: observation MJD 50100.0 is outside calibration coverage [50101.0, 50103.0].",
+    "warnings": []
+  },
+  "missing_band": {
+    "exception": "ValueError",
+    "message": "No calibration table covers BBC 1.",
+    "warnings": []
+  },
+  "strict_epoch_endpoint_disabled": {
+    "exception": "ValueError",
+    "message": "CALTAB_M LHC: observation MJD 57000.0 is outside calibration coverage [59140.0, 61386.0].",
+    "warnings": []
+  },
+  "nonfinite_epoch": {
+    "exception": "ValueError",
+    "message": "synthetic: observation MJD must be finite.",
+    "warnings": []
+  },
+  "nonpositive_factor": {
+    "exception": "ValueError",
+    "message": "Calibration coefficients must be finite and positive: synthetic",
+    "warnings": []
+  },
+  "nonfinite_factor": {
+    "exception": "ValueError",
+    "message": "Calibration coefficients must be finite and positive: synthetic",
+    "warnings": []
+  },
+  "invalid_epoch_row": {
+    "exception": "ValueError",
+    "message": "Calibration epochs must be finite: synthetic",
+    "warnings": []
+  },
+  "empty_calibration": {
+    "exception": "ValueError",
+    "message": "Empty calibration table: synthetic",
+    "warnings": []
+  },
+  "bad_calibration_token": {
+    "exception": "ValueError",
+    "message": "Calibration parsing failed for synthetic: could not convert string 'wrong' to float64 at row 0, column 2.",
+    "warnings": []
+  },
+  "invalid_manual_factor": {
+    "exception": "ValueError",
+    "message": "Calibration coefficients must be finite and positive.",
+    "warnings": []
+  },
+  "factor_scaling_overflow": {
+    "exception": "ValueError",
+    "message": "Calibration gives nonfinite spectrum values.",
+    "warnings": []
+  }
+}
