@@ -8725,3 +8725,75 @@ or SSDDR migration during S.5G.
 **Verdict:** S.5G implementation and verification complete, stop for
 maintainer review. No S.5H, SSDDR/native backend migration, commit,
 push or release.
+
+
+## Phase S.5H — final performance, concurrency and deployment readiness audit
+
+Audit entry at `5ae847b57b24230fcd3b90af085155f286471cc9` (0.2.0),
+with archived S.5F `7e8ce2e045e7ff95894ee8fe49eeb7c54ee39e03`
+and pre-S.5 `d2c531e51d8bee89ca95342446f0f5034b2390ad` controls.
+SSDDR `421f70b80b619b5427fa7eeb2994cce332c99934`, Online
+`7401a7dcad54fb6aea198a1ad65d2e0eb8484c9b`, and Desktop tag
+`2.10` (`ef979aec254ad3bb1f7ef3a2a93d9dc50507891f`) were inspected
+read-only. Consumer tests used disposable archived copies. All S.5H
+changes are documentation and ignored audit artifacts.
+
+[Consolidated engineering guide](ENGINEERING.md) ·
+[Ten detailed audit deliverables](build/s5h/README.md) ·
+[Environment](build/s5h/environment.txt) ·
+[Measured tables](build/s5h/measurements/tables.md) ·
+[Integrity record](build/s5h/verification/integrity.json).
+
+- **Scientific preservation.** 329 current passes and two known RAW
+  xfails under each dispatch, plus 88 frozen reference-compatible
+  passes. The two expected native frozen failures were reproduced on
+  both S.5F and S.5G. All 868 historical arrays, 16 native occurrences,
+  632 supplemental FITS occurrences, 570 spectral fingerprints, 36,578
+  equal-input Desktop values, 18 S.4 cases, 126 tagged tables, S.5F
+  fingerprints and 132 export configurations preserved. SSDDR selected
+  298 passed, 1 skipped and 12 deselected. All 59 Online Python tests
+  passed. The original ignored S.2–S.5E artifacts were unavailable.
+  The replay distinguishes original golden bytes from available
+  supplemental artifacts. [Regression details](build/s5h/regression-integrity.md)
+- **Dispatch.** On the audited i5-11400F, OpenBLAS Haswell alone
+  eliminated the two astronomy comparison failures even with native
+  NumPy dispatch. Holding geometry fixed, BLAS dot rounding changes
+  zero classification in the Shapiro denominator. Native fixed
+  synthetic cases yielded 18 different finite masks and up to
+  47.61 km/s finite delta. A finite example propagated through the
+  original tuning to a different FFT half. The selected 150 historical
+  scans' corrections, tuning and spectral arrays were bitwise exact
+  across the tested dispatches. Native execution for unrestricted RAW
+  science needs targeted maintainer review. The verified historical
+  migration domain can use the existing scoped reference gate.
+  [Scientific reproducibility and worker lifecycle](build/s5h/scientific-reproducibility.md)
+- **Matched end-to-end performance.** On the 6-core/12-thread
+  development host, pre-S.5 to current warm medians were .504→.374 s
+  for 30-scan compact RAW, .937→.759 s for 1k FITS-to-nearest export,
+  and .981→.774 s for 1k FITS-to-GLS export (13 distinct timestamps).
+  Historical match sets are reported separately from this workstation
+  replay. [Performance and memory](build/s5h/performance-memory.md)
+- **Admission and lifecycle.** Explicit four- and eight-child pools
+  reduced 3.6k FITS latency with larger PSS and FD costs, which multiply
+  in nested cohorts. The 60/300/450 mixed lifecycle runs peaked at
+  roughly 415/416/419 MiB PSS. Injected expected failures and cancellation
+  recovered, and tracked views/records and resources were released
+  naturally. The guarded 65k repeated-file ingest completed in 58 s
+  with ~2.66 GiB peak PSS and ~2.50 GiB post-disposal PSS. Carry
+  allocator retention and old/new overlap into admission and qualify
+  on the actual server. Legacy RAW still trusts archive pairing and
+  shared JSON destinations. [Concurrency](build/s5h/concurrency-lifecycle.md) ·
+  [Deployment](build/s5h/deployment.md)
+- **Next authorized stages.** S.6 can begin with deterministic SSDDR
+  kernels and explicit provenance on the verified domain. S.7 needs
+  route/estimator and transport compatibility adapters. AVR ASCII,
+  Desktop diagnostics and product/export coverage remain on the
+  pre-1.0 checklist. [S.6 sequence](build/s5h/ssddr-migration.md) ·
+  [S.7 sequence](build/s5h/online-integration.md) ·
+  [Desktop coverage](build/s5h/desktop-coverage.md) ·
+  [Blocker register](build/s5h/blockers.md)
+
+**Recommended status: S.5 COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6.**
+This is a scientific migration entry recommendation. The actual archive
+server and unrestricted native RAW inputs remain subject to the documented
+deployment gates. Stop for maintainer review.
