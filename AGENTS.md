@@ -5910,3 +5910,803 @@ in absolute milliseconds; 60-scan latency remains above 500 ms
 target, under 1.5 s budget. Stop for maintainer review;
 S.5D, version change, commit, push, release, dependency removal
 and downstream science migration not authorized here.
+
+## Phase S.5D — FITS ingestion, metadata processing and native data ownership (11 December 2026)
+
+### Scope, control and scientific boundaries
+
+Maintainer accepted S.5C and authorized S.5D only. Immediate control
+is accepted S.5C revision `3ead90c` (full revision and environment
+in [preflight](build/s5d/before/preflight.json)); initial clean tree.
+[Archived control](build/s5d/control/) contains the exact production
+source, dependency declaration/lockfile and previous AGENTS.md.
+Before code edits verified S.5C's 26 source/declaration hashes and
+709 audit artifacts; S.5B's 543, S.5A's 431 plus three fixture
+manifests, S.2/S.3/S.4's 159/35/270 artifacts, 55 tagged Desktop
+sources, 10,781 FITS fixture hashes, all 21 frozen historical inputs,
+15 RAW observations, 12 frozen NPZs and five astronomy resources.
+The original earlier unavailable S.0/S.0.1/S.1 ignored artifacts
+remain as previously documented. Installed dependency versions and
+recorded dependency RECORD hashes match the accepted scientific
+stack. No version, runtime dependency, RAW/astronomy, spectral
+analysis or time-series implementation change. The permanent
+scientific preservation constraint remains controlling; no unit
+inference, conversion, rejection, resampling or numerical exclusion.
+
+Keep the same CFITSIO reader, HDU 1 selection, exact header
+validation and decoded card order, column selection, edge masking,
+Stokes and RMS rounding/overflow, radio velocity formula and
+dtype/endian handling. The [independent comparison](build/s5d/measurements/exact-control.json)
+captures S.5C before candidate comparison, with 296 path occurrences,
+296 bounded-parallel path occurrences, 20 BytesIO and 20 FileStorage
+occurrences (632 total), including duplicate observations, real
+Cep A and synthetic heterogeneous Float32/Float64, integer/scale,
+overflow, signed zero and rounding-edge samples. Compares all five
+array rows (dtype/shape/full byte hash and nonfinite counts), all
+typed metadata fields/card values/types/comments/order, RMS bits,
+occurrence name/path/index, unit declarations, and errors/warnings.
+Independent IDs are necessarily newly allocated; uniqueness and
+input ordinal are checked, not normalized into shared identities.
+[Candidate capture](build/s5d/measurements/exact-candidate.json)
+byte-identical. One generated complex header card was rejected by
+the existing CFITSIO decoder in the control; keep that error as
+a regression rather than changing header science. Duplicate ordinary
+keywords follow existing FITSHDR replace-at-original-position/last
+value semantics; repeated HISTORY/COMMENT/CONTINUE entries and
+existing decoded ordering are preserved. Do not introduce a second
+raw-header parser or silently restore physical cards the original
+FITSHDR decoder did not expose.
+[New audit fixture hashes](build/s5d/fits-exact/sha256.json).
+
+### Accepted implementation and memory ownership
+
+[Dataset-local exact pooling](ncu_salsa_rt4/_fits_metadata.py),
+[one authoritative FITS reader](ncu_salsa_rt4/fits_spectrum.py),
+[native transaction and publication](ncu_salsa_rt4/dataset.py),
+[immutable storage/axes](ncu_salsa_rt4/observation.py).
+
+Before (S.5C):
+
+```text
+caller path / stream -> staged file if needed -> CFITSIO HDU 1
+  -> FITSHDR -> mutable decoder (four rows + velocity)
+               -> per-occurrence HeaderCard objects + strings
+  -> to_record: typed metadata + duplicated axis validation/capture
+               -> 4 immutable row bytes + native axis
+  -> exact axis intern -> replacement record if needed
+  -> dataset publication: intern axes again, validate IDs, stable sort
+published dataset owns unique occurrence records, shared exact axes,
+four immutable rows per occurrence and its reachable metadata graph.
+```
+
+After (S.5D):
+
+```text
+same input admission/flag/stream/CFITSIO/validation/science
+  -> private native decode context (one transaction)
+       exact typed card/scalar keys -> canonical HeaderCard and tuple
+       guarded exact timestamp -> prior Astropy MJD when eligible
+       capture already validated native velocity once
+  -> same immutable snapshot of 4 rows
+       typed metadata + unit subrecord sharing
+       exact byte/dtype axis pool before record creation
+  -> validate IDs / exact axis publication (identity fast path) / sort
+  -> release temporary context, timestamp keys, axis pool and partial list
+published dataset owns independent occurrence identities and numerical
+rows, canonical immutable metadata subobjects and exact shared axes;
+no interning dictionaries, open CFITSIO resources or temporary files.
+```
+
+HeaderCard keys use original keyword, comment and typed scalar key.
+Integers, floats and booleans are disjoint keys; binary64 and complex
+components use exact packed bits, NumPy supported scalar keys also
+include their dtype and bytes. Signed zero and NaN payloads are not
+collapsed. Missing/blank/space/original string distinctions remain;
+no trimming/normalization for storage. Unsupported scalar subclasses
+are retained but do not share by approximate equality. Duplicate
+entries remain separate tuple positions even when the identical
+immutable card object is shared. String canonicalization is local
+to this ingestion; card sequences use canonical card identities,
+complete typed metadata includes exact scalar values, unit and
+sequence identities and ordered grid-diagnostic tuple. An interning
+key that uses object identity refers to an object held live by the
+stored immutable value. Complete exact metadata may be shared across
+distinct occurrences; identity/UUID/input ordinal remain unique,
+numerical rows are not deduplicated. Per-pol unit declarations
+retain presence flags and exact original scalar values. RMS is
+still independently stored per occurrence, never recalculated.
+Metadata on arbitrary direct native records or writable legacy
+adapters is not silently repooled by this decoder-specific context.
+
+A conservative 4 MiB key/object-entry admission budget and 16,384
+entry ceiling control the temporary metadata tables (counted
+allocation estimates, not a hard process RSS limit; records'
+scientific data and headers are still retained). Budget exhaustion
+merely stops new entries, never drops a card or observation.
+Hits can still reuse stored exact values. Timestamp cache separately
+bounded at 2,048 entries. Metadata and time pools use short mutexes
+when opt-in reentrant decoding runs concurrently; CFITSIO safety
+check, serial fallback for streams and nonreentrant backend,
+bounded pending futures and original input-order failures are
+unchanged. Parallel completion can affect which exact keys are
+admitted before the budget fills, not their values, order, UUID
+uniqueness or record contents. Independent load contexts do not
+share user metadata, observation or correction caches.
+
+Header required-value lookup and units/grid diagnostics read
+authoritative scalar values once rather than repeating FITSHDR
+containment/get conversions; same validation and missing/blank
+types. Native construction passes the just-validated axis capture
+into the single record construction and interns that exact dtype/
+byte sequence before constructing the record. Publication recognizes
+already canonical axis objects without hashing bytes again.
+Legacy to_record still revalidates current live mutable values;
+no unchecked axis or derived-row reconstruction of a caller-edited
+spectrum. Exact axes are never tolerance-shared. Native array
+storage, immutable bytes, fresh ndarray view headers, eager I/V
+storage, stored RMS and existing writable/borrowed adapters remain.
+
+On normal return or any failure, the transaction explicitly clears
+temporary pools and partial record-list references after the
+ordered decoder closes. This avoids a held failure traceback
+retaining the previously accumulated record graph or interning
+tables; the original error still propagates. The caller-owned
+streams are neither closed nor advanced beyond the prior input
+ordering contract; staged FITS writes unlink in the original
+reader's finally. A retained external array view still holds its
+immutable byte base, not a dataset or observation. Selection creates
+a new immutable record tuple sharing existing record objects and
+axis/metadata bytes. Independent dataset loads keep independent
+record identities and numerical row storage. No global catalog.
+
+### Timestamp reuse and rejected vector parser
+
+[Independent pre-edit timestamp pilot](build/s5d/before/time-experiments.json):
+10,000 canonical strings from the actual shared32 templates
+(13 distinct values), exact historical scalar Astropy MJD
+478.06 ms, unguarded exact-repeat cache 1.17 ms, bounded vector
+Time blocks of 64 9.28 ms in that warm pilot. All values bitwise
+exact for the normal and synthetic leap/calendar inputs. However,
+the unguarded cache and vector parser collapsed three dubious-year
+warnings to one, and invalid batch ['valid', bad calendar day,
+invalid syntax] changed the first reported failure from bad day
+to invalid syntax. A batch parse would also move errors before
+earlier table validation or later stream effects. Neither the
+unguarded cache nor batch parsing is adopted.
+
+Production only caches successful finite values from the existing
+`Time(text, format="isot", scale="utc").mjd` call, with the exact
+unchanged input string and exact current ERFA leap-table bytes.
+Cache admission restricted to canonical ISO calendar strings
+with ordinary seconds (0–59, optional up-to-six fractional digits).
+A raw PyERFA dtf2d **status-only admission probe** must return zero;
+the probe's JD output is never used to compute MJD. Leap-second,
+noncanonical, dubious-year or end-of-day-warning cases use the
+original scalar path on every occurrence. Leap-table byte changes
+invalidate the cache, including a change during first parse.
+No warning filter mutation, alternate calendar formula, POSIX
+conversion, table modification or new astronomy resource. Cache
+hits reuse the original Astropy numeric scalar only. Exact repeated
+timestamp strings can be shared regardless of whether their
+pointings/spectral rows differ. Concurrency contract remains no
+request-local mutation of process-global astronomy configuration.
+Focused tests reproduce leap-second and fractional dates, year
+warnings, cache bound, parse failures, exact leap-table change in
+isolated process, and stream error ordering. Valid ordinary input
+syntax remains entirely governed by Astropy, not the cache regex.
+
+### Lazy Stokes and file-backed storage: separate feasibility only
+
+[Lazy prototype](build/s5d/scripts/lazy_stokes.py) uses the actual
+decoder and checks exact reconstructibility against the existing
+eager byte row, including dtype, before omitting that row. Only
+losslessly reconstructible I/V is omitted; independently supplied
+or edited I/V is retained authoritatively. Keep original stored
+RMS (including overflow/nonfinite) and metadata; no downcast.
+Reconstruction uses the identical NumPy sum/subtract followed by
+division by 2.0 on the authoritative LHC/RHC dtype/order.
+Probe ordinary whole-row reconstruction, 256-channel full-row
+block scratch, selected-channel block evaluation, observation-local
+reuse, explicit eager materialization, scientific operations and
+legacy adapters. This is isolated under build/s5d, not a production
+NativeSpectrum representation. The ordinary 10k×2,048 Float32
+four-row payload is 312.5 MiB, two circular rows 156.25 MiB;
+these are theoretical payload counts, not an automatic RSS saving.
+Actual measured peak/retained and timing data follow below.
+The no-cache prototype does not preserve the established borrowed
+read-only same-backing contract: a borrowed I/V adapter holds
+materialized bytes while a subsequent native I/V access reconstructs
+new bytes. Repeated nonfinite/overflow reconstruction can also
+reintroduce warnings after ingestion. A permanent derived-row cache
+would erase retained savings when all observations are accessed
+and would change the existing immutable storage/lifetime contract.
+Partial/block reconstruction merits a separately reviewed future
+operation/representation design; retain eager production I/V
+unless exact public-contract and memory/latency gates are met.
+
+[File-backed numerical feasibility](build/s5d/scripts/file_backed.py)
+is an ephemeral raw numerical probe, not a new archive format,
+persistent cache, metadata schema, authorization or global sharing
+service. Uses read-only mapped big-endian Float32 rows, selective
+materialization and exact checksum comparisons with ordinary bytes,
+measures VMS mapped vs RSS/PSS/private working set, concurrent
+shared pages and explicit view lifetime. Map closure with an
+outstanding view is a real ownership constraint, not solved
+by a writable flag. Existing immutable dataset selections already
+share records and exact axes without a numerical copy. Application
+owns admission, revision and cross-user policy; production remains
+immutable bytes/eager FITS, no file-backed archive adoption here.
+
+
+### Matched ingestion, memory and throughput protocol
+
+Reuse the checksum-verified S.5A generators and original fixture
+paths (13 real SALSA Cep A AVR files, 512 distinct Desktop Cep A
+AVR paths, 13 homogeneous Float32 templates, 128 mixed32/mixed64
+templates and 10,000 distinct physical copies of the 13 homogeneous
+templates). Repeated occurrences do not represent distinct-file
+storage. All loads retain distinct occurrences and four sample rows.
+The distinct physical copies still have repeated metadata/timestamps;
+the real Desktop set contains distinct actual observation headers.
+No historical FITS bytes changed.
+
+[Matched driver](build/s5d/scripts/matched.py),
+[environment](build/s5d/benchmark-environment.json),
+[full min/median/max summary](build/s5d/summary.json).
+Same reference host, interpreter, dependency versions, one native
+numerical thread and logical CPU 0 affinity for all serial ingestion
+roles, independent fresh worker per role/case/repetition. Alternating
+role order, five pairs per representative case (including 10k
+homogeneous and distinct warm), three pairs for costly mixed 10k,
+replacement and distinct eviction, one bounded stress pair if safe.
+Warm path pages pre-read, advisory POSIX_FADV_DONTNEED eviction
+separate (not guaranteed physical cold storage). Stream content
+preparation outside span except creation of per-input stream wrappers.
+No forced GC/trim during timed requests. Actual import startup
+separate from ingestion; the [cold-import pilot](build/s5d/measurements/cold-import-pilot/)
+was stopped and retained when the initial harness incorrectly
+included feature imports in constructor time. The final matrix
+preloads the feature modules and records import wall/CPU separately.
+Mixed channel-interval integration correctly rejected incompatible
+grids during the first final pass; the harness resumes with a physical
+interval for ragged data, not an algorithm change. Completed
+checkpoints preserved. Machine shared workload/frequency conditions
+vary, so no absolute cross-series causal comparison with S.5A.
+
+Uninstrumented constructor timing separate from scoped profiling.
+RSS VmHWM reset at each measured constructor; live RSS/PSS/USS
+boundary snapshots, graph walk after measured peak/live snapshot.
+Graph walks allocate temporary accounting containers: post-graph
+RSS is separately recorded, not an ingestion peak. Reachable graph
+estimates count Python object headers, accessible bytes/scalars/
+tuples/dataclass fields and dtype objects once; not every native
+allocator arena. Replacement keeps the old and new dataset live
+simultaneously during the measured constructor; graph/numeric
+payload in the tables describes ONE dataset, not both.
+
+| Workload / occurrences / input / replacement | Physical paths | Matched pairs | Wall ms S.5C → D | CPU ms S.5C → D | Wall ms saved |
+|---|---:|---:|---:|---:|---:|
+| real/13/path/r0 | 13 | 5 | 19.4 → 22.1 | 19.3 → 22.0 | -2.7 |
+| real/128/path/r0 | 13 | 5 | 169.5 → 140.0 | 168.2 → 139.0 | 29.5 |
+| real/128/storage/r0 | 13 | 5 | 185.8 → 160.7 | 183.9 → 158.9 | 25.2 |
+| real/128/stream/r0 | 13 | 5 | 186.4 → 160.4 | 184.0 → 159.0 | 26.0 |
+| real/512/path/r0 | 13 | 5 | 695.7 → 544.8 | 690.4 → 535.9 | 150.9 |
+| desktop/128/path/r0 | 128 | 5 | 167.0 → 192.2 | 165.9 → 190.8 | -25.2 |
+| desktop/512/evict/r0 | 512 | 5 | 866.9 → 937.1 | 762.4 → 843.4 | -70.2 |
+| desktop/512/path/r0 | 512 | 5 | 701.2 → 794.4 | 691.2 → 778.5 | -93.3 |
+| shared32/128/path/r0 | 13 | 5 | 198.9 → 165.0 | 190.2 → 153.5 | 33.9 |
+| shared32/1000/path/r0 | 13 | 5 | 1437.0 → 1156.6 | 1420.8 → 1143.0 | 280.4 |
+| shared32/3600/path/r0 | 13 | 5 | 4965.2 → 4290.9 | 4895.9 → 4049.1 | 674.3 |
+| shared32/10000/path/r0 | 13 | 5 | 14353.4 → 11068.6 | 13819.6 → 10934.4 | 3284.7 |
+| shared32/10000/path/r1 | 13 | 3 | 13670.2 → 10934.5 | 13497.7 → 10803.2 | 2735.7 |
+| mixed32/128/path/r0 | 128 | 5 | 216.4 → 263.6 | 210.8 → 234.2 | -47.1 |
+| mixed32/1000/path/r0 | 128 | 5 | 1816.9 → 1487.9 | 1598.9 → 1460.9 | 329.0 |
+| mixed32/3600/path/r0 | 128 | 5 | 5483.7 → 4585.5 | 5416.7 → 4532.2 | 898.2 |
+| mixed32/3600/path/r1 | 128 | 3 | 5630.4 → 4590.7 | 5558.0 → 4538.8 | 1039.7 |
+| mixed32/10000/path/r0 | 128 | 3 | 16746.7 → 12491.4 | 15738.2 → 12339.7 | 4255.3 |
+| mixed64/128/path/r0 | 128 | 5 | 205.1 → 227.4 | 203.7 → 225.3 | -22.4 |
+| mixed64/1000/path/r0 | 128 | 5 | 1630.4 → 1431.3 | 1608.3 → 1413.2 | 199.1 |
+| distinct32/10000/evict/r0 | 10000 | 3 | 16857.6 → 14472.7 | 15035.7 → 12686.4 | 2384.9 |
+| distinct32/10000/path/r0 | 10000 | 5 | 13531.1 → 10792.9 | 13360.3 → 10663.9 | 2738.2 |
+
+| Workload | Median peak RSS MiB S.5C → D | Max peak RSS | Live PSS | Live USS | Numeric payload (both) | Reachable graph | Released RSS |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| real/13/path/r0 | 87.8 → 87.9 | 87.9 → 88.2 | 75.3 → 75.4 | 70.1 → 70.2 | 0.42 | 0.54 → 0.46 | 88.3 → 88.1 |
+| real/128/path/r0 | 93.7 → 92.2 | 93.7 → 92.7 | 81.1 → 79.7 | 75.9 → 74.5 | 4.02 | 5.19 → 4.21 | 97.9 → 92.6 |
+| real/128/storage/r0 | 93.8 → 92.7 | 93.9 → 93.0 | 81.4 → 80.2 | 76.2 → 75.0 | 4.02 | 5.17 → 4.19 | 98.0 → 93.1 |
+| real/128/stream/r0 | 93.8 → 92.9 | 94.0 → 93.0 | 81.3 → 80.4 | 76.1 → 75.2 | 4.02 | 5.17 → 4.19 | 98.0 → 93.4 |
+| real/512/path/r0 | 112.5 → 108.1 | 112.7 → 108.2 | 100.0 → 95.6 | 94.8 → 90.4 | 16.02 | 20.69 → 16.72 | 123.5 → 109.5 |
+| desktop/128/path/r0 | 93.6 → 93.2 | 93.8 → 93.7 | 81.1 → 80.7 | 75.9 → 75.5 | 4.02 | 5.19 → 4.33 | 98.0 → 93.6 |
+| desktop/512/evict/r0 | 112.8 → 110.9 | 112.8 → 111.1 | 100.2 → 98.4 | 95.0 → 93.2 | 16.02 | 20.73 → 17.20 | 124.6 → 112.2 |
+| desktop/512/path/r0 | 112.7 → 110.9 | 112.8 → 111.0 | 100.2 → 98.4 | 95.0 → 93.2 | 16.02 | 20.73 → 17.20 | 124.6 → 112.2 |
+| shared32/128/path/r0 | 93.6 → 92.6 | 93.7 → 92.9 | 81.1 → 80.1 | 75.9 → 74.9 | 4.02 | 5.22 → 4.20 | 98.3 → 95.5 |
+| shared32/1000/path/r0 | 136.8 → 128.0 | 136.9 → 129.9 | 124.3 → 115.6 | 119.1 → 110.4 | 31.27 | 40.62 → 32.60 | 160.4 → 134.7 |
+| shared32/3600/path/r0 | 264.0 → 223.9 | 264.1 → 235.0 | 251.5 → 211.5 | 246.3 → 206.3 | 112.52 | 146.20 → 117.29 | 320.5 → 232.6 |
+| shared32/10000/path/r0 | 544.7 → 475.0 | 553.2 → 476.8 | 532.2 → 462.5 | 527.1 → 457.3 | 312.52 | 406.09 → 325.74 | 712.6 → 493.8 |
+| shared32/10000/path/r1 | 1008.9 → 858.7 | 1008.9 → 861.0 | 996.4 → 846.2 | 991.2 → 841.0 | 312.52 | 406.09 → 325.74 | 1105.4 → 873.7 |
+| mixed32/128/path/r0 | 114.2 → 114.1 | 114.4 → 114.1 | 101.7 → 101.6 | 96.5 → 96.4 | 24.36 | 25.58 → 24.66 | 118.4 → 116.3 |
+| mixed32/1000/path/r0 | 237.0 → 229.2 | 237.2 → 229.4 | 224.5 → 216.8 | 219.3 → 211.6 | 135.01 | 144.39 → 136.47 | 259.6 → 235.4 |
+| mixed32/3600/path/r0 | 602.3 → 571.6 | 602.7 → 571.9 | 589.8 → 559.2 | 584.6 → 554.0 | 464.93 | 498.64 → 469.82 | 658.1 → 579.8 |
+| mixed32/3600/path/r1 | 1115.3 → 1053.0 | 1115.5 → 1053.0 | 1102.8 → 1040.5 | 1097.6 → 1035.3 | 464.93 | 498.64 → 469.82 | 1149.6 → 1061.1 |
+| mixed32/10000/path/r0 | 1499.8 → 1412.9 | 1499.9 → 1412.9 | 1487.4 → 1400.4 | 1482.2 → 1395.2 | 1277.04 | 1370.63 → 1290.37 | 1646.0 → 1430.5 |
+| mixed64/128/path/r0 | 130.7 → 130.6 | 130.9 → 130.8 | 118.3 → 118.2 | 113.1 → 113.0 | 40.61 | 41.83 → 40.91 | 134.2 → 130.8 |
+| mixed64/1000/path/r0 | 364.4 → 356.4 | 364.5 → 356.5 | 352.0 → 343.9 | 346.8 → 338.7 | 261.91 | 271.30 → 263.37 | 382.9 → 356.4 |
+| distinct32/10000/evict/r0 | 557.9 → 481.2 | 558.7 → 488.2 | 545.4 → 468.7 | 540.1 → 463.5 | 312.52 | 406.68 → 326.33 | 741.7 → 505.9 |
+| distinct32/10000/path/r0 | 557.9 → 480.5 | 558.9 → 481.4 | 545.4 → 468.0 | 540.1 → 462.8 | 312.52 | 406.68 → 326.33 | 726.2 → 504.9 |
+
+10,000 homogeneous warm observations: 14.353 →
+11.069 s wall, 13.820 →
+10.934 s CPU, peak RSS median
+544.7 → 475.0 MiB.
+Reachable graph savings 80.35
+MiB while all numerical payload bytes and axes remain identical.
+Import-only medians 329.7 →
+333.2 ms, excluded from constructor.
+The 2 s target and 5 s acceptable budget remain **unmet** on this
+measured shared host; absolute latency and memory improvements
+are meaningful, not evidence of meeting the budget. Some small
+or distinct-date real workloads are slower; table retains these
+unfavorable measurements. Metadata capacity benefits are strongest
+for repeated exact immutable declarations, not guaranteed identical
+savings for all-distinct card values. Large mixed workloads still
+dominated by numerical bytes.
+
+Graph accounting for 10k homogeneous, same scientific payload:
+
+| Object type | Objects S.5C → D | Reachable MiB S.5C → D |
+|---|---:|---:|
+| HeaderCard | 410,000 → 53 | 21.896 → 0.003 |
+| ObservationMetadata | 10,000 → 13 | 2.136 → 0.003 |
+| UnitDeclaration | 20,000 → 2 | 1.373 → 0.000 |
+| str | 830,020 → 20,110 | 49.058 → 1.923 |
+| tuple | 10,002 → 15 | 3.586 → 0.081 |
+| ObservationIdentity | 10,000 → 10,000 | 0.610 → 0.610 |
+| PolarizationRms | 10,000 → 10,000 | 0.610 → 0.610 |
+| bytes | 40,001 → 40,001 | 313.775 → 313.775 |
+| _ArrayStorage | 40,001 → 40,001 | 1.831 → 1.831 |
+
+Do not reinterpret the logical sample payload as RSS; one shared axis
+already saves separate per-occurrence axis copies. Exact metadata
+sharing reduces object allocations, not numerical dtype/precision.
+Per-occurrence identity/RMS remain; pooling additional small immutable
+RMS objects or path/identity string subfields was not required to
+achieve the material header savings and is not adopted here.
+
+[Temporary pool accounting](build/s5d/measurements/pool-overhead.json)
+captures unique reachable key object estimates and dict capacity just
+before context clearance; some keys reference already-retained values,
+so this is an upper bound on additional indexes, not additive to RSS.
+
+| Workload | Total entries | Card / sequence / metadata entries | Dictionary KiB | Key graph KiB | Admission budget used KiB | Timestamp entries |
+|---|---:|---:|---:|---:|---:|---:|
+| real 128 | 307 | 109 / 13 / 13 | 10.6 | 101.6 | 169.6 | 13 |
+| desktop 512 | 4638 | 1842 / 447 / 447 | 180.5 | 2706.8 | 4095.9 | 512 |
+| shared32 10000 | 207 | 53 / 13 / 13 | 8.2 | 84.6 | 139.2 | 13 |
+| mixed32 1000 | 1042 | 298 / 128 / 128 | 36.5 | 726.3 | 1083.7 | 128 |
+
+65,000×2,048 homogeneous (13 physical templates) stress preflight
+requires ≥12 GiB available host memory, no active swap and ≥8 GiB
+remaining for any observed hard cgroup limit. Monitor reserve during
+execution; abort instead of provoking pressure or swapping. No
+graph traversal on this workload to avoid observer-induced memory
+pressure. [Preflight and result](build/s5d/measurements/stress-preflight-control.json).
+
+Only S.5C control admitted: 90.20 s, 2031.27 MiB payload, peak RSS 3043.3 MiB, no live weakrefs after disposal.
+Candidate omitted by the fixed admission guard: available 17.13 GiB, observed system swap occupancy 1.84 MiB. Cannot attribute shared-host swap occupancy to one process; do not relax the guard, force swap clearing or extrapolate a matched saving.
+No matched stress saving claimed.
+
+### Stage attribution and independent candidates
+
+[Scoped profiles](build/s5d/measurements/profile-driver.log) use
+two paired repetitions separately from uninstrumented timings.
+Inclusive and exclusive-of-tracked-children wall/CPU spans overlap
+across parents; do not sum inclusive values. FITS read/open,
+enumeration, header decoding and scalar validation, Time construction
+and MJD access, polarization decoding/masking, Stokes/RMS, native
+axis, typed metadata, immutable capture, axis interning, record
+construction, publication, pool clearance and adapter construction
+are separately attributed. The isolated edge-mask probe splits
+column validation/reversal from historical 25-channel assignments;
+not a second production decoder.
+
+128 real repeated occurrences; stage counts (per instrumented run)
+and median inclusive/exclusive ms, control → candidate:
+
+| Stage | Count S.5C → D | Wall inclusive/exclusive S.5C → D | CPU inclusive/exclusive S.5C → D |
+|---|---:|---:|---:|
+| open | 128 → 128 | 7.30/7.30 → 6.63/6.63 | 7.26/7.26 → 6.62/6.62 |
+| enumerate_hdus | 128 → 128 | 17.09/17.09 → 17.10/17.10 | 16.79/16.79 → 17.01/17.01 |
+| select_hdu | 128 → 128 | 17.85/0.76 → 17.85/0.75 | 17.52/0.73 → 17.75/0.73 |
+| close | 128 → 128 | 1.10/1.10 → 1.07/1.07 | 1.10/1.10 → 1.06/1.06 |
+| cfitsio_header_list | 128 → 128 | 47.43/47.43 → 48.14/48.14 | 46.29/46.29 → 47.82/47.82 |
+| header_representation | 128 → 128 | 3.95/3.95 → 4.44/4.44 | 3.91/3.91 → 4.43/4.43 |
+| header_decode | 128 → 128 | 52.15/0.77 → 53.46/0.88 | 50.94/0.74 → 53.08/0.82 |
+| validate_named_header | 1536 → 1536 | 5.52/5.52 → 4.45/4.45 | 5.56/5.56 → 4.52/4.52 |
+| validate_temperature | 256 → 256 | 0.84/0.84 → 0.76/0.76 | 0.75/0.75 → 0.78/0.78 |
+| units | 128 → 128 | 4.47/2.16 → 3.63/1.46 | 4.34/2.14 → 3.61/1.45 |
+| grid_diagnostics | 128 → 128 | 1.75/1.75 → 2.52/2.52 | 1.75/1.75 → 2.51/2.51 |
+| time_parse | 128 → 13 | 20.81/20.32 → 2.46/2.40 | 20.39/19.89 → 2.46/2.40 |
+| mjd_conversion | 128 → 13 | 11.04/10.34 → 1.20/1.12 | 10.74/10.03 → 1.18/1.10 |
+| timestamp_and_mjd | 0 → 13 | 0.00/0.00 → 3.97/0.31 | 0.00/0.00 → 3.94/0.30 |
+| table_decode | 128 → 128 | 8.76/8.76 → 9.10/9.10 | 8.72/8.72 → 9.03/9.03 |
+| polarization_decode_and_mask | 128 → 128 | 3.14/3.14 → 3.20/3.20 | 2.94/2.94 → 3.21/3.21 |
+| stokes | 128 → 128 | 2.11/2.11 → 2.36/2.36 | 2.10/2.10 → 2.35/2.35 |
+| rms | 512 → 512 | 7.77/7.77 → 30.59/30.59 | 7.65/7.65 → 30.41/30.41 |
+| velocity_axis | 128 → 128 | 6.38/6.38 → 7.30/7.30 | 6.34/6.34 → 7.27/7.27 |
+| axis_capture_validate | 128 → 0 | 4.44/3.32 → 0.00/0.00 | 4.10/3.09 → 0.00/0.00 |
+| header_card_create | 4992 → 109 | 5.68/5.68 → 0.17/0.17 | 5.68/5.68 → 0.16/0.16 |
+| card_intern | 0 → 128 | 0.00/0.00 → 8.45/8.28 | 0.00/0.00 → 8.42/8.25 |
+| typed_metadata | 128 → 13 | 1.06/1.06 → 0.12/0.12 | 1.06/1.06 → 0.12/0.12 |
+| metadata_intern | 0 → 128 | 0.00/0.00 → 5.54/5.41 | 0.00/0.00 → 5.53/5.40 |
+| immutable_capture | 640 → 640 | 2.77/2.77 → 2.99/2.99 | 2.70/2.70 → 3.01/3.01 |
+| array_storage_hash | 256 → 129 | 1.05/1.05 → 0.96/0.96 | 1.07/1.07 → 0.96/0.96 |
+| axis_exact_intern | 256 → 256 | 1.98/0.93 → 1.82/0.86 | 1.97/0.91 → 1.81/0.85 |
+| record_create | 255 → 128 | 2.19/2.19 → 1.42/1.42 | 2.20/2.20 → 1.43/1.43 |
+| record_snapshot | 128 → 0 | 11.29/2.90 → 0.00/0.00 | 10.90/2.80 → 0.00/0.00 |
+| record_snapshot_internal | 0 → 128 | 0.00/0.00 → 13.69/2.99 | 0.00/0.00 → 13.61/2.90 |
+| dataset_publication | 1 → 1 | 0.56/0.23 → 0.33/0.24 | 0.55/0.23 → 0.32/0.23 |
+| transaction_pool_release | 0 → 1 | 0.00/0.00 → 0.04/0.04 | 0.00/0.00 → 0.04/0.04 |
+| adapter_False | 1 → 1 | 1.20/1.20 → 1.14/1.14 | 1.19/1.19 → 1.13/1.13 |
+| adapter_True | 1 → 1 | 4.62/4.62 → 4.37/4.37 | 4.59/4.59 → 4.34/4.34 |
+| read_validate_data | 128 → 128 | 178.78/48.37 → 147.88/17.10 | 175.47/47.57 → 146.85/16.75 |
+| read_file | 128 → 128 | 208.17/3.14 → 176.59/3.15 | 204.43/3.08 → 175.35/3.07 |
+
+No alternate HDU enumerator/raw-header parser or projected table
+column read adopted: retaining CFITSIO's existing selection/decoding
+of the full table preserves validation/failure semantics. The axis
+pool avoids repeated dataclass hash/equality lookup on canonical
+objects; CPython already caches a bytes object's hash, so do not
+claim each prior lookup scanned every axis byte. Native capture
+removes the second identical validation and intermediate replacement
+record. Public mutable adapters continue to validate their live
+axis. All science methods/immutable row storage unchanged (AST
+checks in final integrity).
+
+[Edge microprobe](build/s5d/measurements/edge-probe.json), 1000
+repetitions per sample width; copy preparation outside spans; same
+result bytes as actual private read_pol_data method:
+
+| Kind / channels | Column validation/reversal ms per obs | Edge mask ms per obs |
+|---|---:|---:|
+| shared32 / 2048 | 0.0111 | 0.0029 |
+| mixed32 / 22000 | 0.0322 | 0.0031 |
+| mixed64 / 22000 | 0.0475 | 0.0034 |
+
+[Separate candidate ablation](build/s5d/measurements/ablation.json):
+same final decoder with one mechanism bypassed in isolated audit
+worker, 3 alternating pairs on shared 1k and 512 distinct real
+inputs; no additive savings claim. Enabled-minus-disabled ms/MiB
+(negative time or memory is a saving). Other mechanisms remain
+enabled, warm imports and native thread limits matched.
+
+| Workload / mechanism | Wall impact ms | CPU impact ms | Peak RSS MiB | Reachable graph MiB |
+|---|---:|---:|---:|---:|
+| shared32/1000/metadata | +28.4 | +28.1 | -9.0 | -7.99 |
+| shared32/1000/timestamp | -232.8 | -230.1 | -0.0 | +0.00 |
+| shared32/1000/axis_identity | +0.5 | +0.7 | +0.0 | +0.00 |
+| desktop/512/metadata | +76.2 | +70.8 | -2.2 | -3.52 |
+| desktop/512/timestamp | +26.6 | +21.3 | -0.2 | +0.00 |
+| desktop/512/axis_identity | +0.5 | +3.0 | +0.4 | +0.00 |
+
+Ablation shows metadata pooling is a memory-first trade-off
+(e.g. +28.4 ms/1k repeated and +76.2 ms/512 distinct while
+saving 7.99/3.52 MiB graph). Guarded timestamp reuse offsets
+the repeated-input overhead but costs latency on all-distinct
+dates. Canonical axis identity lookup removes actual redundant
+hash calls, but its isolated latency difference is negligible
+(+0.5 ms in each sampled configuration); no independent
+speedup claimed. Retain the small canonical set to avoid the
+redundant lookup while preserving the existing public
+publication/validation path; do not add a more complex
+unchecked publication constructor. The real 512-card pool
+exhausts nearly the full admission budget; data still complete.
+
+Post-ingestion analysis on actual native records (nearest and
+integrated selected interval; physical velocity interval for
+heterogeneous grids) uses unchanged S.3 implementation; no
+optimization work on these algorithms in S.5D.
+
+| Workload | Nearest compute ms S.5C → D | Nearest export | Integration compute | Integration export |
+|---|---:|---:|---:|---:|
+| shared32/128/path/r0 | 1.7 → 1.6 | 40.7 → 14.0 | 5.6 → 5.4 | 16.0 → 14.4 |
+| shared32/1000/path/r0 | 11.9 → 12.1 | 98.0 → 100.6 | 37.2 → 35.6 | 99.0 → 101.6 |
+| mixed32/128/path/r0 | 3.6 → 3.6 | 14.4 → 16.5 | 11.6 → 37.9 | 13.6 → 14.7 |
+| mixed32/1000/path/r0 | 14.0 → 13.9 | 106.5 → 105.9 | 59.1 → 59.4 | 101.6 → 101.0 |
+
+### Concurrent loads, adapters and lifecycle
+
+[Matched service driver](build/s5d/scripts/concurrent_matrix.py)
+tests bounded existing decoder concurrency 1/2/4/8 workers, then
+independent simultaneous request threads and spawned processes at
+1/2/4/8 workers, same input bytes and one native thread/worker.
+CPU affinity first eight available logical CPUs, both roles.
+Reentrancy query on this fitsio returns True; forced nonreentrant
+fallback remains covered by tests, no parallel default enabled.
+Decoder three natural repeated loads per configuration; request
+two warmed-feature bursts with a barrier start, every dataset
+held concurrently at boundary, actual nearest analysis and
+scientific digest check. Setup (spawn/import/thread readiness)
+measured separately; aggregate CPU counts measured worker service
+plus orchestration, sampled aggregate RSS can miss brief peaks,
+boundary PSS/USS includes parent and workers. Not server SLA
+or automatic worker-count recommendation.
+
+| Decoder / observations / worker request | Wall ms S.5C → D | CPU ms | Obs/s | Peak RSS MiB | Live PSS |
+|---|---:|---:|---:|---:|---:|
+| shared32/1000/1 (actual 1/1) | 1316.8 → 1021.9 | 1307.9 → 1015.6 | 759.4 → 978.6 | 134.9 → 129.8 | 122.3 → 117.2 |
+| shared32/1000/2 (actual 2/2) | 1823.0 → 1564.4 | 1926.0 → 1645.3 | 548.5 → 639.2 | 132.0 → 122.9 | 119.3 → 110.2 |
+| shared32/1000/4 (actual 4/4) | 1927.5 → 1661.2 | 2087.5 → 1804.9 | 518.8 → 602.0 | 132.8 → 123.7 | 120.0 → 111.0 |
+| shared32/1000/8 (actual 8/8) | 1969.8 → 1657.9 | 2150.5 → 1814.4 | 507.7 → 603.2 | 134.4 → 125.4 | 121.7 → 112.7 |
+| mixed32/128/1 (actual 1/1) | 190.0 → 211.0 | 188.6 → 209.6 | 673.8 → 606.8 | 116.2 → 116.0 | 103.6 → 103.4 |
+| mixed32/128/2 (actual 2/2) | 252.0 → 285.8 | 273.8 → 304.0 | 507.9 → 447.9 | 117.6 → 117.1 | 104.9 → 104.4 |
+| mixed32/128/4 (actual 4/4) | 261.7 → 311.0 | 295.1 → 337.6 | 489.1 → 411.6 | 120.1 → 119.4 | 107.4 → 106.8 |
+| mixed32/128/8 (actual 8/8) | 261.0 → 357.7 | 303.8 → 395.0 | 490.5 → 357.8 | 123.7 → 123.6 | 110.3 → 111.0 |
+
+| Independent request model / workers (128 each) | Warm burst ms S.5C → D | Requests/s | Aggregate CPU ms | Peak aggregate RSS MiB | Boundary PSS | Boundary USS |
+|---|---:|---:|---:|---:|---:|---:|
+| threads/1 | 204.5 → 180.3 | 4.89 → 5.55 | 207.9 → 177.2 | 97.3 → 96.2 | 84.6 → 83.5 | 79.4 → 78.3 |
+| threads/2 | 528.9 → 589.2 | 3.78 → 3.43 | 567.6 → 629.8 | 103.3 → 101.9 | 90.7 → 89.3 | 85.5 → 84.1 |
+| threads/4 | 1455.9 → 1233.5 | 2.75 → 3.25 | 1597.0 → 1385.0 | 116.5 → 113.2 | 103.8 → 100.6 | 98.6 → 95.4 |
+| threads/8 | 2977.7 → 2445.0 | 2.69 → 3.27 | 3376.6 → 2779.0 | 142.2 → 136.1 | 129.5 → 123.4 | 124.3 → 118.2 |
+| spawn/1 | 202.1 → 156.5 | 4.99 → 6.39 | 212.5 → 166.8 | 183.1 → 182.2 | 145.0 → 144.2 | 129.5 → 128.9 |
+| spawn/2 | 205.9 → 160.4 | 9.73 → 12.47 | 390.0 → 328.7 | 277.6 → 276.0 | 212.6 → 211.0 | 194.7 → 193.3 |
+| spawn/4 | 207.4 → 181.7 | 19.29 → 22.03 | 780.5 → 677.2 | 466.0 → 463.3 | 346.6 → 343.4 | 327.3 → 324.2 |
+| spawn/8 | 356.7 → 297.3 | 22.47 → 26.91 | 2396.1 → 2053.0 | 844.0 → 839.1 | 613.6 → 609.1 | 593.0 → 588.4 |
+
+Writable and borrowed adapters (five repeated conversions of
+a live native dataset) preserve exact existing ownership. Borrowed
+arrays share all four native sample backing rows plus exact axes,
+no owned numerical payload; writable copies independent.
+
+| Workload / adapter | Wall ms S.5C → D | Incremental peak RSS MiB | Owned numerical MiB (both) |
+|---|---:|---:|---:|
+| shared32/3600/borrowed | 42.4 → 31.2 | 0.0 → 0.0 | 0.00 |
+| shared32/3600/writable | 139.9 → 131.7 | 168.3 → 168.3 | 168.75 |
+| mixed32/1000/borrowed | 9.9 → 8.5 | 0.0 → 0.0 | 0.00 |
+| mixed32/1000/writable | 116.2 → 114.2 | 189.0 → 189.0 | 190.34 |
+
+Independent selection and simultaneous nearest analysis over
+disjoint selections of the same 1,000-record immutable dataset:
+
+| Workers | Wall ms S.5C → D | Shared selected record occurrences |
+|---|---:|---:|
+| 4 | 15.0 → 49.2 | 1000 |
+| 8 | 16.4 → 56.0 | 1000 |
+
+Natural-GC 60/300 requests mix real 13 and homogeneous 128,
+paths and caller-owned FileStorage, malformed path failure every
+12th request, previous external immutable array view retained
+across request boundary. No explicit GC or allocator trim inside
+request timing; separate diagnostics after sequence clearly labelled.
+Every valid numerical fingerprint identical to control, no retained
+record/dataset weakrefs, temporary scratch cleaned. Last 30
+request boundary medians; high-water retention is not necessarily
+live objects.
+
+| Requests | Valid / expected failures | Wall total s S.5C → D | CPU total s | Peak RSS MiB | Tail RSS | Tail PSS | Tail USS | FD range / max live refs |
+|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 60 | 55/5 | 5.15 → 4.85 | 5.09 → 4.71 | 97.2 → 95.6 | 96.4 → 92.6 | 83.7 → 79.8 | 78.5 → 74.6 | 3–3 / 0 |
+| 300 | 275/25 | 25.86 → 21.80 | 25.49 → 21.63 | 98.6 → 98.3 | 98.5 → 98.2 | 85.8 → 85.5 | 80.6 → 80.3 | 3–3 / 0 |
+
+Smaller repeated transactional replacement (three replacements,
+old/new simultaneously live, one intervening malformed replacement
+that leaves old intact, older analysis result and previous array
+view retained after old record release):
+
+| Workload | Constructor wall ms S.5C → D | Peak RSS MiB | Final release RSS MiB |
+|---|---:|---:|---:|
+| mixed32/1000 | 1422.7 → 1230.9 | 388.0 → 372.0 | 389.9 → 370.5 |
+| shared32/3600 | 4896.1 → 3753.0 | 420.8 → 369.7 | 421.1 → 369.7 |
+
+### Lazy Stokes measured feasibility (not accepted production)
+
+[Full exact probe](build/s5d/measurements/lazy-exact.json) checks
+Float32/Float64/integer/scaled inputs, overflow/nonfinite masks,
+signed zero, exact dtype/bytes, edited/sliced records and adapter
+round trips. Public S.3 operations compared at full precision and
+CSV/TSV provenance exports, including matching incompatible-grid/
+nonfinite rejections; downstream representative S.4 results and
+export modes checked as well. The prototype reconstructs whole rows
+using the historical arithmetic; independent edited values remain
+stored. No change to production NativeSpectrum, RMS or public
+read-only/eager backing. Three matched eager/lazy S.5D pairs in
+fresh workers, low storage memory not inferred from theoretical bytes.
+
+| Prototype workload | Ingestion wall ms eager → lazy | CPU ms | Peak RSS MiB | Live PSS | Numeric payload MiB | Reachable graph MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| mixed32/1000 | 1447.9 → 1411.5 | 1396.0 → 1370.7 | 233.4 → 168.9 | 220.9 → 156.4 | 135.01 → 71.57 | 136.47 → 72.74 |
+| mixed32/128 | 273.2 → 289.8 | 271.3 → 258.4 | 118.5 → 110.4 | 106.0 → 97.8 | 24.36 → 16.24 | 24.66 → 16.51 |
+| shared32/1000 | 1131.5 → 1187.9 | 1114.6 → 1155.8 | 128.4 → 109.3 | 115.9 → 96.8 | 31.27 → 15.64 | 32.60 → 16.70 |
+| shared32/10000 | 11401.0 → 12257.5 | 11065.4 → 11511.1 | 477.6 → 295.6 | 465.1 → 283.0 | 312.52 → 156.27 | 325.74 → 166.73 |
+| shared32/128 | 154.5 → 151.6 | 147.2 → 148.0 | 96.6 → 94.5 | 84.1 → 82.0 | 4.02 → 2.02 | 4.20 → 2.17 |
+
+Ordinary 1,000 observations, unchanged public analysis operations
+on eager vs lazy storage (compute and serialization separated):
+
+| Workload / operation | Compute wall ms eager → lazy | Export wall ms eager → lazy |
+|---|---:|---:|
+| shared32/nearest | 11.4 → 33.3 | 96.6 → 116.0 |
+| shared32/aov_channels | 20.9 → 38.5 | 96.0 → 97.5 |
+| shared32/aov_physical | 23.8 → 40.7 | 92.9 → 95.0 |
+| shared32/aov_reference | 21.0 → 38.2 | 96.5 → 98.2 |
+| shared32/integration_full | 91.1 → 106.7 | 94.9 → 98.4 |
+| shared32/integration_channels | 40.7 → 52.4 | 93.4 → 93.6 |
+| shared32/integration_physical | 39.1 → 61.1 | 92.3 → 92.0 |
+| shared32/aot | 20.1 → 36.9 | 60.3 → 60.2 |
+| shared32/peak | 64.5 → 105.5 | 100.8 → 100.8 |
+| shared32/variability | 313.6 → 369.0 | 179.5 → 177.6 |
+| shared32/adapter_False | 12.0 → 35.9 | — |
+| shared32/adapter_True | 36.6 → 50.1 | — |
+| shared32/explicit_materialization | 13.5 → 37.0 | — |
+| mixed32/nearest | 12.9 → 47.1 | 98.8 → 97.8 |
+| mixed32/aov_channels | 22.4 → 55.8 | 120.7 → 99.1 |
+| mixed32/aov_physical | 35.1 → 67.4 | 102.8 → 101.5 |
+| mixed32/aov_reference | 26.0 → 58.8 | 99.2 → 98.6 |
+| mixed32/integration_full | 306.3 → 323.4 | 94.9 → 93.6 |
+| mixed32/integration_channels | same incompatible-grid rejection | — |
+| mixed32/integration_physical | 60.7 → 87.5 | 105.9 → 95.7 |
+| mixed32/aot | same incompatible-grid rejection | — |
+| mixed32/peak | same incompatible-grid rejection | — |
+| mixed32/variability | same incompatible-grid rejection | — |
+| mixed32/adapter_False | 12.2 → 74.5 | — |
+| mixed32/adapter_True | 116.7 → 140.8 | — |
+| mixed32/explicit_materialization | 14.3 → 75.1 | — |
+
+Borrowed/writable adapter and explicit materialization incremental
+peak RSS (eager → lazy, same source record count; high-water
+reset just before conversion):
+
+| Workload / conversion | Incremental peak RSS MiB eager → lazy | Newly reconstructible I/V bytes (logical MiB) |
+|---|---:|---:|
+| shared32/adapter_False | 1.04 → 17.08 | 15.62 |
+| shared32/adapter_True | 46.15 → 47.04 | 15.62 |
+| shared32/explicit_materialization | 0.00 → 15.03 | 15.62 |
+| mixed32/adapter_False | 0.51 → 61.72 | 63.45 |
+| mixed32/adapter_True | 187.94 → 188.73 | 63.45 |
+| mixed32/explicit_materialization | 0.00 → 62.19 | 63.45 |
+
+Selected-block, bounded full-row and one-observation reuse pilots
+on lazy 1,000 records; exact selected/full reconstructed values
+and mean checks, not a revised production analysis algorithm:
+
+| Workload / pilot | Full/repeated wall ms → selected/bounded/reused wall ms |
+|---|---:|
+| shared32/nearest_block | 32.2 → 24.1 |
+| shared32/aov_block | 43.9 → 31.0 |
+| shared32/bounded_full_row | 40.7 → 107.5 |
+| shared32/operation_local_reuse | 62.3 → 45.8 |
+| mixed32/nearest_block | 48.3 → 22.3 |
+| mixed32/aov_block | 54.0 → 33.1 |
+| mixed32/bounded_full_row | 113.7 → 370.2 |
+| mixed32/operation_local_reuse | 152.0 → 121.3 |
+
+Although measurable retained sample-memory savings are possible,
+lazy storage fails the existing borrowed same-backing contract and
+repeated access can reintroduce arithmetic warnings/allocations.
+No blanket assumption of reconstructible Stokes on user-edited
+records. Rejected as production in S.5D; retained prototype for
+review of a possible explicit materialization API and bounded
+operation-local derived storage only with separate authorization.
+
+### Prepared/file-backed feasibility (not an archive proposal)
+
+[Actual read-only mmap/bytes measurements](build/s5d/measurements/file-backed.json)
+for 10k × 4 × 2,048 big-endian Float32 numerical payload, file
+created in bounded chunks and removed after experiment (no persistent
+cache). Selective materialization copies only the chosen 128
+observations; channel across epochs and full sequential access
+checksums exact. Mapped pages physically faulted when used.
+
+| Backing | Open/create wall ms | Mapped virtual MiB | Map RSS after open | Select 128 wall ms / PSS MiB | Across epochs wall ms / PSS | Full sequential wall ms / PSS |
+|---|---:|---:|---:|---:|---:|---:|
+| mmap | 0.0 | 312.5 | 0.0 | 2.6 / 42.0 | 8.1 / 343.5 | 71.1 / 343.5 |
+| bytes | 168.6 | 0.0 | 0.0 | 3.2 / 346.7 | 0.3 / 343.5 | 79.8 / 343.5 |
+
+Selected 128 materialization copies exactly 4 MiB of row payload;
+ordinary bytes already own the whole 312.5 MiB. Single mapped
+full-read worker faults the complete 312.5 MiB of file pages
+(RSS/PSS of mapping, with file-backed private accounting when
+there is only one mapping), not an anonymous allocation.
+Two simultaneous full-read mapping workers: combined boundary RSS
+706.4 MiB, PSS 365.4 MiB, USS 45.8 MiB (includes
+feature runtime). Shared page-cache does not mean no cgroup or
+resident memory charge. Outstanding read-only view blocked explicit
+map close until released; mapping count zero after successful close.
+Exact native selection shares 64
+record objects and releases them after selection/view disposal.
+A compact prepared metadata representation would require an explicit
+lossless schema, read-only buffer lifetime and revision/admission
+contract; none introduced. Feasibility only, future authorization
+required.
+
+### Decision table
+
+Signed absolute impacts below: negative latency/peak/retained =
+saving, positive = increased. Combined measured 10k homogeneous
+result not attributed additively to overlapping stages. Concurrency
+impact is measured for the combined production path, not inferred
+from independent stage savings. Graph bytes differ from process RSS.
+
+| Candidate | Absolute latency impact | Peak memory impact | Retained memory impact | Concurrent throughput impact | Scientific status | Decision |
+|---|---:|---:|---:|---|---|---|
+| Combined native FITS changes (10k) | -3284.7 ms | -69.7 MiB | -80.35 MiB graph | shared 1k serial 759.4 → 978.6 obs/s; full matrix above | exact | accepted, budget unmet |
+| Exact metadata pooling (1k ablation) | +28.4 ms | -9.0 MiB | -7.99 MiB graph | not isolated; combined measured | exact | accepted |
+| Guarded timestamp reuse (1k ablation) | -232.8 ms | -0.0 MiB | +0.00 MiB graph | not isolated; combined measured | exact | accepted |
+| Canonical axis identity fast path (1k ablation) | +0.5 ms | +0.0 MiB | +0.00 MiB graph | not isolated; combined measured | exact | accepted |
+| Named header lookup / verified axis capture and single record construction | scoped stage counts/times above | no separate allocation delta | unchanged numeric | not isolated | exact | accepted |
+| Unguarded timestamp cache / batch Time parser (10k pilot) | -476.89 / -468.78 ms | not isolated | no retained result change | not tested | values exact, warnings/failure ordering differ | rejected |
+| Lazy Stokes I/V (10k prototype) | +856.4 ms ingestion | -182.0 MiB | -156.25 MiB numeric | not production measured | exact reconstructible values, borrowed/warning contract fails | rejected |
+| File-backed read-only numerical prototype | see actual open/selection/full-read table | working-set dependent, shared pages | mapped vs private, not zero RAM | two-worker PSS/USS measured | exact probe, lifetime contract unresolved | future proposal only |
+
+### Scientific preservation and final integrity
+
+[Full verification driver](build/s5d/scripts/verify.sh),
+[final integrity](build/s5d/after/integrity.json),
+[artifact manifest](build/s5d/manifest.json).
+No historical fixture/golden regeneration and no relaxed
+tolerance. All 868 historical arrays exact versus accepted S.5C,
+all 16 native occurrences exact (UUID uniqueness/ordering
+retained). Independent S.4 still has the previously accepted
+16 LSR/Vdop differences, 852 exact historical array hashes;
+no additional difference. All 36,578 S.3 identical-input values
+and 18 S.4 Astropy/tagged Desktop cases unchanged; fresh 126
+Desktop table hashes exact. Existing RAW astronomy/DE430 resource
+tests pass with original expected findings. All recorded prior
+input/fixture/reference/artifact hashes and installed scientific
+dependency RECORD hashes reverified.
+
+| Suite | Outcome |
+|---|---|
+| Current SALSA suite (final production) | [269 passed, 2 xfailed, 48 warnings](build/s5d/after/current.log) |
+| Frozen historical & S.5B/S.5C astronomy | [88 passed, 106 warnings](build/s5d/after/regression.log) |
+| Added focused ownership and metadata coverage (all cases) | [11 passed](build/s5d/after/focused-final.log) (includes 3 new focused cases after the full current run; 360 distinct SALSA passes total) |
+| Exact historical/native | [unchanged capture](build/s5d/after/legacy.json) |
+| S.3 | [byte-identical report](build/s5d/after/s3.json) |
+| S.4 | [byte-identical report](build/s5d/after/s4.json) |
+| SSDDR selected unit/integration | [298 passed, 1 skipped, 12 deselected, 70 warnings](build/s5d/after/ssddr.log) |
+| Online analysis/binary/viewer | [42 passed](build/s5d/after/online.log) |
+
+Existing expected RAW pairing/shared JSON xfails and historical
+optimized ACF warnings preserved. Source AST comparison confirms
+legacy FITS arithmetic, immutable row/axis storage, RMS/metadata
+record schema, adapter construction/slicing and header result
+schema unchanged. RAW/astronomy, S.3/S.4 source and dependency
+declaration/lockfile hashes unchanged. Previous AGENTS.md byte
+prefix preserved. Sibling worktrees unchanged; SSDDR selected
+exclusions and unavailable Windows PowerShell workflow as before.
+
+### Remaining risks and S.5E recommendation
+
+The 10k homogeneous latency budget remains unmet on the measured
+shared host; header decoding/CFITSIO I/O and numerical payload
+dominate remaining costs. Distinct high-cardinality metadata
+can exhaust the lossless pool (no loss of data, reduced sharing);
+no universal per-observation memory savings guarantee. Explicit
+application byte admission and lifecycle remain necessary,
+especially replacement and independent worker cohorts. File-backed
+store requires ownership/format/provenance/authorization design and
+new regression gates, not an implicit core cache. Lazy Stokes
+requires separate public same-backing/materialization decision,
+full operation-specific scratch/latency plan and exact arithmetic,
+not a blanket inference from native circular rows. Other platforms,
+dependency versions and broader storage concurrency remain
+unmeasured; no scientific correction to prior open questions.
+
+For separately authorized S.5E, prioritize bounded observation-local
+analysis scratch and exact shared-axis selection/width/noise reuse,
+profile existing AOV/integration/nearest/AOT/peak/variability and
+scientific exports with representative distinct and ragged inputs.
+Keep eager native I/V in the accepted representation; no new
+resampling, RMS estimator, normalization, dtype promotion/downcast
+or changed missing/coverage semantics. Do not turn exact storage
+sharing into approximate axis compatibility or a process-global
+scientific result cache. Preserve S.5C astronomy and S.5D
+scientific/ownership gates. Further serialization/GLS work belongs
+to its separately approved phase.
+
+**Verdict: S.5D implemented and verified on the recorded host.
+Stop for maintainer review.** Adopt bounded exact metadata/axis and
+guarded timestamp reuse, retain eager immutable numerical storage
+and scalar fallback. Lazy Stokes and file-backed representations
+not adopted. No S.5E, dependency removal, scientific convention
+change, sibling modification, version bump, commit, push or release.

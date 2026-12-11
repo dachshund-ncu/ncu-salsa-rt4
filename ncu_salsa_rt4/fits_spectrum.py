@@ -27,6 +27,7 @@ from .observation import (
 REST_TOLERANCE_HZ = 1e-5
 VELOCITY_TOLERANCE_KMS = 1e-6
 EDGE_CHANNELS = 25
+_MISSING = object()
 
 
 class FitsLoadError(ValueError):
@@ -61,6 +62,17 @@ class FitsSpectrum:
             finally:
                 os.unlink(filename)
 
+    @classmethod
+    def _for_native(cls, source, context):
+        """Private decoder used only by a transactional native load."""
+        self = cls.__new__(cls)
+        self._native_load = context
+        try:
+            self.__init__(source)
+        finally:
+            del self._native_load
+        return self
+
     @staticmethod
     def _get_original_filename(fits_input: str | BinaryIO | FileStorage) -> str:
         if hasattr(fits_input, "filename") and fits_input.filename:
@@ -85,9 +97,12 @@ class FitsSpectrum:
             self.read_data_from_header(hdu)
 
     def _header_value(self, header, key, kinds):
-        if key not in header:
+        value = header.get(key, _MISSING)
+        if value is _MISSING:
             raise self._load_error(key, "required header card is missing")
-        value = header[key]
+        return self._validate_header_value(value, key, kinds)
+
+    def _validate_header_value(self, value, key, kinds):
         if isinstance(value, bool) or not isinstance(value, kinds):
             raise self._load_error(key, f"invalid header value {value!r}")
         if isinstance(value, str) and not value.strip():
@@ -131,8 +146,10 @@ class FitsSpectrum:
         self._has_polarization_rest = False
         for key, tolerance in pairs:
             cards = (f"{key}1", f"{key}2")
-            if all(header.get(card) is not None for card in cards):
-                first, second = (self._header_value(header, card, (int, float)) for card in cards)
+            values = tuple(header.get(card) for card in cards)
+            if all(value is not None for value in values):
+                first, second = (self._validate_header_value(value, card, (int, float))
+                                 for card, value in zip(cards, values, strict=True))
                 if abs(first - second) > tolerance:
                     mismatches.append("/".join(cards))
                 if key == "FREQ":
@@ -189,12 +206,9 @@ class FitsSpectrum:
             self.tsys = self._read_temperature(header, "TSYS")
 
         self.isotime = self._header_value(header, "DATE-OBS", str)
-        try:
-            self.mjd = Time(self.isotime, format="isot", scale="utc").mjd
-        except ValueError as exc:
-            raise self._load_error("DATE-OBS", f"invalid UTC timestamp {self.isotime!r}") from exc
-        if not np.isfinite(self.mjd):
-            raise self._load_error("DATE-OBS", "UTC timestamp must yield a finite MJD")
+        context = getattr(self, "_native_load", None)
+        self.mjd = (self._read_mjd() if context is None else
+                    context.timestamps.mjd(self.isotime, self._read_mjd))
 
         try:
             table = hdu.read()
@@ -210,19 +224,38 @@ class FitsSpectrum:
         self.velocity_table = self.__generate_velocity_tab(self.v_lsr, self.__dopp_vto, self.__restFreq, self.__freqRang)
         if not np.isfinite(self.velocity_table).all() or not (np.diff(self.velocity_table) > 0).all():
             raise self._load_error("velocity grid", "header must define finite, strictly increasing channel velocities")
-        self._header_cards = tuple(
-            HeaderCard(str(card.get("name", "")), _header_scalar(card.get("value")),
-                       str(card.get("comment", "")))
-            for card in header.records()
-        )
+        if context is None:
+            self._header_cards = tuple(
+                HeaderCard(str(card.get("name", "")), _header_scalar(card.get("value")),
+                           str(card.get("comment", "")))
+                for card in header.records()
+            )
+        else:
+            # This array has just passed the same validation above. Only
+            # the private native path captures it without a second pass.
+            self._native_axis = NativeVelocityAxis(_ArrayStorage.capture(self.velocity_table))
+            self._header_cards = context.metadata.cards(header.records())
+
+    def _read_mjd(self):
+        try:
+            mjd = Time(self.isotime, format="isot", scale="utc").mjd
+        except ValueError as exc:
+            raise self._load_error("DATE-OBS", f"invalid UTC timestamp {self.isotime!r}") from exc
+        if not np.isfinite(mjd):
+            raise self._load_error("DATE-OBS", "UTC timestamp must yield a finite MJD")
+        return mjd
 
     def to_record(self, *, identity: ObservationIdentity | None = None) -> NativeSpectrum:
         """Snapshot the current writable values; never recompute legacy science."""
+        return self._to_record(identity=identity)
+
+    def _to_record(self, *, identity=None, metadata_pool=None, axis_pool=None, verified_axis=None):
         if identity is None:
             if self._identity is None:
                 self._identity = ObservationIdentity.create(self.fits_original_fname, self._source_path)
             identity = self._identity
-        metadata = ObservationMetadata(
+        metadata_factory = ObservationMetadata if metadata_pool is None else metadata_pool.metadata
+        metadata = metadata_factory(
             source_name=self.sourcename, iso_time=self.isotime, mjd=self.mjd,
             rest_frequency_hz=self._rest_frequency_hz, declared_range_mhz=self.__freqRang,
             systemic_velocity_kms=self.v_lsr, doppler_total_kms=self.__dopp_vto,
@@ -235,8 +268,11 @@ class FitsSpectrum:
             polarization_grid_mismatches=self._polarization_grid_mismatches,
             header_cards=self._header_cards,
         )
+        axis = NativeVelocityAxis.from_values(self.velocity_table) if verified_axis is None else verified_axis
+        if axis_pool is not None:
+            axis = axis_pool.intern(axis)
         return NativeSpectrum(
-            identity, metadata, NativeVelocityAxis.from_values(self.velocity_table),
+            identity, metadata, axis,
             PolarizationRms(self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc),
             *(_ArrayStorage.capture(row) for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)),
         )

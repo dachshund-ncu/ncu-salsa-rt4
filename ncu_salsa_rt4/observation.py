@@ -51,8 +51,11 @@ class UnitDeclaration:
 
     @classmethod
     def from_header(cls, header, column_card: str) -> UnitDeclaration:
-        return cls(column_card, column_card in header, _header_scalar(header.get(column_card)),
-                   "BUNIT" in header, _header_scalar(header.get("BUNIT")))
+        missing = object()
+        column = header.get(column_card, missing)
+        fallback = header.get("BUNIT", missing)
+        return cls(column_card, column is not missing, _header_scalar(None if column is missing else column),
+                   fallback is not missing, _header_scalar(None if fallback is missing else fallback))
 
     @property
     def effective(self) -> str | None:
@@ -275,9 +278,21 @@ class _AxisPool:
 
     def __init__(self):
         self._axes: dict[_ArrayStorage, NativeVelocityAxis] = {}
+        self._canonical: set[NativeVelocityAxis] = set()
 
     def intern(self, axis: NativeVelocityAxis) -> NativeVelocityAxis:
-        return self._axes.setdefault(axis._storage, axis)
+        # Already interned axis objects (e.g. publication of a prepared
+        # dataset) need not hash their entire immutable byte payload again.
+        if axis in self._canonical:
+            return axis
+        canonical = self._axes.setdefault(axis._storage, axis)
+        self._canonical.add(canonical)
+        return canonical
+
+
+    def clear(self):
+        self._axes.clear()
+        self._canonical.clear()
 
 
 @dataclass(frozen=True, slots=True)

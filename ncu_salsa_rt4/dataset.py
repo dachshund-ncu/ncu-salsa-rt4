@@ -65,6 +65,7 @@ class SpectralDataset:
         decoded in parallel only with a verified reentrant fitsio backend.
         """
         from .fits_spectrum import FitsSpectrum
+        from ._fits_metadata import _NativeDecode
 
         validate_workers(max_workers)
         if isinstance(flagged_names, str):
@@ -96,12 +97,27 @@ class SpectralDataset:
         workers = effective_workers(admitted, max_workers)
         pool = _AxisPool()
         records = []
-        with closing(ordered_decode(admitted, FitsSpectrum, workers)) as decoded:
-            for identity, spectrum in zip(identities, decoded, strict=True):
-                record = spectrum.to_record(identity=identity)
-                axis = pool.intern(record.axis)
-                records.append(record if axis is record.axis else replace(record, axis=axis))
-        return cls(tuple(records), tuple(excluded), frozenset(flags), workers)
+        context = _NativeDecode()
+
+        def load(source):
+            return FitsSpectrum._for_native(source, context)
+
+        try:
+            with closing(ordered_decode(admitted, load, workers)) as decoded:
+                for identity, spectrum in zip(identities, decoded, strict=True):
+                    records.append(spectrum._to_record(
+                        identity=identity, metadata_pool=context.metadata,
+                        axis_pool=pool, verified_axis=spectrum._native_axis,
+                    ))
+            return cls(tuple(records), tuple(excluded), frozenset(flags), workers)
+        finally:
+            # Publication owns only the immutable record objects, never
+            # the temporary sharing tables. Drop partial records even if
+            # a caller retains the transaction's failure traceback.
+            records.clear()
+            pool.clear()
+            context.close()
+
 
     @classmethod
     def from_directory(cls, directory: str | PathLike, **options) -> SpectralDataset:
