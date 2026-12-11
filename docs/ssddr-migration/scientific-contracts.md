@@ -1,5 +1,7 @@
 # SSDDR scientific contracts and acceptance
 
+This page records the S.6A historical baseline. The [S.6B working Stokes convention](polarization.md) supersedes historical V for new working-spectrum products. [S.6B kernel contracts](kernels.md) preserve the remaining conventions.
+
 Treat the pinned application as an independent behavior reference. Scientific correctness beyond the observed implementation requires independently validated evidence and maintainer authorization. Keep same-environment exact comparisons, validated numerical tolerances for genuinely different environments, and discrete classifications as separate gates.
 
 ## Indexing, arithmetic and fit state

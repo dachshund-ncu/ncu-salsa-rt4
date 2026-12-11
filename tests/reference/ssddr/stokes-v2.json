@@ -1,0 +1,29 @@
+{
+  "convention": "ssddr_working_stokes_v2",
+  "historical_reference_field": "final.stokes_v_writer_convention",
+  "scope": "Working circular spectra before any FITS conversion or reader masking",
+  "examples": [
+    {
+      "name": "equal_positive_negative_and_zero",
+      "lhc": [5, 2, 8, 0],
+      "rhc": [5, 8, 2, 0],
+      "i": [5, 5, 5, 0],
+      "v": [0, 3, -3, 0]
+    },
+    {
+      "name": "signed_zeros",
+      "lhc": [-0.0, 0.0, -0.0, 0.0],
+      "rhc": [-0.0, -0.0, 0.0, 0.0],
+      "i": [-0.0, 0.0, 0.0, 0.0],
+      "v": [0.0, -0.0, 0.0, 0.0]
+    },
+    {
+      "name": "nonfinite_ieee_propagation",
+      "lhc": ["nan", "inf", "inf", "-inf", 1],
+      "rhc": [2, "inf", "-inf", 4, "nan"],
+      "i": ["nan", "inf", "nan", "-inf", "nan"],
+      "v": ["nan", "nan", "-inf", "inf", "nan"],
+      "warnings": ["invalid value encountered in add", "invalid value encountered in subtract"]
+    }
+  ]
+}

@@ -8857,3 +8857,68 @@ active checklist entry and preserves that historical audit.
 
 **Recommended status: S.6A COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6B.**
 Stop for maintainer review.
+
+
+## Phase S.6B — deterministic scientific reduction kernels
+
+S.6A was accepted. This phase implements the deterministic SSDDR
+working-spectrum kernels in `ncu_salsa_rt4.reduction`, before
+calibration, FITS writing and complete reduction orchestration.
+The maintainer authorizes V = (R − L)/2 for intended working products,
+with I = (R + L)/2 and unchanged historical I evaluation order.
+Calibration is optional, and absence of 22 GHz tables is expected.
+ASCII AVR ingestion is outside SALSA 1.0. Astronomy validation is
+deferred under its own scientific research item. S.5 remains closed.
+
+- **Source comparison.** SALSA entry
+  `bb18d9c5ee54d8ce4a27ee0c3ba61575ed9a0ae7`. SSDDR's clean `main`,
+  local `origin/main` and GitHub `main` were all
+  `421f70b80b619b5427fa7eeb2994cce332c99934`. The previously local
+  commits are now tracked remotely, with no source delta from the
+  S.6A reference. Latest local release tag is `v1.30`. The same
+  immutable SHA remains the proposed origin for the future
+  `salsa-backend-migration` branch. [Revision evidence](docs/ssddr-migration/s6b-verification.md)
+- **Kernels and ownership.** Preserve interval indices and Decimal
+  edge exclusion, finite-anchor channel interpolation, ordinary
+  polynomial fit and diagnostics, per-BBC grids, FS residual fold,
+  on-off full residual, ordered equal mean and historical RMS/SNR.
+  Arrays are borrowed without mutation and typed results own
+  read-only outputs. Final operations return unscaled spectra.
+  The caller supplies accepted membership, independent grids and
+  decisions. [Public API and scientific contract](docs/ssddr-migration/kernels.md)
+- **Authorized V correction.** SSDDR's historical combined plot takes
+  RHC−LHC directly. Its RAW, model, diagnostic and export paths
+  supply separate circular rows and have no compensating divide.
+  FITS readers already reconstruct half the difference. New working
+  V equals exactly half the archived working V for 10,304 samples.
+  Separate Float32/64 analytical tests cover signs, zeros and
+  nonfinite propagation. Historical products and reader behavior
+  remain preserved. [Polarization trace](docs/ssddr-migration/polarization.md)
+- **Independent verification.** The original SSDDR replay matched
+  1,703 historical arrays and five byte-identical FITS products.
+  New kernels match 1,541 applicable fingerprints and seven error
+  cases. A separate native SSDDR replay shows dispatch-dependent
+  least-squares rounding, including ~2.98e-9 K maximum difference
+  in an unscaled final spectrum. New kernels match the independently
+  executed SSDDR kernels exactly under that same native configuration.
+  Verified numbers distinguish migrated outputs from app metadata,
+  RAW, calibration, fitting policy inputs and historical V.
+- **Regressions and measurements.** Current SALSA passed 358 tests
+  with two existing RAW xfails in both configurations. Frozen
+  reference dispatch passed 88. Native frozen ran 86 passes and the
+  two established barycentric exact failures. Historical, FITS,
+  spectral, Desktop, periodicity and serialization replays matched.
+  Unmodified SSDDR passed 382 tests with one PowerShell-dependent
+  skip. A 4,096-channel FS fit took 286→293 µs median from SSDDR to
+  SALSA with the same traced peak. Public stack admission adds
+  explicit row checks and measured 16→39 µs for the representative
+  10 × 2,048 stack. [Complete regression and matched measurements](docs/ssddr-migration/s6b-verification.md)
+- **Remaining scope.** S.6C owns calibration and scientific FITS
+  products, S.6D complete reduction composition, and S.6E–F application
+  integration and duplicate removal. Native near-conjunction
+  classification remains an explicit RAW deployment limitation.
+  [Remaining stages](docs/ssddr-migration/migration-plan.md) ·
+  [Barycentric research item](docs/ssddr-migration/deferred-research.md)
+
+**Recommended status: S.6B COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6C.**
+Stop for maintainer review.
