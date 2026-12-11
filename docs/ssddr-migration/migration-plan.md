@@ -1,13 +1,18 @@
 # Reduction API and staged migration
 
-S.6B implemented the [deterministic kernels](kernels.md). The reference branch origin remains the audited SHA, now also matching the SSDDR remote-tracking branch and observed GitHub main. A future branch still requires authorization.
+S.6B implemented the [deterministic kernels](kernels.md). S.6C adds [calibration](calibration.md) and [scientific product construction and FITS serialization](fits-products.md). The reference branch origin remains the audited SHA, matching the inspected SSDDR branch and its remote-tracking ref. A future branch still requires authorization.
 
-## Remaining requirements for S.6C–S.6F
+## Remaining requirements for S.6D–S.6F
 
-- **S.6C.** Accept an explicitly uncalibrated pair, a pair with supplied manual factors, or table-calibrated rows with checked band, epochs, and provenance. Retain per-pol units and calibration state as separate fields. Missing calibration at 22 GHz is expected. Keep optional uncalibrated antenna-temperature products labelled in K, and Jy only when explicit calibration supports it; no replacement band or fabricated factor. Preserve calibrated versus uncalibrated state and historical scientific FITS sample/header behavior. The writer emits circular rows, leaving FITS readers to derive normalized Stokes once.
-- **S.6D.** Compose the existing RAW object and deterministic kernels with explicit accepted pair membership, edited rows, fitted traces, and accepted calibration and FITS contracts. Keep borrowing and output lifetime explicit and preserve independent native grids. Demonstrate complete observation replay.
+- **S.6D.** Compose a prepared view of the existing RAW `ScanSet` with independent LHC/RHC BBC selections, explicit accepted pair membership and order, scan RFI and baseline requests, contributed residuals, stack and fit traces. Retain the selected grid, first-raw-scan product metadata and observation-average MJD as distinct inputs. Demonstrate complete observation replay and optional trace retention.
 - **S.6E.** Adopt the authorized working Stokes kernel in SSDDR's combined view and scientific boundary, with cache invalidation for combined results. Retain application decisions, session/review, publication, all calibration resource policy and existing on-off/FS modes. Check rendered V data and the independent FITS route separately.
 - **S.6F.** Remove duplicate production kernels once both callers and archival scientific verification are qualified. Keep the original independently reproducible application reference. Require pin, packaging, offscreen and platform review before any approved merge.
+
+### Composition available after S.6C
+
+For each supplied BBC and ordered set of accepted contributions, use `stack_mean` and `finalize_spectrum` on its working velocity axis. Wrap the final edited row with `UnscaledSpectrum` and evaluate the requested per-pol table, manual or uncalibrated decision. Pass the original row and decision to `apply_calibration`. Assemble each `ProductPolarization` from its prepared grid, calibration result and first-scan settings. Combine the two rows with `ProductObservation` in `ReducedProduct`, with explicit mismatch admission where the plan calls for index-wise pairing. Write the completed product through `write_reduced_fits` or construct HDUs for caller-managed publication.
+
+The programmatic layer still needs plan admission and trace aggregation. Borrow prepared RAW rows during each synchronous operation and retain owned outputs. Keep immutable review checkpoints at the prepared input, accepted contribution, ordered stack and unscaled final stages. In a caller-driven edit, re-fit the affected scan, retain the recorded stack order and invalidate only dependent stages. Final baseline edits reuse the stack and finish before calibration. A factor change reuses the saved unscaled final. Invalid inputs, unavailable calibration and strict coverage errors leave preceding results available, and the application controls retry, fallback, cancellation and visibility of the completed product.
 
 The S.6A sequence and detailed architectural rationale are retained below.
 

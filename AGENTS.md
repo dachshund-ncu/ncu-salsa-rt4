@@ -8922,3 +8922,56 @@ deferred under its own scientific research item. S.5 remains closed.
 
 **Recommended status: S.6B COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6C.**
 Stop for maintainer review.
+
+## Phase S.6C — Calibration and scientific FITS products
+
+S.6B was accepted. SALSA now exposes deterministic CALTAB parsing and
+factor application, immutable final working products, and the historical
+SSDDR scientific FITS schema. S.6C began with clean SALSA
+`19a66109028fed21f73471674c765d69b35cbaf9` and SSDDR
+`421f70b80b619b5427fa7eeb2994cce332c99934` on their respective main
+branches. The independent reference used the frozen SSDDR revision and
+historical SALSA RAW `9aeeb15dc6bbd3adba2a7e074186ffa2877d7a7f`.
+
+- **Scientific ownership.** Interpret supplied local CALTAB_M/X text or
+  versioned snapshots with strict open frequency bands, per-pol time
+  coverage, stable duplicate handling and the historical MJD offset.
+  Optional endpoint fallback is an explicit time decision. Apply
+  each approved factor after final baseline edits and retain its original
+  unscaled row. Unsupported bands including 22 GHz support intentional
+  uncalibrated products, with K retained when established. SSDDR owns
+  acquisition, refresh, user decisions, state, naming and publication.
+  [Calibration source inventory and API](docs/ssddr-migration/calibration.md)
+- **Product and FITS boundary.** Immutable working products retain
+  per-BBC grids, first-scan metadata, per-pol calibration, diagnostics
+  and `ssddr_working_stokes_v2`. The FITS schema stores only reversed
+  Float32 circular rows and the historical metadata. The explicit-path
+  writer creates exclusively and cleans up interrupted writes it can
+  catch. The existing FITS reader retains its edge masks, velocity
+  reconstruction, Stokes evaluation and RMS.
+  [Working product and FITS schema](docs/ssddr-migration/fits-products.md)
+- **Independent verification.** The pinned replay matched 1,703 historical
+  array fingerprints, six metadata records and five FITS files. S.6C
+  directly verified 53 historical output array entries or scalars and
+  checked 10,304 working V samples against the authorized normalization.
+  All five S.6C files matched the corresponding SSDDR files byte-for-byte
+  in reference-compatible and matched native dispatch. Readback matched
+  through all tested reader and adapter paths.
+- **Regression and limitations.** Both current SALSA dispatch suites
+  passed 385 tests with two established RAW xfails. The frozen historical
+  reference suite passed 88 tests. Native historical execution had 86
+  passes and the same two known barycentric failures reproduced in the
+  archived control. SSDDR passed 382 tests with the existing PowerShell
+  skip. The 868 historical arrays, native observations, supplemental
+  references, scientific streaming and Online scoped tests passed.
+  Cross-architecture equivalence and near-conjunction astronomy remain
+  deferred. The measured two-row product assembly cost about 92 µs and
+  direct scientific FITS writing about 4.99 ms for the 2,048-channel case.
+  [Complete verification](docs/ssddr-migration/s6c-verification.md)
+- **Next gate.** S.6D owns prepared RAW admission and complete explicit
+  observation composition. S.6E owns SSDDR application integration on
+  a separately authorized branch. S.6F requires verified integration
+  before retiring duplicate code.
+  [Remaining requirements](docs/ssddr-migration/migration-plan.md)
+
+**S.6C COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6D.**
