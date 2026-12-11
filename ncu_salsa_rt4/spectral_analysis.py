@@ -11,6 +11,7 @@ from enum import IntFlag, StrEnum
 from math import isfinite, sqrt, hypot
 from numbers import Integral
 from operator import index
+from struct import Struct
 from typing import NamedTuple, TypeAlias
 
 import numpy as np
@@ -424,16 +425,46 @@ def compatible_velocity_grids(reference: NativeVelocityAxis, candidate: NativeVe
 
 def _common_grid(dataset: SpectralDataset) -> NativeVelocityAxis:
     reference = dataset[0].axis
-    if not reference.size:
+    size = reference.size
+    if not size:
         raise IncompatibleGridError("Empty native axis in a common-grid operation")
     checked = set()
-    for candidate in dataset.records[1:]:
-        key = id(candidate.axis)
-        if key not in checked:
-            if not compatible_velocity_grids(reference, candidate.axis):
-                raise IncompatibleGridError(
-                    f"Incompatible velocity grids: {dataset[0].identity.filename} and {candidate.identity.filename}")
-            checked.add(key)
+    ref_values = ref64 = tolerance = None
+    cache_safe = None
+    for index in range(1, len(dataset)):
+        candidate = dataset.records[index]
+        axis = candidate.axis
+        if size >= 2 and axis is reference:
+            continue
+        key = id(axis)
+        if key in checked:
+            continue
+        if cache_safe is None:
+            # Do not change warning behavior for extreme spacing or a
+            # caller's non-default underflow policy. Only cache reference
+            # terms for the ordinary, finite-spacing case.
+            ref_values = reference.values
+            cache_safe = (size >= 2 and ref_values.dtype.itemsize <= 8
+                          and np.geterr()["under"] == "ignore"
+                          and abs(float(ref_values[0])) < np.finfo(np.float64).max / 2
+                          and abs(float(ref_values[-1])) < np.finfo(np.float64).max / 2)
+        if cache_safe and axis.size == size:
+            values = axis.values
+            if np.array_equal(ref_values, values):
+                compatible = True
+            else:
+                if tolerance is None:
+                    ref64 = ref_values.astype(np.float64, copy=False)
+                    spacing = np.diff(ref64)
+                    local = np.minimum(1e-6, .001 * spacing)
+                    tolerance = np.concatenate((local[:1], local))
+                compatible = bool(np.all(np.abs(ref64 - values.astype(np.float64, copy=False)) <= tolerance))
+        else:
+            compatible = compatible_velocity_grids(reference, axis)
+        if not compatible:
+            raise IncompatibleGridError(
+                f"Incompatible velocity grids: {dataset[0].identity.filename} and {candidate.identity.filename}")
+        checked.add(key)
     return reference
 
 
@@ -450,7 +481,7 @@ def _rms(record: NativeSpectrum) -> PolarValues:
     return PolarValues(float(r.i), float(r.v), float(r.lhc), float(r.rhc))
 
 
-def average_over_velocity(dataset: SpectralDataset, selection: Selection) -> CurveResult:
+def _scalar_average_over_velocity(dataset: SpectralDataset, selection: Selection) -> CurveResult:
     """Equal-sample AOV, including nearest and reference-mapped intervals.
 
     Unavailable coverage has NaN flux but retains original channel RMS.
@@ -486,7 +517,7 @@ def _noise_factor(widths: np.ndarray) -> float:
     return sqrt(_ordered_sum(weights * weights))
 
 
-def integrated_flux_density(dataset: SpectralDataset,
+def _scalar_integrated_flux_density(dataset: SpectralDataset,
                             selection: ChannelInterval | VelocityInterval | FullNative) -> CurveResult:
     """Desktop inclusive integration on native centers; independent-channel noise."""
     infos = _infos(dataset)
@@ -522,7 +553,7 @@ def integrated_flux_density(dataset: SpectralDataset,
     return CurveResult(CurveKind.INTEGRATED, resolved, tuple(rows), dataset.unit_diagnostics)
 
 
-def average_over_time(dataset: SpectralDataset) -> TimeAverageResult:
+def _scalar_average_over_time(dataset: SpectralDataset) -> TimeAverageResult:
     """Equal observation weights, sequential accumulation, stored RMS propagation."""
     infos = _infos(dataset)
     axis = _common_grid(dataset)
@@ -581,7 +612,7 @@ def _peak_indices(intensity: np.ndarray) -> tuple[int, ...]:
     return tuple(int(i) for i in order[-k:][::-1])
 
 
-def peak_light_curve(dataset: SpectralDataset, selection: ChannelInterval) -> CurveResult:
+def _scalar_peak_light_curve(dataset: SpectralDataset, selection: ChannelInterval) -> CurveResult:
     """Mean of up to three brightest I samples, all polarizations at those indices."""
     infos = _infos(dataset)
     if not isinstance(selection, ChannelInterval):
@@ -601,6 +632,51 @@ def peak_light_curve(dataset: SpectralDataset, selection: ChannelInterval) -> Cu
             rows.append(CurveRow(info, chosen, flux, record.rms,
                                  peak_channels=tuple(i+1 for i in indices), peak_velocity=velocity))
     return CurveResult(CurveKind.PEAK, resolved, tuple(rows), dataset.unit_diagnostics)
+
+
+
+
+def _variability_reuse(dataset, pol_index, pol, mean, relative_error, state):
+    """Reuse three native-row Float64 buffers; preserve epoch order.
+
+    Exceptional nonfinite/extended-dtype cases retain the original loop.
+    The caller resets the partial state before its scalar fallback.
+    """
+    width=len(mean)
+    if type(relative_error) not in (float,int,np.float64) or width*48 > _BLOCK_BYTES or not np.isfinite(mean).all():
+        return False
+    min_flux,max_flux,min_error,max_error,weights,moment,emission,invalid,zero_error,invalid_weight,chi = state
+    error,delta,term = (np.empty(width) for _ in range(3))
+    for record in dataset:
+        raw=record.samples(pol)
+        if raw.dtype.itemsize>8:return False
+        flux=raw.astype(np.float64,copy=False)
+        np.multiply(relative_error,flux,out=error)
+        np.hypot(_rms(record)[pol_index],error,out=error)
+        if not np.isfinite(error).all():return False
+        nonnegative=flux>=0.
+        lower=nonnegative & (~emission | (flux<min_flux))
+        upper=nonnegative & (~emission | (flux>max_flux))
+        np.copyto(min_flux,flux,where=lower)
+        np.copyto(min_error,error,where=lower)
+        np.copyto(max_flux,flux,where=upper)
+        np.copyto(max_error,error,where=upper)
+        emission |= nonnegative
+        nonzero=error!=0.
+        zero_error |= ~nonzero
+        np.subtract(flux,mean,out=delta)
+        term.fill(0.)
+        np.divide(delta,error,out=term,where=nonzero)
+        np.multiply(term,term,out=term)
+        chi += term
+        np.multiply(error,error,out=error)
+        np.divide(1.,error,out=error,where=nonzero)
+        invalid_weight |= nonzero & (~np.isfinite(error) | (error<=0.))
+        weights += error
+        np.multiply(flux,delta,out=delta)
+        np.multiply(delta,error,out=delta)
+        moment += delta
+    return bool(np.isfinite(chi).all() and np.isfinite(weights).all() and np.isfinite(moment).all())
 
 
 def variability(dataset: SpectralDataset, *, relative_error: float = 0.) -> VariabilityResult:
@@ -635,26 +711,31 @@ def variability(dataset: SpectralDataset, *, relative_error: float = 0.) -> Vari
                     np.zeros(width) for _ in range(6))
                 emission, invalid, zero_error, invalid_weight = (
                     np.zeros(width, dtype=bool) for _ in range(4))
-                for record in dataset:
-                    flux = record.samples(pol).astype(np.float64, copy=False)
-                    error = np.hypot(_rms(record)[pol_index], relative_error * flux)
-                    invalid |= ~np.isfinite(flux) | ~np.isfinite(error)
-                    nonnegative = flux >= 0.
-                    lower = nonnegative & (~emission | (flux < min_flux))
-                    upper = nonnegative & (~emission | (flux > max_flux))
-                    min_flux[lower], min_error[lower] = flux[lower], error[lower]
-                    max_flux[upper], max_error[upper] = flux[upper], error[upper]
-                    emission |= nonnegative
-                    nonzero = error != 0.
-                    zero_error |= ~nonzero
-                    residual = np.zeros(width)
-                    np.divide(flux - mean, error, out=residual, where=nonzero)
-                    chi += residual * residual
-                    weight = np.zeros(width)
-                    np.divide(1., error * error, out=weight, where=nonzero)
-                    invalid_weight |= nonzero & (~np.isfinite(weight) | (weight <= 0.))
-                    weights += weight
-                    moment += flux * (flux - mean) * weight
+                state = (min_flux,max_flux,min_error,max_error,weights,moment,
+                         emission,invalid,zero_error,invalid_weight,chi)
+                if not _variability_reuse(dataset, pol_index, pol, mean, relative_error, state):
+                    for array in state:
+                        array.fill(0)
+                    for record in dataset:
+                        flux = record.samples(pol).astype(np.float64, copy=False)
+                        error = np.hypot(_rms(record)[pol_index], relative_error * flux)
+                        invalid |= ~np.isfinite(flux) | ~np.isfinite(error)
+                        nonnegative = flux >= 0.
+                        lower = nonnegative & (~emission | (flux < min_flux))
+                        upper = nonnegative & (~emission | (flux > max_flux))
+                        min_flux[lower], min_error[lower] = flux[lower], error[lower]
+                        max_flux[upper], max_error[upper] = flux[upper], error[upper]
+                        emission |= nonnegative
+                        nonzero = error != 0.
+                        zero_error |= ~nonzero
+                        residual = np.zeros(width)
+                        np.divide(flux - mean, error, out=residual, where=nonzero)
+                        chi += residual * residual
+                        weight = np.zeros(width)
+                        np.divide(1., error * error, out=weight, where=nonzero)
+                        invalid_weight |= nonzero & (~np.isfinite(weight) | (weight <= 0.))
+                        weights += weight
+                        moment += flux * (flux - mean) * weight
                 upper, lower = max_flux - max_error, min_flux + min_error
                 vi_admitted = (max_flux > 3. * max_error) & (upper - lower > .1) & ~invalid
                 np.divide(upper - lower, upper + lower, out=vi, where=vi_admitted)
@@ -677,4 +758,385 @@ def variability(dataset: SpectralDataset, *, relative_error: float = 0.) -> Vari
             all_flags.append(flags)
     return VariabilityResult(infos, axis, PolarizationSeries.from_rows(all_vi),
                              PolarizationSeries.from_rows(all_fi), PolarizationSeries.from_rows(all_chi),
-                             PolarizationSeries.from_rows(all_flags), relative_error, dataset.unit_diagnostics)
+                             PolarizationSeries.from_rows(all_flags), relative_error, _unit_diagnostics(dataset))
+
+
+# Bound additional numerical scratch per operation, not the existing
+# one-native-row fallback/state and output payload. Wider selections keep
+# observation-local ordered arithmetic. No persistent cache/executor.
+_BLOCK_BYTES = 256 * 1024
+_WIDTH_BYTES = 512 * 1024
+_WINDOW = 128
+_BLOCK_CHANNELS = 512
+
+
+def _unit_diagnostics(dataset):
+    """Count original declarations exactly, memoize bounded identity pairs."""
+    cache = {}
+    known = set()
+    missing = malformed = fallback = 0
+    def add(diagnostics, count):
+        nonlocal missing, malformed, fallback
+        known.update(diagnostics.declared)
+        missing += diagnostics.undeclared_count * count
+        malformed += diagnostics.malformed_count * count
+        fallback += diagnostics.conflicting_fallback_count * count
+    for record in dataset:
+        lhc, rhc = record.metadata.lhc_unit, record.metadata.rhc_unit
+        key = (id(lhc), id(rhc))
+        entry = cache.get(key)
+        if entry is not None:
+            entry[1] += 1
+        elif len(cache) < 128:
+            cache[key] = [AmplitudeUnitDiagnostics.from_declarations((lhc, rhc)), 1]
+        else:
+            add(AmplitudeUnitDiagnostics.from_declarations((lhc, rhc)), 1)
+    for diagnostics, count in cache.values():
+        add(diagnostics, count)
+    return AmplitudeUnitDiagnostics(tuple(sorted(known)), missing, malformed, fallback)
+
+
+class _Scratch:
+    def __init__(self):
+        self.data = None
+    def matrix(self, rows, columns):
+        count = rows * columns
+        assert count * 8 <= _BLOCK_BYTES
+        if self.data is None or self.data.size < count:
+            self.data = None
+            self.data = np.empty(count, dtype=np.float64)
+        return self.data[:count].reshape(rows, columns)
+
+
+class _Widths:
+    """Bounded exact-axis width cache; scalar noise factors stay local."""
+    def __init__(self):
+        self.cache = {}
+        self.remaining = _WIDTH_BYTES
+        self.last_axis = None
+        self.last = None
+        self.seen = set()
+    def get(self, axis, chosen, shared=False):
+        if axis is self.last_axis:
+            return self.last
+        values = self.cache.get(id(axis))
+        if values is None:
+            self.last = None
+            values = _widths(axis, chosen)
+            key=id(axis)
+            if (shared or key in self.seen) and values.nbytes <= self.remaining:
+                self.cache[key] = values
+                self.remaining -= values.nbytes
+            if len(self.seen)<256:
+                self.seen.add(key)
+        self.last_axis, self.last = axis, values
+        return values
+
+
+def _row_arrays(record):
+    return (record.stokes_i, record.stokes_v, record.lhc, record.rhc)
+
+
+# Fixed dtype readers, independent of any observation/dataset. Read a
+# single stored scalar from immutable bytes, not an array or FITS decoder.
+_SCALAR_READERS = {
+    np.dtype(end + kind + str(size)): Struct(end + code)
+    for end in ("<", ">")
+    for kind, size, code in (("f", 4, "f"), ("f", 8, "d"),
+                             ("i", 2, "h"), ("u", 2, "H"),
+                             ("i", 4, "i"), ("u", 4, "I"),
+                             ("i", 8, "q"), ("u", 8, "Q"))
+}
+_SCALAR_READERS[np.dtype("i1")] = Struct("b")
+_SCALAR_READERS[np.dtype("u1")] = Struct("B")
+
+
+def _sample_float(storage, channel):
+    reader = _SCALAR_READERS.get(storage.dtype)
+    if reader is None:
+        # Extended/other real native dtypes retain NumPy scalar conversion.
+        return float(storage.values[channel])
+    return float(reader.unpack_from(storage.data, channel * reader.size)[0])
+
+
+def _nearest_flux(record, selected):
+    if not selected.count:
+        return _MISSING
+    channel = selected.start
+    return PolarValues(_sample_float(record._i, channel), _sample_float(record._v, channel),
+                       _sample_float(record._lhc, channel), _sample_float(record._rhc, channel))
+
+
+def _scalar_aov(record, selected):
+    if selected.count <= 1:
+        return _nearest_flux(record, selected)
+    sl = selected.slice
+    return PolarValues(*(_mean(row[sl]) for row in _row_arrays(record)))
+
+
+def _scalar_integral(record, selected, widths):
+    sl = selected.slice
+    def integral(row):
+        values = row[sl].astype(np.float64, copy=False)
+        terms = widths * (values[:-1] + values[1:]) / 2.
+        # Preserve the original initial +0 and accumulate the fresh
+        # terms in place, avoiding a second full row of scratch.
+        terms[0] = 0. + terms[0]
+        np.add.accumulate(terms, out=terms)
+        total = float(terms[-1])
+        if isfinite(total):
+            return total
+        # Nonfinite propagation (including payload/sign) uses the
+        # unchanged ordered path, rather than assuming bit equivalence.
+        return _ordered_sum(widths * (values[:-1] + values[1:]) / 2.)
+    return PolarValues(*(integral(row) for row in _row_arrays(record)))
+
+
+def _numeric_block(records, selected, storage, widths=None):
+    """Same explicit +0 and left-to-right addition per polarization row."""
+    width = selected.count
+    columns = width + 1 if widths is None else width
+    count = 4 * len(records)
+    if widths is not None:
+        both = storage.matrix(2 * count, columns)
+        work, source = both[:count], both[count:]
+    else:
+        work = storage.matrix(count, columns)
+        source = None
+    work[:, 0] = 0.
+    offset = 0
+    sl = selected.slice
+    for record in records:
+        for row in _row_arrays(record):
+            values = row[sl]
+            if widths is None:
+                work[offset, 1:] = values
+            else:
+                source[offset] = values
+            offset += 1
+    if widths is not None:
+        np.add(source[:, :-1], source[:, 1:], out=work[:, 1:])
+        np.multiply(widths, work[:, 1:], out=work[:, 1:])
+        np.divide(work[:, 1:], 2., out=work[:, 1:])
+    np.add.accumulate(work, axis=1, out=work)
+    sums = work[:, -1]
+    finite = np.isfinite(sums).all()
+    output = []
+    for j, record in enumerate(records):
+        values = sums[4*j:4*j+4]
+        if not finite and not np.isfinite(values).all():
+            # Keep precisely the original NaN payload/overflow path, not
+            # just its nonfinite mask, when a vectorized loop differs.
+            output.append(_scalar_aov(record, selected) if widths is None else
+                          _scalar_integral(record, selected, widths))
+        elif widths is None:
+            output.append(PolarValues(*(float(x) / width for x in values)))
+        else:
+            output.append(PolarValues(*(float(x) for x in values)))
+    return output
+
+
+def _blocked_curves(dataset, infos, resolved, integrate):
+    cache = {}
+    noise_factors = {}
+    width_cache = _Widths()
+    storage = _Scratch()
+    rows = []
+    with np.errstate(over="ignore", invalid="ignore"):
+        for start in range(0, len(dataset), _WINDOW):
+            records = dataset.records[start:start+_WINDOW]
+            chosen = [_selected(record, resolved.local, cache) for record in records]
+            # Group only within this bounded window; shared immutable axis
+            # identity, never common-grid-tolerant or approximate matching.
+            groups = {}
+            output = [None] * len(records)
+            for j, (record, selected) in enumerate(zip(records, chosen)):
+                if selected.count <= 1:
+                    if integrate:
+                        output[j] = _MISSING if not selected.count else PolarValues(0.,0.,0.,0.)
+                    else:
+                        output[j] = _nearest_flux(record, selected)
+                else:
+                    groups.setdefault(id(record.axis), []).append(j)
+            for key, indices in groups.items():
+                selected = chosen[indices[0]]
+                axis = records[indices[0]].axis
+                widths = None
+                widths = width_cache.get(axis, selected, len(indices)>1) if integrate else None
+                if integrate and key not in noise_factors:
+                    noise_factors[key] = _noise_factor(widths)
+                columns = selected.count + (not integrate)
+                multiplier = 2 if integrate else 1
+                block = (min(len(indices), _BLOCK_BYTES // (4 * 8 * columns * multiplier))
+                         if selected.count <= _BLOCK_CHANNELS and len(indices) > 1 else 0)
+                for begin in range(0, len(indices), max(1, block)):
+                    ids = indices[begin:begin+max(1,block)]
+                    batch = [records[j] for j in ids]
+                    if block and all(all(row.dtype.itemsize <= 8 for row in (r._i,r._v,r._lhc,r._rhc)) for r in batch):
+                        values = _numeric_block(batch, selected, storage, widths)
+                    else:
+                        values = [(_scalar_integral(r, selected, widths) if integrate else _scalar_aov(r, selected)) for r in batch]
+                    for j, flux in zip(ids, values):
+                        output[j] = flux
+            for j, (record, selected, flux) in enumerate(zip(records, chosen, output)):
+                info = infos[start+j]
+                if integrate:
+                    if selected.count <= 1:
+                        uncertainty = flux
+                    else:
+                        rms, factor = record.rms, noise_factors[id(record.axis)]
+                        uncertainty = PolarValues(float(rms.i)*factor, float(rms.v)*factor,
+                                                  float(rms.lhc)*factor, float(rms.rhc)*factor)
+                    rows.append(CurveRow(info, selected, flux, record.rms, uncertainty))
+                else:
+                    rows.append(CurveRow(info, selected, flux, record.rms))
+    return tuple(rows)
+
+
+def average_over_velocity(dataset: SpectralDataset, selection: Selection) -> CurveResult:
+    """Equal-sample native AOV, preserving per-observation RMS/provenance."""
+    if np.geterr()["under"] != "ignore":
+        return _scalar_average_over_velocity(dataset, selection)
+    infos = _infos(dataset)
+    resolved = _resolve(dataset, infos, selection)
+    if isinstance(resolved.local, NearestVelocity):
+        cache = {}
+        rows = []
+        with np.errstate(over="ignore", invalid="ignore"):
+            for record, info in zip(dataset, infos):
+                selected = _selected(record, resolved.local, cache)
+                rows.append(CurveRow(info, selected, _nearest_flux(record, selected), record.rms))
+        rows = tuple(rows)
+    else:
+        rows = _blocked_curves(dataset, infos, resolved, False)
+    return CurveResult(CurveKind.AOV, resolved, rows, _unit_diagnostics(dataset))
+
+
+def integrated_flux_density(dataset: SpectralDataset,
+                            selection: ChannelInterval | VelocityInterval | FullNative) -> CurveResult:
+    """Inclusive native trapezoids and historical independent-channel errors."""
+    if np.geterr()["under"] != "ignore":
+        return _scalar_integrated_flux_density(dataset, selection)
+    infos = _infos(dataset)
+    if not isinstance(selection, (ChannelInterval, VelocityInterval, FullNative)):
+        raise TypeError("Integration requires ChannelInterval, VelocityInterval or FullNative")
+    if isinstance(selection, ChannelInterval):
+        _common_grid(dataset)
+    resolved = _resolve(dataset, infos, selection)
+    rows = _blocked_curves(dataset, infos, resolved, True)
+    return CurveResult(CurveKind.INTEGRATED, resolved, rows, _unit_diagnostics(dataset))
+
+
+def average_over_time(dataset: SpectralDataset) -> TimeAverageResult:
+    """Independent Float64 accumulators, each updated in original epoch order."""
+    if np.geterr()["under"] != "ignore":
+        return _scalar_average_over_time(dataset)
+    infos = _infos(dataset)
+    axis = _common_grid(dataset)
+    n = len(dataset)
+    rows = [np.zeros(axis.size, dtype=np.float64) for _ in POLARIZATIONS]
+    squares = [0.] * 4
+    with np.errstate(over="ignore", invalid="ignore"):
+        for record in dataset:
+            for i, (total, values, rms) in enumerate(zip(rows, _row_arrays(record), _rms(record))):
+                total += values
+                squares[i] += rms * rms
+        for row in rows:
+            row /= n
+        errors = []
+        for i, square in enumerate(squares):
+            if n == 1:
+                error = _rms(dataset[0])[i]
+            elif isfinite(square):
+                error = sqrt(square) / n
+            else:
+                error = 0.
+                for record in dataset:
+                    error = hypot(error, _rms(record)[i] / n)
+            errors.append(error)
+    return TimeAverageResult(infos, axis, PolarizationSeries.from_rows(rows),
+                             PolarValues(*errors), _unit_diagnostics(dataset))
+
+
+def _peak_candidates(intensities, selected, storage):
+    """Bounded unique-top candidate selection; strict-swap ties unchanged."""
+    n = selected.count
+    k = min(3, n)
+    # Matrix plus a conservative per-record allocation allowance for
+    # max/indices/value/boolean vectors, not just observation count.
+    per = 8 * n + 256
+    if per > _BLOCK_BYTES:
+        return [_peak_indices(row[selected.slice]) for row in intensities]
+    capacity = min(len(intensities), max(1, _BLOCK_BYTES // per))
+    result = []
+    for begin in range(0, len(intensities), capacity):
+        block = intensities[begin:begin+capacity]
+        if any(row.dtype.itemsize > 8 for row in block):
+            result.extend(_peak_indices(row[selected.slice]) for row in block)
+            continue
+        size = len(block)
+        work = storage.matrix(size, n)
+        for j, values in enumerate(block):
+            work[j] = values[selected.slice]
+        rows = np.arange(size)
+        ids = np.empty((size, k), dtype=np.intp)
+        values = np.empty((size, k))
+        for i in range(k):
+            index = np.argmax(work, axis=1)
+            ids[:, i] = index
+            values[:, i] = work[rows, index]
+            work[rows, index] = -np.inf
+        unique = np.all(values[:, 1:] != values[:, :-1], axis=1)
+        if n > k:
+            unique &= np.max(work, axis=1) < values[:, -1]
+        for j, row in enumerate(block):
+            result.append(tuple(map(int, ids[j])) if unique[j] else _peak_indices(row[selected.slice]))
+        del work, rows, ids, values, unique, index
+    return result
+
+
+def _small_mean(values, indices):
+    # Explicit sequential +0, not built-in sum (Python version dependent)
+    # or mean. Nonfinite/extended dtype uses original ordered path.
+    if values.dtype.itemsize <= 8:
+        total = 0.
+        for index in indices:
+            total += float(values[index])
+        if isfinite(total):
+            return total / len(indices)
+    return _ordered_sum(values[np.asarray(indices)]) / len(indices)
+
+
+def peak_light_curve(dataset: SpectralDataset, selection: ChannelInterval) -> CurveResult:
+    """Exact strict top-three tie behavior and companion rows."""
+    if np.geterr()["under"] != "ignore":
+        return _scalar_peak_light_curve(dataset,selection)
+    infos = _infos(dataset)
+    if not isinstance(selection, ChannelInterval):
+        raise TypeError("Peak extraction requires an inclusive ChannelInterval")
+    _common_grid(dataset)
+    resolved = _resolve(dataset,infos,selection)
+    cache = {}
+    storage = _Scratch()
+    rows = []
+    with np.errstate(over="ignore", invalid="ignore"):
+        for start in range(0, len(dataset), _WINDOW):
+            records = dataset.records[start:start+_WINDOW]
+            chosen = []
+            native_rows = []
+            for record in records:
+                values = _row_arrays(record)
+                if any(not np.isfinite(row).all() for row in values):
+                    raise ValueError(f"Peak extraction requires complete samples: {record.identity.filename}")
+                native_rows.append(values)
+                chosen.append(_selected(record, resolved.local, cache))
+            # All selected channel intervals are index-identical; actual
+            # velocity provenance still comes from each record's native axis.
+            peaks = _peak_candidates([values[0] for values in native_rows], chosen[0], storage)
+            for j, (record, selected, local, values) in enumerate(zip(records, chosen, peaks, native_rows)):
+                indices = tuple(selected.start+i for i in local)
+                flux = PolarValues(*(_small_mean(row, indices) for row in values))
+                velocity=_small_mean(record.velocity,indices)
+                rows.append(CurveRow(infos[start+j],selected,flux,record.rms,
+                                     peak_channels=tuple(i+1 for i in indices),peak_velocity=velocity))
+    return CurveResult(CurveKind.PEAK,resolved,tuple(rows),_unit_diagnostics(dataset))

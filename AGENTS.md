@@ -7301,3 +7301,442 @@ memory/CPU, explicitly choose resource budget and lifecycle.
 No automatic application concurrency/admission change.
 Stop for maintainer review; do not begin S.5E, commit, push or
 release.
+
+
+## Phase S.5E — spectral analysis performance and memory optimization (11 December 2026)
+
+**Scope.** S.5D.1 accepted at a1ff73102de083007cfab193c0504a89c263f43c.
+S.5E only, native S.3 analysis, permanent scientific preservation
+constraint controlling. No change to science, FITS/RAW ingestion,
+astronomy, immutable storage, S.4 time-series algorithms, public
+result contracts, dependencies, version 0.2.0 or sibling repositories.
+No resampling/interpolation/approximate axis grouping, unit-based
+conversion/inference/rejection, new estimator or covariance correction.
+Python/NumPy existing stack only. No S.5F implementation.
+
+[Archived S.5D.1 source](build/s5e/control),
+[environment/preflight](build/s5e/before/preflight.json),
+[full measured tables](build/s5e/tables.md),
+[summary](build/s5e/summary.json),
+[raw measurement and scope profiles](build/s5e/measurements),
+[reproducible scripts](build/s5e/scripts),
+[manifest](build/s5e/manifest.json).
+Staged candidate, ablations and rejected prototypes separate from
+the promoted source. Prior AGENTS and all old historical artifacts
+preserved.
+
+### Control and measurement protocol
+
+Fedora/Linux x86-64, i7-13650HX, CPython 3.11.18, NumPy 2.4.2,
+Astropy 7.2.0, fitsio 1.4.2, pandas 3.0.5, PyERFA 2.0.1.5;
+same dependency RECORD identities as accepted S.5D.1. Single
+physical CPU affinity 0 and one native numerical thread for
+operation-only timings (OpenBLAS/OMP/MKL/BLIS/NumExpr/vecLib).
+Concurrent experiments separately on eight distinct physical
+cores 0,2,4,6,8,10,12,13, identical policy across roles.
+First reproduce S.3/S.5A workload controls, then fresh
+archived S.5D.1 vs final candidate on the **same input object in
+the same process**, alternating role order per repetition.
+Five pairs for shared/mixed 1k and 10k and distinct-compatible
+1k; two pairs for wider matrix. Screening, pre-direct-scalar
+and later final intervals retained separately; not matched across
+host-load intervals. Host CPU/wall timing changed even with
+fixed affinity, so report role medians/ranges and within-pair
+median saved milliseconds (not always difference of medians).
+No concurrent test suite during timings; no forced GC/trim.
+Initial reproduced shared1k wall ms (separate control interval):
+nearest 5.7, local/physical/reference AOV 9.9/12.9/9.8,
+AOT 9.7, full/physical/channel integration 42.8/20.6/16.6,
+peak 29.8, variability 151.1. Initial shared10k single-run
+full integral 428.9ms, mixed10k 1319.2ms. These fresh baseline
+files are not the later paired controls; no cross-interval
+speedup claim. All 15 baseline workload JSONs retained.
+
+Analysis span excludes FITS ingestion/dataset construction,
+post-load fingerprint/graph traversal/export audit, and separate
+instrumented profiling. Construction separately measured in
+each JSON. Linux reset peak RSS and live RSS/PSS/USS before,
+after publication and after disposal; sampled allocator/process
+memory, not an exact C allocation trace. Retained result graph
+is sys.getsizeof traversal excluding dataset-owned objects;
+audit identities/snapshots outside computation timing, allocator
+retention can mask incremental RSS. Tracemalloc and scoped
+allocation counts are separate instrumented runs. Explicit
+array constructor bytes/counts, view/ufunc-return counts and
+tracked exclusive/inclusive spans in raw files; not all
+internal NumPy allocations observable via Python hooks.
+
+Fixtures: original deterministic S.3 synthetic distinct Float32
+rows, shared 2,048 channels or ragged four axes 1,024/2,048/
+8,192/22,000. Real Cep A 13/128/512 repeats 13 historical
+observations; not additional observed epochs. Mixed64 128/1k
+reads S.5A actual Float64 fixtures. Exact-distinct compatible
+128/1k: each axis shifted by a distinct 1e-11 km/s increment
+within original reference tolerance. Incompatible grids
+intentionally reject common-grid operations, not cost-free
+successful results. Nearest 1.2; channels 101–120 inclusive;
+physical [-2,4], reference mapping from first record and full
+native. Broad [-15,15], full AOV, entirely unavailable
+1e5 km/s and broad peak up to 1,024 channels separately;
+focused irregular/empty/singleton/ties/nonfinite fixtures.
+
+65k stress omitted: unchanged guard, available 14.90 GiB, occupied swap 2703.34 MiB. Requires zero active swap and ≥12 GiB available plus ≥8 GiB remaining for finite cgroup bounds. No relaxation/forced swap clearing/extrapolation. [Guard](build/s5e/measurements/stress-preflight.json).
+
+### Attribution and exact production choices
+
+The existing S.3 selection and noise factors were already memoized
+per exact axis. Profiling showed no reason for a global selection
+cache. Control shared 1k nearest had 4,001 _mean calls, 4,000
+native row accesses, 1,000 CurveRow and ObservationInfo
+constructors, one axis selection search; repeated unit provenance
+traversal. Integration cost dominated ordered sums and allocations;
+interleaved mixed full integration computed widths 1,000 times
+for four exact axes. AOT already streams epochs. Peak requires
+whole-row complete validation, candidate/tie algorithm and
+five small reductions. Variability dominated by per-epoch errors,
+extrema/residuals/weighted moments. [Control](build/s5e/measurements/profile-control-shared-1000.json),
+[mixed](build/s5e/measurements/profile-control-mixed-1000.json),
+[distinct compatible](build/s5e/measurements/profile-control-compatible-1000.json)
+and corresponding candidate scope/cProfile files. Exclusive tracked
+selection, constructors and provenance, numerical helper spans,
+allocations and trace peaks for every applicable major operation
+in [full tables](build/s5e/tables.md); nested times not additive.
+
+Promoted only [spectral_analysis.py](ncu_salsa_rt4/spectral_analysis.py)
+and [focused tests](tests/test_spectral_analysis_optimization.py).
+Original geometry, selection, midpoint/outer bins, inclusive
+channels, stable ordering, public dataclasses, error models,
+strict peak tie and ordered-sum functions preserved; original
+scalar paths available for exceptional configurations.
+
+* Nearest/singleton: directly read a stored typed scalar from
+  immutable bytes using fixed dtype-to-Struct readers for
+  explicit-endian Float32/64 and signed/unsigned integers,
+  preserving Python binary64 conversion, no sliced intermediate
+  ndarray. Other/extended native types original NumPy conversion.
+  180,000 random stored-bit scalar comparisons exact, including
+  nonfinite and signed-zero bit patterns; no new FITS decoder or
+  data cache. Five late matched scalar-access triples (not the
+  final benchmark interval), existing staged view→direct
+  66.49→51.86 ms shared10k, 88.26→71.24 mixed10k.
+* Bounded operation-local unit declaration identity-pair memo
+  (128 pairs), count every original occurrence; exact unit
+  diagnostic values, no exclusion/inference/conversion.
+  Existing exact SelectedChannels memo reused. Reference-local
+  tolerance cached lazily for normal distinct-compatible axes
+  while every distinct candidate compared to first reference
+  using original tolerance; reference Float64 cast/spacing/local/tolerance and candidate difference are native-row-scale, not an epoch matrix; exact sharing separate from
+  approximate scientific compatibility. Extreme spacing/
+  nondefault underflow policy retains original predicate.
+* Bounded exact axis groups in windows of ≤128 observation
+  references (no full dataset copy or padded ragged matrix).
+  Restore original output ordinals. Narrow selected count ≤512
+  and repeated exact axis: reusable flat Float64 scratch
+  ≤256 KiB. AOV work = 4×B×(count+1)×8 with explicit +0,
+  sequential add.accumulate, original Python division.
+  Integration gather + terms = 2×4×B×count×8 simultaneous,
+  byte ceiling determines B, exact adjacent sum, multiply
+  actual width then divide by 2, ordered prefix +0 and
+  RMS-only uncertainty. No hidden reduction reordering.
+  Nonfinite totals fall back to original scalar computation
+  to preserve even NaN payload/sign, extended dtype and
+  wide/empty/singleton choices observation-local.
+* Integration width cache keyed exact axis ≤512 KiB, admit
+  repeated axis/shared block, seen-ID table ≤256. Last-axis
+  width and temporary diff one native row; original scalar
+  noise-factor memo. Broad/full fresh trapezoid terms
+  accumulated in place with explicit initial +0; removes
+  extra ordered-prefix row on finite path, nonfinite uses
+  original terms/prefix (rare one-row overlap). Empty NaN,
+  singleton zero/zero and partial coverage unchanged.
+* AOT four Float64 accumulators, each observation update in
+  original epoch order, _rms converted once per record,
+  original scaled hypot overflow fallback and singleton,
+  no epoch block or new extra numeric matrix.
+* Peak repeated max selection in bounded Float64 work,
+  use only unique top values and strict lower next value,
+  historical strict-swap fallback for all ties/cutoff ties.
+  Original complete-sample validation in order, including
+  invalid values outside selected interval. Same selected
+  indices for four pols and actual per-record axis velocity.
+  Small sequential Python binary64 +0 sums, original ordered
+  fallback for nonfinite/extended types. Intensity work
+  bounded by 256 KiB with conservative 256 bytes/record
+  index/value/boolean allowance; bounded row views reused.
+* Variability reuses three native-row Float64 buffers
+  (error, delta, residual/weight term), exact masked extrema
+  copies and in-place arithmetic, original per-epoch order.
+  Admit when 48×width ≤256 KiB including conversion and
+  bool temporaries; wider/extended/nonfinite intermediate
+  cases reset partial state and use original scalar-epoch
+  loop. Mean, effective uncertainties, extrema/ties, significance
+  cuts, weighted moments, chi-square mean convention and
+  zero/invalid handling/final flags unchanged. Existing
+  combined variability API, no new requirement to run other
+  calculations. Caller non-default underflow policy for
+  grouped curve/AOT/peak paths retains original loop.
+
+Numerical block budget covers simultaneously live row matrices,
+separate width memo ≤512 KiB, small output/finite/index vectors
+and bounded Python refs separate. Additional reservation
+≤768 KiB plus existing one-native-row widths/diff, fallback
+scratch, original per-axis scalar selection/noise descriptors,
+output/provenance and native allocator/NumPy workspace.
+Not a universal arbitrary-width input/RSS ceiling. No data,
+executor or result cache persists. Scalar results share metadata/
+RMS only, not samples; AOT/variability new immutable output
+rows and existing axis.
+
+| Shared 1k instrumented variability phase | Control ms | Candidate ms |
+|---|---:|---:|
+| Mean/RMS | 12.18 | 12.40 |
+| Effective error | 86.59 | 82.15 |
+| VI extrema | 48.90 | 43.58 |
+| Chi residual | 40.59 | 40.82 |
+| FI weight/moment | 64.50 | 50.36 |
+| VI final | 0.08 | 0.09 |
+| Chi final | 0.05 | 0.05 |
+| FI final | 0.13 | 0.12 |
+| Flags | 0.13 | 0.15 |
+
+Exact source-instrumented [phase scopes](build/s5e/measurements/variability-phases.json), common error and mean work shared by established combined API; not separate independent end-to-end public statistic calls.
+
+### Scratch sweep, allocation and rejected large blocks
+
+256 KiB, 1/4/16/32 MiB screened, same input/role order per
+comparison; [shared timing](build/s5e/measurements/screen-shared-1000.json),
+[mixed](build/s5e/measurements/screen-mixed-1000.json), [shared allocation](build/s5e/measurements/scratch-memory-shared.json),
+[mixed](build/s5e/measurements/scratch-memory-mixed.json).
+Traced peak below includes live result/Python/NumPy tracked
+allocations. Larger ceilings can be clipped by window count.
+
+| 1k experiment | Scalar control MiB | 0.25 MiB | 1 MiB | 4 MiB | 16 MiB | 32 MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| Shared physical AOV | 0.35 | 0.60 | 1.35 | 1.56 | 1.56 | 1.56 |
+| Shared full integration block | 0.57 | 0.94 | 1.69 | 4.69 | 16.68 | 16.68 |
+| Mixed full integration block | 1.18 | 1.50 | 2.25 | 5.03 | 17.03 | 31.80 |
+| Mixed full AOV block | 0.51 | 0.72 | 1.32 | 4.10 | 15.80 | 21.84 |
+| Variability row blocks | 0.72 | 0.72 | 1.37 | 4.33 | 11.06 | 11.06 |
+| Variability reuse | 0.72 | 0.65 | 0.65 | 0.65 | 0.65 | 0.65 |
+
+Shared 1k narrow AOV 256 KiB ~5.9 vs ~10 ms; more scratch
+no material gain. Narrow physical integration gather ~13 vs
+~21 ms; homogeneous full block often slower and large scratch;
+broad/full retain scalar path. Mixed full integration block
+32 MiB traced 31.8 MiB vs scalar 1.18, not warranted.
+Variability 4 MiB row-block ~124 vs ~153 ms screen but 4.33
+vs 0.72 MiB trace; native-row reuse ~137 ms and 0.65 MiB
+trace selected memory-first. Strided accumulate / channel-major
+blocks slower. Argpartition peak alternative less favorable
+scratch and latency than argmax unique top-three. No block
+AOT, negligible benefit would not justify complexity.
+
+| Actual final 1k scope | Traced peak KiB C→N | Explicit np.empty calls C→N | Width calls C→N |
+|---|---:|---:|---:|
+| shared nearest | 359→355 | 0→0 | 0→0 |
+| shared channel_aov | 357→449 | 4002→3 | 0→0 |
+| shared physical_aov | 357→611 | 4001→2 | 0→0 |
+| shared integration_full | 585→563 | 4003→3 | 1→1 |
+| shared integration_physical | 532→936 | 4003→4 | 1→1 |
+| shared aot | 213→214 | 0→0 | 0→0 |
+| shared peak | 488→703 | 6002→19 | 0→0 |
+| shared variability | 732→664 | 0→12 | 0→0 |
+| mixed nearest | 360→356 | 0→0 | 0→0 |
+| mixed channel_aov | 357→385 | 4005→6 | 0→0 |
+| mixed physical_aov | 377→622 | 4004→2006 | 0→0 |
+| mixed integration_full | 1210→1276 | 4012→12 | 1000→4 |
+| mixed integration_physical | 626→966 | 4012→14 | 1000→4 |
+
+Additional bounded narrow/peak scratch is measured, not free; broad shared integration and variability traced peak reduce. Width memo mixed full 1,000→4 calls. Same retained result graph; all live/peak RSS/PSS/USS and allocation/selection/provenance/numerical scopes per operation in full tables.
+
+### Matched final absolute latency / decision
+
+Fresh final same-input five pairs at 10k homogeneous. Wall and CPU
+milliseconds; peak RSS/result graph MiB. Evaluate provisional
+budgets in actual final interval, not earlier faster host interval.
+
+| Operation | Target/acceptable ms | Wall C→N | Paired ms saved | CPU C→N | Peak RSS C→N | Result graph C→N | Budget |
+|---|---:|---:|---:|---:|---:|---:|---|
+| nearest | 20/50 | 88.8→70.4 | 18.3 | 88.5→70.1 | 530.1→530.1 | 3.31→3.31 | above |
+| channel_aov | 30/100 | 154.9→93.5 | 64.3 | 152.9→93.3 | 530.5→530.4 | 3.31→3.31 | acceptable |
+| physical_aov | 50/100 | 195.7→131.6 | 66.1 | 193.5→131.3 | 530.4→530.1 | 3.31→3.31 | above |
+| reference_aov | 50/100 | 173.1→92.0 | 89.5 | 172.6→91.2 | 530.1→530.5 | 3.31→3.31 | acceptable |
+| aot | 80/150 | 139.3→114.2 | 25.0 | 138.9→113.9 | 531.1→531.1 | 0.93→0.93 | acceptable |
+| integration_full | 100/300 | 651.0→567.3 | 83.7 | 644.4→560.9 | 530.1→531.0 | 4.91→4.91 | above |
+| integration_physical | 80/300 | 338.8→192.8 | 153.9 | 338.0→187.3 | 550.9→531.2 | 4.92→4.92 | acceptable |
+| integration_channel | — | 251.4→130.3 | 118.9 | 250.8→129.9 | 550.9→537.1 | 4.92→4.92 | — |
+| peak | 100/150 | 454.9→247.7 | 205.7 | 451.3→243.4 | 538.3→541.6 | 4.15→4.15 | above |
+| variability | 500/2000 | 2207.6→1994.4 | 213.2 | 2192.1→1974.7 | 536.9→536.9 | 1.07→1.07 | acceptable |
+
+Not all targets met, notably full ordered integration, peak
+and result-wrapper-limited nearest. Strong absolute savings in
+narrow integration, AOV and peak; mixed wide/full AOV limited
+gain. Variability 1k role medians affected by drift despite
+alternating order; paired samples preserved. Do not claim
+universal speedup or cross-interval ratios.
+
+Broader wall ms control→candidate, representative 5 pairs and wider 2-pair cases, exact rejection where incompatible.
+
+| Workload/N | Nearest | Channel AOV | Physical AOV | Ref | AOT | Full int | Phys int | Chan int | Peak | Var |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| real/13 | 0.2→0.1 | 0.3→0.3 | 0.3→0.3 | 0.3→0.3 | 0.3→0.3 | 1.0→1.0 | 0.5→0.4 | 0.5→0.3 | 0.9→0.5 | 5.5→4.3 |
+| real/128 | 1.1→0.6 | 9.9→1.3 | 2.3→1.5 | 2.0→1.7 | 2.0→1.8 | 8.7→8.3 | 3.9→2.0 | 3.5→1.5 | 6.5→3.2 | 32.8→29.2 |
+| real/512 | 4.3→2.6 | 8.0→5.0 | 11.1→6.1 | 10.5→4.7 | 7.2→6.1 | 32.3→29.3 | 14.4→6.8 | 13.1→4.9 | 24.1→11.2 | 113.3→102.7 |
+| shared/128 | 1.0→0.5 | 1.8→1.2 | 2.4→1.7 | 1.9→1.2 | 1.7→1.5 | 7.9→7.4 | 3.8→2.3 | 3.0→1.3 | 5.6→3.1 | 30.0→25.4 |
+| shared/1000 | 8.6→4.0 | 15.0→9.1 | 19.3→13.5 | 14.6→9.2 | 13.9→11.2 | 70.2→60.5 | 32.3→23.4 | 25.5→10.4 | 45.7→40.9 | 332.8→372.1 |
+| shared/3600 | 49.7→22.6 | 92.1→70.0 | 119.7→101.3 | 85.8→52.7 | 77.7→62.5 | 371.9→330.8 | 174.9→121.6 | 131.5→57.9 | 242.2→111.5 | 1110.3→940.7 |
+| shared/10000 | 88.8→70.4 | 154.9→93.5 | 195.7→131.6 | 173.1→92.0 | 139.3→114.2 | 651.0→567.3 | 338.8→192.8 | 251.4→130.3 | 454.9→247.7 | 2207.6→1994.4 |
+| mixed/128 | 1.1→0.5 | 1.9→1.2 | 4.0→3.6 | 2.2→1.5 | reject | 26.2→23.7 | 7.1→5.2 | reject | reject | reject |
+| mixed/1000 | 8.0→3.9 | 14.9→9.1 | 31.6→27.6 | 17.4→11.2 | reject | 200.9→179.6 | 54.3→40.1 | reject | reject | reject |
+| mixed/3600 | 29.5→13.1 | 56.2→33.3 | 112.9→109.7 | 64.9→49.4 | reject | 711.2→629.4 | 198.8→157.2 | reject | reject | reject |
+| mixed/10000 | 89.5→68.7 | 153.8→90.9 | 307.4→270.6 | 192.9→142.6 | reject | 1957.9→1696.5 | 534.9→430.4 | reject | reject | reject |
+| mixed64/128 | 1.7→1.3 | 2.1→2.1 | 3.4→3.3 | 2.6→2.6 | reject | 29.8→29.3 | 5.9→5.8 | reject | reject | reject |
+| mixed64/1000 | 7.9→4.6 | 13.3→9.6 | 20.1→17.5 | 15.1→11.4 | reject | 166.1→153.5 | 39.9→25.7 | reject | reject | reject |
+| compatible/128 | 1.6→1.1 | 2.0→2.0 | 2.9→2.9 | 2.2→2.2 | 3.3→2.3 | 10.0→9.5 | 5.1→7.5 | 5.8→4.9 | 7.1→3.9 | 27.6→22.4 |
+| compatible/1000 | 13.1→9.2 | 16.1→15.4 | 23.1→22.6 | 18.5→17.7 | 26.2→17.5 | 79.3→75.4 | 41.1→37.5 | 45.7→36.0 | 55.4→29.2 | 206.3→180.2 |
+
+| Wide/empty 10k | Shared C→N ms | Mixed C→N ms |
+|---|---:|---:|
+| aov_full | 414.9→391.3 | 1146.7→1147.2 |
+| aov_broad | 337.3→325.8 | 883.2→829.6 |
+| aov_unavailable | 35.3→23.6 | 29.1→21.8 |
+| integration_unavailable | 35.8→24.5 | 34.6→24.3 |
+| integration_broad | 561.7→500.7 | 1379.6→1163.7 |
+| peak_broad | 525.6→240.7 | reject |
+
+### Reordered alternatives and actual downstream effects
+
+Ordered reduction probe across widths 20/300/2048/8192/22000,
+1/4/16/64/128 lanes and adversarial cancellation: contiguous
+pairwise add.reduce changed 930 results, max absolute 464,
+max relative 8.44e-13; transposed reduce changed 3, max
+absolute 160. Shape-dependent implementation order is not
+a guaranteed scientific order. Ordered accumulate layouts
+and explicit vector loop exact but no practical improvement
+from transposed/loop. [Reduction probe](build/s5e/measurements/reduction-order.json).
+No pairwise/dot/reordered path accepted. Actual S.3 operation
+experiment substituting pairwise sum for _ordered_sum:
+
+| Operation | Changed fields | Max abs | Max rel | Mask diffs | Signed-zero diffs | Discrete diffs | Changed export lines | Downstream prepared changes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| shared channel_aov | 1000 | 7.11e-15 | 3.98e-16 | 0 | 0 | 0 | 1000 | 1000 |
+| shared physical_aov | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+| shared reference_aov | 1000 | 7.11e-15 | 3.98e-16 | 0 | 0 | 0 | 1000 | 1000 |
+| shared aov_full | 1000 | 1.78e-15 | 1 | 0 | 0 | 0 | 1000 | 1000 |
+| shared integration_full | 8821 | 5.86e-14 | 1 | 0 | 0 | 0 | 0 | 3955 |
+| shared integration_physical | 7489 | 1.95e-14 | 2.03e-15 | 0 | 0 | 0 | 0 | 2874 |
+| shared integration_channel | 2579 | 7.11e-15 | 5.24e-13 | 0 | 0 | 0 | 0 | 1248 |
+| shared peak | 1000 | 7.11e-15 | 3.98e-16 | 0 | 0 | 0 | 1000 | 1000 |
+| mixed channel_aov | 250 | 7.11e-15 | 3.73e-16 | 0 | 0 | 0 | 250 | 250 |
+| mixed physical_aov | 750 | 4.44e-16 | 4.44e-16 | 0 | 0 | 0 | 750 | 750 |
+| mixed reference_aov | 750 | 5.33e-15 | 3.39e-16 | 0 | 0 | 0 | 750 | 750 |
+| mixed aov_full | 1002 | 1.27e-14 | 2.05 | 0 | 0 | 0 | 1000 | 1000 |
+| mixed integration_full | 8868 | 2.08e-13 | 2.05 | 0 | 0 | 0 | 0 | 4966 |
+| mixed integration_physical | 8326 | 6.04e-14 | 5.25e-15 | 0 | 0 | 0 | 0 | 4635 |
+
+Counts include repeated scalar provenance fields; near-zero denominators explain large relative differences. Discrete decisions and exact masks also recorded in [raw](build/s5e/measurements/reordered-results.json). Even rounded flux export can hide changed science; native provenance and downstream prepared time series differ. No changed rounding adopted or goldens regenerated.
+
+Decision table: actual combined 10k matched route, not isolated attribution to every optimization; independent ablations above.
+
+| Candidate | Operation | Paired wall saved ms | CPU ms saved | Peak RSS C→N MiB | Graph C→N MiB | Science | Decision |
+|---|---|---:|---:|---:|---:|---|---|
+| Direct scalar and unit memo | nearest | 18.3 | 18.4 | 530.1→530.1 | 3.31→3.31 | exact | accepted |
+| Bounded axis gather | channel_aov | 64.3 | 59.7 | 530.5→530.4 | 3.31→3.31 | exact | accepted |
+| Physical/ref selection reuse | physical_aov | 66.1 | 62.2 | 530.4→530.1 | 3.31→3.31 | exact | accepted |
+| One-pass four accumulators | aot | 25.0 | 25.0 | 531.1→531.1 | 0.93→0.93 | exact | accepted |
+| Exact width memo / owned terms | integration_full | 83.7 | 83.5 | 530.1→531.0 | 4.91→4.91 | exact | accepted |
+| Narrow gather | integration_physical | 153.9 | 150.7 | 550.9→531.2 | 4.92→4.92 | exact | accepted |
+| Unique top-three/tie fallback | peak | 205.7 | 208.0 | 538.3→541.6 | 4.15→4.15 | exact | accepted |
+| Native-row scratch reuse | variability | 213.2 | 217.4 | 536.9→536.9 | 1.07→1.07 | exact | accepted |
+| Wide/full matrix gather 16/32 MiB | AOV/integration | negligible/negative screens | extra copies | trace up to 31.8 MiB | same | exact tested | rejected |
+| Variability strided/column blocks | VI/FI/chi | slower | more CPU | bigger blocks | same | exact tested | rejected |
+| Variability 4 MiB row block | VI/FI/chi | ~29 ms/1k screen | lower CPU | trace 0.72→4.33 | same | exact tested | rejected for reuse |
+| Partition peak | peak | no robust win | extra index work | bigger scratch | same | exact tested | rejected |
+| Cached reference tolerance | distinct-compatible | measured AOT/peak 1k | less geometry | reference geometry native rows | same | exact | accepted |
+| Reordered reduction | AOV/integration | faster isolated | lower CPU | variable | same | bit/downstream changes | experimental rejected |
+| Internal parallel analysis | all | not justified by profiles | duplicated work/scratch | unproven | — | not promoted | sequential library |
+
+### Concurrent throughput and lifecycle
+
+Independent caller threads, fixed request bundle nearest, physical
+AOV, full integration, peak and variability on 1k homogeneous
+or overlapping slices. Independent datasets separately constructed
+outside timed span, replacement holds old/new data. Five pairs
+shared 1/4, two other concurrency configurations, eight-core
+affinity. Exact digests across results; complete publication
+boundary sampled. No production internal parallelism.
+
+| Model | Requests | Wall s C→N | Requests/s C→N | Effective cores C→N | Peak aggregate PSS MiB C→N |
+|---|---:|---:|---:|---:|---:|
+| shared | 1 | 0.33→0.27 | 3.01→3.73 | 1.01→1.01 | 132.5→132.5 |
+| shared | 2 | 1.67→1.13 | 1.22→1.77 | 1.43→1.48 | 141.3→141.4 |
+| shared | 4 | 4.13→3.35 | 0.97→1.19 | 1.91→1.87 | 156.4→153.4 |
+| shared | 8 | 10.08→7.69 | 0.79→1.04 | 1.89→1.84 | 174.2→184.3 |
+| independent | 1 | 0.39→0.32 | 2.57→3.10 | 1.01→1.01 | 171.4→171.4 |
+| independent | 2 | 1.57→1.02 | 1.31→1.96 | 1.44→1.49 | 198.7→203.8 |
+| independent | 4 | 4.59→3.69 | 0.87→1.08 | 1.88→1.84 | 263.0→267.4 |
+| independent | 8 | 11.84→8.37 | 0.68→0.96 | 1.91→1.84 | 418.5→430.3 |
+| overlap | 1 | 0.72→0.58 | 1.38→1.73 | 0.97→0.98 | 295.8→295.8 |
+| overlap | 2 | 1.52→1.35 | 1.35→1.55 | 1.42→1.44 | 272.2→272.2 |
+| overlap | 4 | 4.76→4.25 | 0.84→0.95 | 1.89→1.81 | 272.8→272.3 |
+| overlap | 8 | 12.80→9.13 | 0.63→0.88 | 1.86→1.84 | 271.5→281.0 |
+| replacement | 2 | 1.35→1.13 | 1.48→1.79 | 1.47→1.46 | 247.4→216.4 |
+| replacement | 4 | 5.25→3.87 | 0.77→1.04 | 1.86→1.84 | 206.4→209.4 |
+
+Concurrent older 3.6k analysis plus existing explicit S.5D.1 pool2 ingestion of new 3.6k FITS, three alternating pairs: analysis 2.50→2.03s, ingestion 2.99→2.76s, whole burst 3.00→2.77s, effective cores 2.64→2.53, peak cohort PSS 530.3→530.3 MiB. Older exact results and expected new payload size/actual two workers verified. No ingestion optimization or automatic sharing of its pool for analysis. [Raw](build/s5e/measurements/concurrent-ingestion-analysis.json).
+
+CPU/wall actual, not thread count as scaling evidence. Shared request throughput actually decreased from 3.01 to 0.79 requests/s (control 1→8) and 3.73 to 1.04 (candidate), with ~1.8–1.9 effective cores at eight threads; this is not useful internal scaling. Python allocations/loops, NumPy kernels, memory bandwidth and scheduling interact; no direct GIL-wait isolation, no sole-bottleneck assertion. Independent threads not universally better, memory charges independent payloads and retained results. Application admission/scheduling separate; no new executor or copying complete datasets into process workers.
+
+Natural 60/300 mixed small shared/mixed128 request sequences, expected incompatible errors, periodic source replacement with external result held, exact comparison outside timed operation. No forced GC/trim. Source records/dataset weakrefs released, result graph contains no source sample bytes (axis/metadata sharing intentional).
+
+| Role | Requests | Expected errors | Peak operation RSS MiB | Final RSS/PSS/USS MiB | FDs | Live weakrefs |
+|---|---:|---:|---:|---:|---:|---:|
+| control | 60 | 3 | 119.0 | 119.0/111.4/111.1 | 3 | 0 |
+| candidate | 60 | 3 | 119.7 | 119.7/112.1/111.9 | 3 | 0 |
+| control | 300 | 15 | 120.3 | 118.9/111.3/111.1 | 3 | 0 |
+| candidate | 300 | 15 | 120.1 | 118.9/111.3/111.1 | 3 | 0 |
+
+Allocator retention distinguished from live science objects; no retained operation cache, scalar results retain metadata not sample payload, AOT/variability borrow axis and own new rows. Held results exact after source release and deterministic read-only concurrency.
+
+### Scientific regression and integrity
+
+387 distinct SALSA passes (299 current + 88 frozen), two existing expected failures. All 17 S.5D.1 process tests included in current suite.
+
+| Gate | Outcome |
+|---|---|
+| Current SALSA including S.5D.1 process tests | [299 passed, 2 xfailed, 48 warnings in 167.88s (0:02:47)](build/s5e/after/current.log) |
+| Frozen historical/astronomy | [88 passed, 106 warnings in 88.99s (0:01:28)](build/s5e/after/regression.log) |
+| New focused S.5E | [10 passed in 1.17s](build/s5e/after/focused.log) |
+| SSDDR selected unit/integration | [298 passed, 1 skipped, 12 deselected, 70 warnings in 33.65s](build/s5e/after/ssddr.log) |
+| Online analysis/binary/viewer | [42 passed in 16.17s](build/s5e/after/online.log) |
+
+All 570 final same-input operation pairs including identical rejections exactly matched typed-value fingerprints; 327 direct edge comparisons, 328 export comparisons exact. Signed zeros/nonfinite payloads, dtype/endian, discrete bounds/peak decisions/order, stored RMS, flags and complete provenance preserved. Original class/geometry/selection and scalar fallback AST and variability final formulas unchanged. No tolerances relaxed or historical references regenerated. 868 historical arrays and 16 native occurrences exact vs S.5D.1, previous 16 LSR/Vdop differences vs S.4 only. 632 independent S.5D FITS comparison both ordinary/public process route byte-identical. All 36,578 S.3 Desktop values, 18 S.4 cases and 126 fresh Desktop table hashes unchanged. Historical SSDDR pin from archived build/s2/historical-ssddr, selected consumer current sibling unmodified. All prior fixture/artifact/astronomy/dependency RECORD and installed entries reverified (10,781 fixture hashes, 635 S.5D.1 artifacts and all earlier manifests); earlier AGENTS prefix preserved. [Integrity](build/s5e/after/integrity.json), [edge](build/s5e/measurements/exact-experimental-default.json), [verification driver](build/s5e/scripts/verify.sh).
+
+### Remaining bottlenecks and recommendation for separately authorized S.5F
+
+Ordered full-native accumulation and ragged broad AOV remain
+expensive; tied peak strict path can be quadratic in native
+selection. Do not relax ties/complete sample checks or
+arithmetic order. Variability hypot/sequential moments remain
+significant; wide fallback native-row scratch. Scalar result
+provenance wrapper cost limits nearest/unavailable latency.
+No new persistent cache or global worker policy. Other hosts,
+NumPy versions and sustained multi-user deployment need later
+controlled measurement. AOT relatively efficient, no new
+architectural complexity for speculative benefit.
+
+For S.5F establish exact fresh GLS/window controls on identical
+prepared inputs; preserve S.4 duplicate handling, grid,
+arithmetic order, uncertainty, phase/model, window and FAP
+semantics. Evaluate bounded trial/channel scratch and exact
+operation-local invariant reuse; verify reduction rounding
+with near-zero/adversarial cases and downstream S.3/S.4
+exports before adoption. No native backend, dependencies or
+global cache; do not commence S.5F here.
+
+**Verdict: S.5E implemented and verified, exact bounded native
+analysis optimizations accepted, larger/reordered alternatives
+rejected.** Measured practical paired improvements, not all
+provisional absolute targets reached. Scientific preservation
+and memory-first policy maintained. Stop for maintainer review.
+No S.5F, commit, push or release.
