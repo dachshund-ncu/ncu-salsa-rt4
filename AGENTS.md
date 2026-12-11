@@ -8975,3 +8975,52 @@ historical SALSA RAW `9aeeb15dc6bbd3adba2a7e074186ffa2877d7a7f`.
   [Remaining requirements](docs/ssddr-migration/migration-plan.md)
 
 **S.6C COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6D.**
+
+## Phase S.6D — Complete programmatic reduction API
+
+S.6C was accepted. S.6D adds a shared SALSA scientific path for complete
+explicit-plan and incremental observation reduction. SALSA began at
+`1fb2adc68bf75a776f349129cbafa3ffd378a126`. SSDDR remained at
+`421f70b80b619b5427fa7eeb2994cce332c99934`, and the independent execution
+used RAW `9aeeb15dc6bbd3adba2a7e074186ffa2877d7a7f`.
+
+- **Prepared RAW and decisions.** `ncu_salsa_rt4.programmatic` borrows
+  existing ordered pair buffers read-only and snapshots scalar metadata
+  and per-BBC grids. Preserve one-based BBC slots and zero-based pair
+  identities. Apply caller-supplied scan and final decision bounds
+  with their existing indexing semantics. Calibration follows final
+  baseline subtraction and remains optional, including at 22 GHz.
+  [Public interface](docs/ssddr-migration/programmatic.md)
+- **Recomputation and ownership.** Reuse the prepared input for one-pair
+  edits, reuse valid contributions for ordered membership changes, reuse
+  the stack for final edits and reuse unscaled rows for recalibration.
+  Optional traces hold the actual fit masks and intermediates. Compact
+  execution returns the scientific product and RAW provenance. Progress
+  and cancellation are synchronous between operations. The application
+  retains decisions, workspace, inference and publication. Thirteen
+  focused cases verify incremental equivalence, lifecycle and failures.
+- **Complete science.** Both reference-compatible and matched-native
+  current workflows matched 1,631 applicable historical array entries
+  and 10,304 samples of the separately authorized working V convention.
+  All five circular FITS payloads and reader results matched. Historical
+  synthetic FITS matched byte-for-byte. Each of the four historical
+  real-observation products differed by one digit in `DOPP_VSU` from the
+  established current-versus-pinned RAW LSR calculation. The native
+  control had the one-byte difference in three files. The maximum RAW
+  LSR difference of 1.42e-14 km/s is within the accepted tolerance.
+  All five frozen-input S.6C writer checks remained byte-exact.
+- **Regression and latency.** Each current SALSA dispatch run passed 398
+  tests with two established RAW xfails. The frozen reference-compatible
+  suite passed 88 tests. Native historical execution reproduced the
+  two established barycentric failures and passed 86. SSDDR passed 382
+  tests with its existing PowerShell-dependent skip. The 868 historical
+  arrays, supplemental references, existing streaming and Online
+  checks passed. Replacing a single scan and rebuilding its dependent
+  stages took about 0.60 ms in the two measured workflows. The
+  independent replay matched all 1,703 historical array fingerprints.
+  [Complete verification](docs/ssddr-migration/s6d-verification.md)
+- **Application integration.** S.6E remains the separately authorized
+  adapter, session, UI/CLI, pin and packaging review gate.
+  [SSDDR call-site integration plan](docs/ssddr-migration/s6e-integration.md)
+
+**S.6D COMPLETE WITH DOCUMENTED NON-BLOCKING LIMITATIONS — ready for S.6E.**

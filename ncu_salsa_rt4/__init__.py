@@ -93,7 +93,7 @@ _EXPORTS = {
 }
 _SUBMODULES = ("scan", "scan_set", "scan_merged", "fits_spectrum", "fits_cube",
                "spectral_analysis", "scientific_exports", "time_series_analysis", "reduction",
-               "calibration", "reduced_product", "reduced_fits")
+               "calibration", "reduced_product", "reduced_fits", "programmatic")
 __all__ = [*_EXPORTS, *_SUBMODULES]
 
 

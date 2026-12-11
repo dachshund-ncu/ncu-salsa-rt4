@@ -63,6 +63,8 @@ class FinalSpectrum:
 
     spectrum: np.ndarray
     fit: BaselineFit | None
+    edit_mask: np.ndarray | None = None
+    interpolated: np.ndarray | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -269,7 +271,7 @@ def stack_mean(residuals: Sequence[np.ndarray], *, channel_count: int) -> np.nda
 
 def finalize_spectrum(
     velocity: np.ndarray, mean: np.ndarray, *, rfi_ranges: ChannelRanges = (),
-    baseline: FinalBaseline | None = None,
+    baseline: FinalBaseline | None = None, retain_interpolation: bool = False,
 ) -> FinalSpectrum:
     """Apply final interpolation and optional velocity-axis baseline to an unscaled mean."""
     velocity = _row(velocity)
@@ -278,7 +280,9 @@ def finalize_spectrum(
         raise ValueError("A finite, nonempty stack is required to finish a polarization.")
     if velocity.shape != mean.shape or not np.isfinite(velocity).all():
         raise ValueError("The final axis must be finite and match the spectrum.")
-    edited = interpolate_channels(mean, channel_mask(mean.size, rfi_ranges))
+    edit_mask = channel_mask(mean.size, rfi_ranges)
+    edited = interpolate_channels(mean, edit_mask)
+    interpolated = _readonly(edited) if retain_interpolation else None
     fit = None
     if baseline is not None:
         mask = channel_mask(edited.size, baseline.ranges, inclusive=False)
@@ -286,7 +290,8 @@ def finalize_spectrum(
         edited = fit.residual
     if not np.isfinite(edited).all():
         raise ValueError("Final edits give nonfinite spectrum values.")
-    return FinalSpectrum(_readonly(edited), fit)
+    return FinalSpectrum(_readonly(edited), fit, _readonly(edit_mask) if retain_interpolation else None,
+                         interpolated)
 
 
 def fit_rms(residual: np.ndarray) -> float:

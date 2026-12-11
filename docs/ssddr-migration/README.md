@@ -9,6 +9,7 @@ S.6A freezes the scientific behavior of SSDDR `421f70b80b619b5427fa7eeb2994cce33
 | Independent source and resource checksums, decisions, numerical products and FITS | [Reference manifest](../../tests/reference/ssddr/manifest.json) · [Frozen cases](../../tests/reference/ssddr/cases.json) · [Decisions](../../tests/reference/ssddr/decisions) · [Products](../../tests/reference/ssddr/products) |
 | S.6B interface, polarization, and verification | [Implemented kernels](kernels.md) · [Working Stokes convention](polarization.md) · [Verification and measurements](s6b-verification.md) |
 | S.6C calibration and working products | [Calibration sources, API and provenance](calibration.md) · [Scientific products and FITS writer](fits-products.md) · [Independent comparisons, performance and regressions](s6c-verification.md) |
+| S.6D complete and interactive reduction | [Programmatic API and examples](programmatic.md) · [Complete observation and FITS verification, performance and regressions](s6d-verification.md) · [S.6E integration plan](s6e-integration.md) |
 | Deferred barycentric research | [Numerical stability and independent validation](deferred-research.md) |
 | Calibration strategy, reference replay and regression results | [Baseline and reproducibility](baseline.md) |
 | Proposed API, workflow, branch, dependency and packaging policy, S.6B–S.6F sequence and risks | [Migration plan](migration-plan.md) |
