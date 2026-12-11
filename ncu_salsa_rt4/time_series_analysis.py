@@ -35,8 +35,12 @@ MAX_WORK = 250_000_000
 MAX_CYCLES = 1e12
 DEFAULT_PROBABILITIES = (.1, .01, .001)
 NAN = float("nan")
-# Fixed upper bound on any individual scratch matrix, independent of grid size.
-_BLOCK_CELLS = 262_144
+# Three Float64 matrices (768 KiB target together), bounded independently
+# of the number of trials. One-dimensional observation/trial vectors and
+# required result arrays are additional. If even one trial exceeds this
+# budget, use one O(N) row, as before.
+_BLOCK_SCRATCH_BYTES = 768 * 1024
+_BLOCK_CELLS = _BLOCK_SCRATCH_BYTES // (3 * np.dtype(np.float64).itemsize)
 
 
 def _storage(values, dtype=np.float64) -> _ArrayStorage:
@@ -578,14 +582,16 @@ class _Sums:
         self.weights = p.weights
         self.weight_sum = float(_ordered_sum(self.weights.copy()))
         self.mean = self.variance = self.scale = 0.
-        self.signal = None
+        self.weighted_signal = None
         if signal:
             y = p.amplitudes
             self.scale = float(np.max(np.abs(y))) or 1.
             scaled = y / self.scale
             self.mean = float(_ordered_sum(self.weights * scaled / self.weight_sum))
-            self.signal = scaled - self.mean
-            self.variance = float(_ordered_sum(self.weights * self.signal * self.signal))
+            centered = scaled - self.mean
+            # Same multiplication order used by the variance and all trials.
+            self.weighted_signal = self.weights * centered
+            self.variance = float(_ordered_sum(self.weighted_signal * centered))
             if np.all(y == y[0]):
                 self.variance = 0.
 
@@ -596,28 +602,63 @@ def _angles(cycles: np.ndarray) -> np.ndarray:
     return (cycles - np.rint(cycles)) * (2*pi)
 
 
-def _evaluate(sums: _Sums, frequencies: np.ndarray, *, fit: bool, window: bool):
-    angle = _angles(frequencies[:, None] * sums.time)
-    cs, sn = np.cos(angle), np.sin(angle)
+class _TrialScratch:
+    """Operation-owned workspaces; never attached to prepared inputs/results."""
+
+    def __init__(self, trials: int, observations: int):
+        shape = (trials, observations)
+        self.work = np.empty(shape, dtype=np.float64)
+        self.cosine = np.empty(shape, dtype=np.float64)
+        self.sine = np.empty(shape, dtype=np.float64)
+
+    def rows(self, trials: int):
+        return self.work[:trials], self.cosine[:trials], self.sine[:trials]
+
+
+def _product_sum(work, first, second, third=None):
+    np.multiply(first, second, out=work)
+    if third is not None:
+        np.multiply(work, third, out=work)
+    return _ordered_sum(work)
+
+
+def _evaluate(sums: _Sums, frequencies: np.ndarray, *, fit: bool, window: bool,
+              scratch: _TrialScratch | None = None):
+    if scratch is None:
+        scratch = _TrialScratch(frequencies.size, sums.time.size)
+    work, cs, sn = scratch.rows(frequencies.size)
+    # Preserve the original Float64 frequency*time, IEEE nearest-even
+    # remainder and angle multiplication; use the cosine buffer for rint.
+    np.multiply(frequencies[:, None], sums.time, out=work)
+    np.rint(work, out=cs)
+    np.subtract(work, cs, out=work)
+    np.multiply(work, 2*pi, out=work)
+    np.cos(work, out=cs)
+    np.sin(work, out=sn)
     w = sums.weights
-    c = _ordered_sum(cs*w)/sums.weight_sum
-    s = _ordered_sum(sn*w)/sums.weight_sum
+    c = _product_sum(work, cs, w)/sums.weight_sum
+    s = _product_sum(work, sn, w)/sums.weight_sum
     ordinary = weighted = None
     if window:
         n = sums.time.size
-        uc, us = _ordered_sum(cs.copy())/n, _ordered_sum(sn.copy())/n
+        np.copyto(work, cs)
+        uc = _ordered_sum(work)/n
+        np.copyto(work, sn)
+        us = _ordered_sum(work)/n
         ordinary = uc*uc + us*us
         weighted = c*c + s*s
     if not fit:
         return ordinary, weighted
-    x, z = cs-c[:, None], sn-s[:, None]
-    cc = _ordered_sum(w*x*x)
-    ss = _ordered_sum(w*z*z)
-    sc = _ordered_sum(w*x*z)
+    # Both windows have consumed the uncentered trig values. Center in
+    # place, then reuse the phase buffer for each ordered moment.
+    np.subtract(cs, c[:, None], out=cs)
+    np.subtract(sn, s[:, None], out=sn)
+    cc = _product_sum(work, w, cs, cs)
+    ss = _product_sum(work, w, sn, sn)
+    sc = _product_sum(work, w, cs, sn)
     # Reference arithmetic order: weight * centered scaled signal * trig.
-    wy = w*sums.signal
-    yc = _ordered_sum(wy*x)
-    ys = _ordered_sum(wy*z)
+    yc = _product_sum(work, sums.weighted_signal, cs)
+    ys = _product_sum(work, sums.weighted_signal, sn)
     high = (cc+ss+np.hypot(cc-ss, 2*sc))/2
     det = cc*ss-sc*sc
     status = np.full(frequencies.size, TrialStatus.VALID, dtype=np.uint8)
@@ -642,8 +683,12 @@ def _evaluate(sums: _Sums, frequencies: np.ndarray, *, fit: bool, window: bool):
     return power, status, offset, cosine, sine, ordinary, weighted
 
 
+def _block_size(count: int) -> int:
+    return max(1, min(64, _BLOCK_CELLS//max(count,1)))
+
+
 def _blocks(f: np.ndarray, count: int):
-    block = max(1, min(64, _BLOCK_CELLS//max(count,1)))
+    block = _block_size(count)
     for start in range(0, f.size, block):
         yield slice(start,min(start+block,f.size))
 
@@ -676,8 +721,9 @@ def spectral_window(p: PreparedTimeSeries, frequencies: FrequencyGrid | Sequence
     _validate_work(p,f)
     sums = _Sums(p, signal=False)
     ordinary, weighted = np.empty(f.size),np.empty(f.size)
+    scratch = _TrialScratch(min(f.size, _block_size(len(p))), len(p))
     for sl in _blocks(f,len(p)):
-        ordinary[sl],weighted[sl] = _evaluate(sums,f[sl],fit=False,window=True)
+        ordinary[sl],weighted[sl] = _evaluate(sums,f[sl],fit=False,window=True,scratch=scratch)
     return SpectralWindowResult(p,storage,_storage(ordinary),_storage(weighted))
 
 
@@ -715,7 +761,10 @@ def false_alarm_probability(p: PreparedTimeSeries, power: ArrayLike, maximum_fre
 
 
 def false_alarm_level(p: PreparedTimeSeries, probability: float, maximum_frequency: float) -> float:
-    factor = _significance_factor(p,maximum_frequency)
+    return _level_from_factor(probability, _significance_factor(p,maximum_frequency))
+
+
+def _level_from_factor(probability: float, factor: tuple[float, float, float]) -> float:
     if not 0.<probability<1. or not isfinite(factor[-1]):
         return NAN
     lo,hi=0.,1.
@@ -737,22 +786,33 @@ def rank_periodogram_peaks(frequencies: ArrayLike, powers: ArrayLike, fap: Array
         raise ValueError("Invalid peak frequency, power or FAP arrays")
     if max_count is not None and (not isinstance(max_count,Integral) or isinstance(max_count,(bool,np.bool_)) or max_count<0):
         raise ValueError("max_count must be a nonnegative integer or None")
-    peaks=[]
-    i=0
-    while i<p.size:
-        if not isfinite(p[i]):
-            i+=1
-            continue
-        end=i+1
-        while end<p.size and p[end]==p[i]:
-            end+=1
-        if ((i==0 or not isfinite(p[i-1]) or p[i]>p[i-1]) and
-                (end==p.size or not isfinite(p[end]) or p[i]>p[end])):
-            peaks.append(i)
-        i=end
-    peaks.sort(key=lambda j: -p[j])  # stable frequency tie
-    return tuple(PeriodogramPeak(j,float(f[j]),float(1/f[j]),float(p[j]),float(probabilities[j]))
-                 for j in peaks[:max_count])
+    if not p.size or max_count == 0:
+        return ()
+    # Exact equal-power runs (including +/-0). Nonfinite runs cannot be
+    # peaks and break comparisons on either side. Use the first bin of
+    # each run, then stable descending-power order, just like Python sort.
+    changes = np.empty(p.size+1, dtype=bool)
+    changes[0] = changes[-1] = True
+    np.not_equal(p[1:], p[:-1], out=changes[1:-1])
+    boundaries = np.flatnonzero(changes)
+    starts, ends = boundaries[:-1], boundaries[1:]
+    finite = np.isfinite(p)
+    left = np.empty(p.size, dtype=bool)
+    left[0] = True
+    left[1:] = ~finite[:-1] | (p[1:] > p[:-1])
+    # Index the right-hand comparisons by the exclusive plateau end.
+    right = np.empty(p.size+1, dtype=bool)
+    right[-1] = True
+    right[1:-1] = ~finite[1:] | (p[:-1] > p[1:])
+    peaks = starts[finite[starts] & left[starts] & right[ends]]
+    # The run-detection buffers are no longer needed. In particular, do
+    # not keep them alive while allocating potentially many result records.
+    del changes, boundaries, starts, ends, finite, left, right
+    order = np.argsort(-p[peaks], kind="stable")[:max_count]
+    ranked = peaks[order]
+    del order, peaks
+    return tuple(PeriodogramPeak(int(j),float(f[j]),float(1/f[j]),float(p[j]),float(probabilities[j]))
+                 for j in ranked)
 
 
 def _scan_trials(p: PreparedTimeSeries, f: np.ndarray, include_window: bool):
@@ -761,8 +821,9 @@ def _scan_trials(p: PreparedTimeSeries, f: np.ndarray, include_window: bool):
         raise ValueError("Constant or numerically undefined signal variance; GLS normalization unavailable")
     power,status=np.empty(f.size),np.empty(f.size,dtype=np.uint8)
     ordinary,weighted=(np.empty(f.size),np.empty(f.size)) if include_window else (None,None)
+    scratch = _TrialScratch(min(f.size, _block_size(len(p))), len(p))
     for sl in _blocks(f,len(p)):
-        a,b,_,_,_,c,d = _evaluate(sums,f[sl],fit=True,window=include_window)
+        a,b,_,_,_,c,d = _evaluate(sums,f[sl],fit=True,window=include_window,scratch=scratch)
         power[sl],status[sl]=a,b
         if include_window:
             ordinary[sl],weighted[sl]=c,d
@@ -780,8 +841,9 @@ def generalized_lomb_scargle(p: PreparedTimeSeries, grid: FrequencyGrid, *,
     f = grid.values
     _validate_work(p,f)
     power,status,ordinary,weighted = _scan_trials(p,f,include_window)
-    faps=false_alarm_probability(p,power,grid.maximum)
-    levels=tuple(SignificanceLevel(float(q),false_alarm_level(p,float(q),grid.maximum)) for q in probabilities)
+    factor = _significance_factor(p,grid.maximum)
+    faps=_probabilities(power,factor)
+    levels=tuple(SignificanceLevel(float(q),_level_from_factor(float(q),factor)) for q in probabilities)
     ranked=rank_periodogram_peaks(f,power,faps,max_count=max_peaks)
     if not np.isfinite(power).any():
         raise ValueError("All trial fits are singular or undefined")

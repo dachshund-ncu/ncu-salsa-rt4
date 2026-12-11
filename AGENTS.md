@@ -7740,3 +7740,557 @@ rejected.** Measured practical paired improvements, not all
 provisional absolute targets reached. Scientific preservation
 and memory-first policy maintained. Stop for maintainer review.
 No S.5F, commit, push or release.
+
+## Phase S.5F — time-series analysis performance and memory optimization (11 December 2026)
+
+**Scope and control.** S.5E accepted at
+`8379071b6220ddc6fbb61b86f2abd006ae857ad1`. S.5F only, existing
+S.4 time-series numerical contracts. Preserve first-valid duplicate MJD,
+source encounter order, inclusive epoch bounds, weighting and uncertainty,
+all existing trial and work limits, reference epoch, standard floating-mean
+single-harmonic GLS, IEEE nearest-even phase remainder, Float64
+multiplication/accumulation order, determinant/model/power guards, both
+window definitions, Baluev and exact 64-step significance bisection,
+plateau/tie decisions, folding and scientific provenance. No FITS/RAW,
+astronomy, S.3 analysis, storage, amplitude unit, serialization, runtime
+dependency, project version (0.2.0), sibling repository or historical
+reference changes. Python/NumPy only; C++ builds below are existing tagged
+**reference-only** probes, not a new SALSA backend.
+
+[Archived exact S.5E tree and commit](build/s5f/control/),
+[package versions and installed RECORD hashes](build/s5f/control/environment.json),
+[measurement environment](build/s5f/benchmark-environment.json),
+[matched input identities](build/s5f/measurements/inputs-manifest.json),
+[complete numerical tables](build/s5f/tables.md),
+[measurement JSON and logs](build/s5f/measurements/),
+[replay scripts](build/s5f/scripts/),
+[verification evidence](build/s5f/verification/),
+[artifact manifest](build/s5f/manifest.json).
+Only [time_series_analysis.py](ncu_salsa_rt4/time_series_analysis.py)
+and [new focused regression tests](tests/test_time_series_optimization.py)
+are promoted outside these ignored audit outputs and this appended note.
+
+### Measurement protocol and control
+
+This checkout is on a different physical host from the prior i7:
+Intel i5-11400F, six physical cores/twelve logical CPUs, Fedora/Linux
+x86-64, CPython 3.11.18, NumPy 2.4.2, Astropy 7.2.0, fitsio 1.4.2;
+same installed dependency stack. Native NumPy dispatch includes X86_V4
+and AVX512_ICL; OpenBLAS reports SkylakeX. Pin CPU 0 for numerical
+measurements and one OpenBLAS/OMP/MKL/BLIS/NumExpr thread. Concurrent
+experiments use CPUs 0–7 (including SMT), same affinity/native thread
+settings within a comparison. Initial available memory ~25.3 GiB and
+no occupied swap; evaluated bounded workloads only, no OOM, swap-clearing
+or unrelated 65k-data stress experiment.
+
+Reproduced original S.4 runner's six configurations/eight fresh runs,
+[original deterministic fixture TSVs and replay](build/s5f/s4-replay/).
+Fresh original-runner combined medians for 128×1k, 1k×10k,
+3.6k×10k, 10k×1k, 128×100k and 1k×100k were 8.0, 595.2,
+2317.1, 647.0, 623.9 and 5724.5 ms respectively, in a separate
+control interval (no cross-interval performance ratio).
+Fresh matched S.5A scope (same synthetic seed rule, seasonal/irregular
+times, heteroscedastic errors and calibration settings, .0001.. .45
+cycles/day) plus the additional two sizes and two limit screens below.
+The S.5A smaller-block finding is investigated anew rather than treating
+historical timings as matched. In-process control imports the archived
+unchanged numerical functions; the public value type definitions are
+identical and shared for same-object comparison. The exact immutable
+prepared input/grid, not a second separately synthesized series, is
+supplied to both roles. Alternating role order, five pairs per
+representative numerical scan; two for standalone scans on the 100m case,
+one for the 250m limit screen. CPU/elapsed measurements exclude input
+creation, FITS, spectral analysis, serialization, fingerprinting,
+allocation tracing and outside-operation memory inspection. Full public
+analysis and preparation/grid/scan/model/fold workflows reported separately.
+The matched scan kernels are unchanged by the subsequent rank-only
+scratch lifetime refinement. Separate final rank/public timings are
+provided for the promoted revision. Historical S.4/S.5A times are
+contextual, not a cross-host speedup denominator.
+
+Linux VmHWM reset at operation boundaries; RSS, PSS, USS, CPU/wall
+and post-disposal samples in raw records. Warm allocator state can mask
+new peak allocation (some equal RSS medians); separate fresh-process
+RSS and tracemalloc probes identify transient scratch. No forced GC or
+malloc trimming in production or natural request replay. The original
+S.4 benchmark itself retains its original diagnostic collection calls.
+No hidden workload admission or executor policy.
+
+### Kernel attribution and accepted bounded workspaces
+
+Existing S.4 already fuses GLS and both windows when requested
+(`generalized_lomb_scargle(..., include_window=True)`). Its phase
+product, reduction and trigonometric moments agree exactly with standalone
+`spectral_window`. No duplicate combined scan or new public combined API
+is needed. GLS-only does not compute ordinary window moments; window-only
+does not compute centered signal/GLS moments. Existing standalone window
+result deliberately contains **both** ordinary and weighted statistics.
+Separate single-window projections were tested without GLS/the other
+window; they are benchmarks only, not a new return schema. An additive
+selective-window API could be considered if a consumer needs it.
+
+[Instrumented stage profile, 3,600×10,000 weighted](build/s5f/measurements/stages.json)
+and cProfile files, separate from uninstrumented timings. Control
+frequency-time product ~55 ms, phase reduction ~145 ms, sine/cosine
+~538 ms together (separate ufunc calls ~279/248 ms); ordered
+`np.add.accumulate` ~718 ms, centering ~99 ms, three weighted
+covariance product spans ~474 ms exclusive of their ordered sums,
+weighted cos/sin product spans ~105 ms, window copies/division span
+~30 ms exclusive of sums, signal products ~91 ms. Solve/status/trial
+vectors are small; remainder includes Python dispatch, allocation,
+broadcasts and loop overhead. The line trace explicitly separates nested
+accumulation from caller spans; ufunc wrappers report individual calls
+and observable returned bytes; neither is a claim of exact allocation
+or GIL-wait attribution inside native NumPy. Instrumented control total
+~2266 ms; three-buffer candidate ~1598 ms. Candidate ordered accumulation
+still ~714 ms; trig ~511 ms; multiplication/phase buffer traffic reduced.
+Ordered accumulation is at least as important as trig. No approximate
+phase/trig or alternate reduction.
+
+Production choices:
+- Replace fixed 262,144-cell per-matrix target by a **768 KiB aggregate
+  matrix scratch target**, exactly 32,768 Float64 cells per matrix across
+  three owned contiguous frequency-major rows. Trials/block =
+  max(1,min(64,floor(32768/N))), further capped at available trials.
+  If N exceeds target, one O(N) trial as previously. Reuse scratch
+  `work, cosine, sine` for every block and slice final partial block;
+  no N×F matrix or persistent owner in prepared/results.
+- Product into work, rint into cosine buffer, subtract/scale work
+  in place, then cos/sin into their own arrays. Original phase arithmetic
+  and IEEE nearest-even semantics retained. After consuming raw window
+  and weighted means, center cs/sn in place. Reuse phase storage for each
+  product then ordered sum. First and second multiplications remain
+  separate ufuncs in original operand order; `np.add.accumulate(...,
+  out=values)` unchanged, no dot/sum/BLAS/FMA. Per-trial scalar solve,
+  status assignments, clipping, coefficient formula unchanged.
+- Reuse `weights * centered scaled signal` from variance for trial
+  moments, instead of computing it per block. The variance still uses
+  the same left-associated product and ordered sum. Time offsets,
+  amplitude scaling, weight sum, mean and weighting already computed
+  once; no change to preparation or public immutable projections.
+- Compute the significance factor once within a combined operation
+  and use it for FAP and every requested threshold. Both standalone
+  routines and the 64 bisection iterations, scalar evaluation and
+  arbitrary probability order preserved. No vector root substitution
+  or statistical changes.
+
+Control combined block has ~20 full-size matrix allocations/copies per
+block (product, rint/subtract/scale, trig, weighted means, ordinary copies,
+centered rows, covariance products, signal products), plus one weighted
+signal per block and small trial vectors. At peak seven simultaneous
+matrices (angle, cos, sin, two centered rows and two chained product
+buffers), up to ~14 MiB at 262k cells. Candidate allocates three total
+matrices **once per scan**, no new full matrix per block; at 3,600
+samples 9 trials/block = 777,600 bytes across three, at 10k samples
+3 trials/block = 720,000 bytes. Additional O(N) time/weighted signal
+vectors, borrowed weight view, temporary preparation/gather arrays,
+O(B≤64) ordered sums/solve vectors and masks remain. Required output
+vectors independent of scratch (GLS 9F bytes, combined 25F bytes before
+freezing, standalone both windows 16F bytes). Public result shares
+prepared/grid; combined retained numerical payload is 41F + prepared
+arrays, as in S.4. Immutable copying at publication and Python provenance
+are additional. Native allocation trace may include internal ufunc
+buffers, not every possible allocator/native workspace.
+
+[Block/layout sweep](build/s5f/measurements/screen.json), one screening
+sample per budget/layout (all tested arrays/status/window bytes equal).
+Weighted 3,600×10k representative wall ms and total three-buffer
+matrix budget (up to 64 trials; one row minimum):
+
+| Cell target | Scratch KiB target | Old allocating kernel | Reuse row-major | Reuse time-major |
+|---:|---:|---:|---:|---:|
+| 4,096 | 96 | 2216 | 2355 | 2441 |
+| 8,192 | 192 | 2076 | 2024 | 2659 |
+| 16,384 | 384 | 2088 | 1844 | 2358 |
+| 32,768 | 768 | 1800 | 1637 | 1901 |
+| 65,536 | 1536 | 1723 | 1644 | 1778 |
+| 131,072 | 3072 | 2211 | 1679 | 1724 |
+| 262,144 | 6144 | 2390 | 1772 | 2042 |
+
+1k weighted 32k vs 64k row reuse 466/468 ms screen; 10k×1k
+32k vs 64k 443/418 ms, possible latency gain at twice the matrix
+budget. 128-sample blocks limited by 64 trials, little larger-budget
+benefit. Select 32k for memory-first balance, not a universal optimum.
+Column layout without reduction change exact in the screen but no
+consistent advantage. Larger full blocks/reordered sums not adopted.
+
+### Matched numerical latency
+
+Milliseconds; W/U weighted/unweighted, first two columns standalone
+numerical GLS and standalone both-window API. Combined is the
+existing fused numerical scan with both windows, excluding FAP/ranking
+and result wrapper. Positive paired difference = median control minus
+candidate within pairs, not always difference of role medians.
+
+| N × trials | Mode | GLS C→N | Windows C→N | Combined C→N | Combined ranges C / N | Paired saved | Combined CPU C→N |
+|---|---|---:|---:|---:|---|---:|---:|
+| 128×1,000 | W | 7.5→7.3 | 4.7→4.6 | 7.9→7.5 | 7.7–8.0 / 7.4–8.0 | 0.4 | 7.8→7.5 |
+| 128×10,000 | U | 61.8→59.8 | 38.7→37.7 | 69.3→67.1 | 68.9–70.5 / 66.8–67.8 | 2.3 | 68.8→66.6 |
+| 128×100,000 | U | 552.3→533.7 | 329.0→322.6 | 624.9→613.2 | 624.3–638.5 / 606.6–617.8 | 16.0 | 620.8→607.6 |
+| 1,000×1,000 | U | 40.4→39.1 | 27.0→26.6 | 44.7→43.7 | 44.3–45.0 / 43.3–43.8 | 1.0 | 44.4→43.4 |
+| 1,000×10,000 | W | 394.1→385.6 | 267.6→263.2 | 451.4→423.2 | 446.1–456.5 / 422.1–432.3 | 28.2 | 448.0→420.6 |
+| 1,000×100,000 | W | 3934.3→3841.5 | 2637.0→2571.4 | 4411.5→4365.0 | 4387.8–4443.8 / 4346.9–4376.5 | 51.5 | 4375.9→4329.5 |
+| 3,600×10,000 | U | 1511.6→1384.9 | 976.5→917.1 | 1696.7→1572.5 | 1686.5–1715.9 / 1571.1–1582.7 | 125.6 | 1682.0→1562.2 |
+| 10,000×1,000 | W | 406.8→369.5 | 268.1→258.8 | 463.8→421.9 | 454.9–465.6 / 421.3–425.9 | 39.4 | 459.6→419.0 |
+| 128×200,001 | W | 1089.0→1047.3 | 634.0→639.4 | 1244.1→1202.9 | 1237.7–1258.3 / 1196.5–1212.7 | 34.8 | 1233.1→1194.0 |
+| 1,250×200,000 | W | 9596.1→9306.9 | 6512.8→6298.5 | 10902→10608 | single pair limit screen | 294.3 | 10815→10526 |
+
+All 10 cases at or below existing trial/work limits; exact native
+fingerprints. The six provisional combined targets are not met on
+this host; 128×1k, 1k×10k and 10k×1k are under their acceptable
+15/500/500 ms budgets. 3.6k×10k (1573 vs 1500), 128×100k (613
+vs 500) and 1k×100k (4365 vs 4000) remain above acceptable.
+Do not sacrifice memory or numerical results to reach a target.
+Smaller numeric improvements at low N and long scans, much larger
+fresh peak-memory savings at large N. Combined reuse remains
+worthwhile (e.g. 3.6k candidate 1573 ms vs 1385+917 ms two separate
+operations). This is retaining an existing S.4 advantage, not crediting
+new fusion. Some projections/individual timings regress slightly.
+
+Individual single-window numerical projections, experimental,
+ordinary C→N / weighted C→N ms respectively (no GLS or other
+window). Exact compared with corresponding existing result:
+128×1k 2.9→2.8 / 3.1→3.0;
+1k×10k 203.4→203.3 / 213.6→211.0;
+3.6k×10k 772.4→723.1 / 912.4→744.0;
+10k×1k 217.3→201.7 / 251.5→206.4;
+128×100k 242.7→241.3 / 258.6→253.8;
+1k×100k 2040.8→1996.1 / 2145.1→2075.4.
+[Projection data](build/s5f/measurements/window-projections.json).
+
+Candidate stage medians ms (both role ranges, CPU and full public
+analysis in [tables](build/s5f/tables.md)):
+
+| N × trials | Preparation | Grid | FAP vector | 3 levels | Fit | Evaluate | Fold | Fold/fit | Result capture |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 128×1k | .339 | .048 | .055 | 2.623 | .166 | .029 | .061 | .236 | .023 |
+| 1k×10k | 2.124 | .055 | .261 | 2.494 | .246 | .042 | .073 | .308 | .043 |
+| 3.6k×10k | 7.554 | .058 | .252 | 2.465 | .378 | .084 | .086 | .499 | .044 |
+| 10k×1k | 21.552 | .036 | .060 | 2.521 | .645 | .178 | .110 | .873 | .026 |
+| 128×100k | .301 | .633 | 2.347 | 2.650 | .183 | .026 | .038 | .219 | .897 |
+| 1k×100k | 2.250 | .256 | 2.261 | 2.569 | .244 | .046 | .072 | .332 | .289 |
+
+Grid construction uses exactly the established inclusive bounds,
+count/step and validation. Preparation, suggested periods, grid,
+model evaluation, phase fold, standalone FAP/vector logic and
+immutable capture are already sufficiently fast relative to scan.
+No new grid/dtype/rounding path or faster approximate estimator.
+Fit uses the same bounded row kernel. Significance factor reuse is
+small; the 64-step root procedure dominates levels and is retained.
+Representative full scalar workflows (prepare from identical source,
+construct grid, combined public scan, fit/fold and evaluate, no
+FITS/serialization) 128×1k 10.64→10.24 ms, 1k×10k
+462.45→438.06 ms, five matched pairs each.
+[Workflow timings](build/s5f/measurements/workflow.json).
+
+Final public result after rank lifetime refinement, including numerical
+scan, FAP, levels, ranking, best model and immutable result. Separate
+matched interval, wall ms; do not subtract the earlier numeric-stage
+medians to estimate wrapper overhead (host timing varied).
+
+| N×F | Pairs | Full C→N | Ranges C / N | Paired saved | Typical rank C→N |
+|---|---:|---:|---|---:|---:|
+| 128×1k | 5 | 11.6→11.5 | 11.1–12.5 / 10.9–13.0 | .3 | 1.15→.17 |
+| 128×100k | 2 | 739.9→660.4 | 735.2–744.5 / 652.3–668.4 | 79.5 | 62.15→.72 |
+| 1k×10k | 5 | 584.3→458.3 | 579.7–600.0 / 454.0–465.7 | 127.9 | 8.32→2.44 |
+| 1k×100k | 2 | 4797.3→4560.7 | 4788.2–4806.4 / 4548.9–4572.5 | 236.7 | 63.22→3.17 |
+| 3.6k×10k | 2 | 2443.7→1652.8 | 2438.6–2448.7 / 1641.5–1664.0 | 790.9 | 10.48→4.32 |
+| 10k×1k | 5 | 665.9→444.4 | 648.2–683.8 / 442.3–448.8 | 219.6 | 1.09→.55 |
+
+[Final public and rank matched timings](build/s5f/measurements/final-public.json).
+
+### Fresh memory and ranking
+
+Fresh combined scan process measurements (one sample per role, identical
+prepared shape; weighted seasonal inputs for this probe). MiB.
+Required transient/result distinction also in separate allocation trace,
+which can observe NumPy allocations without relying on RSS deltas.
+
+| N × trials | Peak RSS C→N | Live PSS C→N | Live USS C→N | Post-disposal RSS C→N | Trace transient C→N |
+|---|---:|---:|---:|---:|---:|
+| 128×1k | 40.55→40.57 | 28.73→28.72 | 23.81→23.80 | 40.68→40.70 | — |
+| 1k×10k | 44.52→41.34 | 29.87→28.98 | 24.95→24.06 | 41.89→40.95 | 3.442→.874 |
+| 3.6k×10k | 54.25→42.20 | 33.15→29.81 | 28.23→24.90 | 45.23→41.77 | 12.369→.857 |
+| 10k×1k | 58.80→44.84 | 33.10→32.75 | 28.18→27.83 | 45.18→44.72 | 14.044→.846 |
+| 128×100k | 44.29→44.04 | 32.09→32.01 | 27.16→27.09 | 43.77→43.53 | .452→.320 |
+| 1k×100k | 47.61→44.94 | 32.42→32.96 | 27.49→28.04 | 43.73→43.70 | — |
+
+[Fresh process metrics](build/s5f/measurements/fresh-memory.json),
+[separate trace](build/s5f/measurements/allocation-trace.json).
+128×100k and ×200001 candidate trace transient both ~.320 MiB;
+retained numerical scan outputs 2.385 and 4.769 MiB respectively.
+Scratch scales with block budget not grid size. Live result retains
+same immutable rows and metadata; varying allocator/RSS/PSS does not
+imply retained scratch. The 3.6k and 10k fresh HWM improvements are
+12.05 and 13.96 MiB respectively.
+
+Peak ranking: exact equal-power runs detected by adjacent comparisons
+and finite left/right boundary masks. Choose first finite bin of a
+strict local maximum, endpoints included, nonfinite gaps break comparisons,
++/-0 ties equal. Stable descending-power sorting preserves earlier-bin
+ties, period calculation and Python integer indices; no alias suppression.
+`max_count=0` returns empty after the same input validation. O(F)
+boolean/index scratch, release masks/run indices **before** constructing
+peak records, retain only requested ranked indices. No partial selection
+in production: stable sort simple and fast on typical actual scans;
+experimental cutoff with explicit stable tie fallback saves ~6.9 ms on
+100k random candidate powers/10 selected but slower for all-equal powers,
+rarely material to actual scans, extra allocation/complexity.
+[Cutoff screen](build/s5f/measurements/partial-rank-screen.json).
+Rank adversarial fixtures include 200,001 trials, equal/alternating peaks,
+long plateaus, constant, adjacent infinity/NaN, adjacent floating-point
+values, random peaks and all/10/zero limits; five exact paired repeats.
+[Final ranking](build/s5f/measurements/rank.json), medians wall ms:
+
+| 200001-trial case | All peaks C→N | 10 peaks C→N | Zero peaks C→N |
+|---|---:|---:|---:|
+| Equal alternating | 281.59→149.24 | 136.36→3.17 | 134.74→1.10 |
+| Long plateau | 30.79→1.36 | 30.46→1.42 | 30.72→1.09 |
+| Nonfinite gaps | 145.10→93.80 | 57.57→3.34 | 58.20→1.06 |
+| Constant | 29.36→1.44 | 29.04→1.40 | 29.41→1.06 |
+| Adjacent Float64 powers | 209.32→98.43 | 122.05→2.78 | 122.77→1.05 |
+| Random | 246.81→114.64 | 150.40→7.67 | 150.65→1.13 |
+
+Equal alternating limited-10 aggregate CPU 126.88→2.81 ms; all
+265.34→138.56 ms. Full ranking still allocates requested records;
+limited ranking avoids their construction. Separate final 200,001 alternating plateau trace: full ranking peak
+23.007→22.243 MiB, live 19.831→19.831 MiB;
+limited 10 peak 8.390→4.770 MiB, zero 8.390→3.243 MiB.
+[Trace](build/s5f/measurements/rank-allocation-final.json).
+A previous vector rank implementation unnecessarily retained run buffers
+during record creation (~25.3 MiB peak full); final lifetime refinement
+releases these before publication.
+
+### Rejected rounding alternatives
+
+Evaluated normal contiguous pairwise `np.sum` and time-major
+nonfast-axis reduction in isolated prototypes, not SALSA production.
+Same phase/centering/normalization formulas, only accumulation altered.
+[Complete discrepancy data](build/s5f/measurements/reordered.json),
+including signed zero and nonfinite masks, ULP, peak order, FAP,
+significance decisions, fitted and folded samples and export changes.
+Representative changed GLS powers:
+
+| Input | Layout | Changed powers | Max abs | Max rel | Max ULP | Mask/status | Peak positions changed | Coefficients changed | Periodogram lines changed |
+|---|---|---:|---:|---:|---:|---|---:|---:|---:|
+| 128×10k | row | 9109 | 1.89e-15 | 6.61e-14 | 377 | 0/0 | 0 | 3 | 9109 |
+| 1k×10k | row | 9604 | 7.11e-15 | 3.93e-13 | 2965 | 0/0 | 0 | 3 | 9604 |
+| 3.6k×10k | row | 9798 | 4.33e-15 | 2.69e-13 | 1872 | 0/0 | 0 | 2 | 9798 |
+| cancellation | row | 997 | 5.38e-15 | 1.29e-14 | 97 | 1/1 | 1 | 2 | 997 |
+| 128×10k | column | 0 | 0 | 0 | 0 | 0/0 | 0 | 3 | 0 |
+| 1k×10k | column | 0 | 0 | 0 | 0 | 0/0 | 0 | 3 | 0 |
+| 3.6k×10k | column | 1 | 1.03e-18 | 3.17e-15 | 19 | 0/0 | 0 | 2 | 1 |
+| cancellation | column | 0 | 0 | 0 | 0 | 0/0 | 0 | 2 | 0 |
+
+All these selected best indices/phases unchanged but coefficient and
+evaluated model rounding differs (e.g. 1k/1k model values changed in
+both layouts); no threshold decision changed at the tested .1/.01/.001.
+Covariances, windows, FAP and export components fully recorded in
+raw report, including cancellation validity change; no assertion that
+small numerical differences are harmless. Time-major reduction is
+shape-dependent, even a single-frequency fit can use a different
+reduction order. Rejected regardless of speed. No approximation,
+new statistics or golden regeneration.
+
+### Parallel, request throughput and lifecycle
+
+Explicit benchmark-only thread chunks partition disjoint frequency
+ranges, each owning local scratch and result vectors, then concatenate
+in original order. No process input copying, no production pool/hidden
+executor. Three alternating pairs for one/two/four/eight inner workers,
+fixed eight logical CPU affinity. Separate independent caller waves
+1/2/4/8 requests, two pairs (screening vs representative five-pair
+numeric medians). Aggregate CPU/elapsed measures actual effective cores.
+[Inner parallel raw](build/s5f/measurements/inner-parallel.json),
+[outer throughput](build/s5f/measurements/concurrent-requests.json),
+[parallel server](build/s5f/measurements/parallel-server.json),
+[mixed ingestion/analysis](build/s5f/measurements/mixed-ingestion.json).
+
+| N×F | Inner workers | Sequential→parallel wall s | Effective cores | Sample peak PSS MiB |
+|---|---:|---:|---:|---:|
+| 1k×10k | 1 | .423→.423 | 1.01→1.01 | 34.7→34.7 |
+| 1k×10k | 2 | .434→.321 | .99→1.40 | 35.3→36.1 |
+| 1k×10k | 4 | .426→.272 | 1.01→1.80 | 36.5→38.1 |
+| 1k×10k | 8 | .437→.283 | .99→1.86 | 37.9→41.8 |
+| 3.6k×10k | 1 | 1.542→1.540 | .99→.99 | 39.2→39.1 |
+| 3.6k×10k | 2 | 1.550→1.136 | .99→1.42 | 39.4→40.2 |
+| 3.6k×10k | 4 | 1.539→.965 | 1.00→1.78 | 39.4→41.7 |
+| 3.6k×10k | 8 | 1.550→1.006 | .99→1.84 | 39.4→43.1 |
+
+Actual single-request scaling (~1.6× four workers) but not four
+effective cores. Per worker up to .75 MiB matrix scratch plus
+O(N) local sums, output chunk and concatenation copy. For four
+simultaneous 1k×10k requests, sequential per request vs inner
+2/4/8 gives aggregate throughput 3.78→3.54 / 3.74→3.39 /
+3.68→3.11 requests/s; effective cores 1.76→1.87 /
+1.78→2.04 / 1.79→2.22, sampled aggregate PSS
+51.1→53.6 / 57.8→61.8 / 70.1→75.9 MiB respectively.
+The explicit bounded opt-in prototype improves isolated latency
+but worsens concurrent throughput, increases CPU and memory. No
+production parallelism, retain sequential default. Actual scaling
+includes NumPy execution, bandwidth and scheduling/dispatch; cannot
+ascribe every limit to GIL.
+
+| Request model | Simultaneous | Throughput C→N requests/s | Effective cores C→N | Sample peak PSS C→N MiB |
+|---|---:|---:|---:|---:|
+| Shared identical p/grid | 1 | 1.62→2.23 | .98→.99 | 42.2→39.9 |
+| Shared | 2 | 2.87→3.25 | 1.49→1.49 | 46.3→43.8 |
+| Shared | 4 | 3.40→3.68 | 2.04→1.73 | 53.3→47.4 |
+| Shared | 8 | 3.08→3.50 | 2.34→1.85 | 66.1→47.2 |
+| Independent | 1 | 2.42→3.23 | 1.01→1.01 | 50.5→47.8 |
+| Independent | 2 | 3.04→3.76 | 1.45→1.42 | 48.1→43.6 |
+| Independent | 4 | 3.84→4.51 | 2.02→1.77 | 55.1→45.3 |
+| Independent | 8 | 3.90→4.41 | 2.35→1.93 | 67.3→50.2 |
+| Mixed grids/weights/modes | 1 | 19.82→22.14 | .99→.99 | 48.8→48.8 |
+| Mixed | 2 | 3.95→4.97 | 1.08→1.09 | 52.7→50.2 |
+| Mixed | 4 | 5.93→7.58 | 1.60→1.70 | 53.5→50.5 |
+| Mixed | 8 | 6.83→7.89 | 2.19→1.90 | 59.1→51.4 |
+
+Mixed request counts are not identical work per request across
+different wave sizes. Mixed analysis/ingestion wave with 4 concurrent
+tasks (two GLS plus existing native integration of 260 Cep A
+occurrences and ingestion of 130 actual path occurrences) 4.88→5.32
+tasks/s, PSS 149.2→142.1 MiB; eight tasks 4.08→4.41 tasks/s,
+PSS 159.7→145.4 MiB. No S.5D.1 pool reuse/change to ingestion.
+Identical trial/result fingerprints throughout.
+
+60/300 natural-disposal sequences, small mixed weighting/requests with
+larger 1k×10k requests every 30 and expected singular error every 20;
+held independent results, no forced GC/trim. Candidate scratch array
+weakrefs all released after both success and error; source native-record
+weakref released after curve conversion, retained scalar science result
+remains valid, no unexpected dataset reference. [Lifecycle raw samples](build/s5f/measurements/lifecycle.json).
+
+| Requests per role | Expected errors | Final RSS/PSS/USS C→N MiB | FDs | Live scratch refs |
+|---:|---:|---|---:|---:|
+| 60 | 3 | 140.67/132.84/132.65 → 140.67/132.84/132.65 | 3 | 0 |
+| 300 | 15 | 140.75/132.92/132.73 → 139.88/132.04/131.85 | 3 | 0 |
+
+Process already contains dependencies/allocator from previous mixed
+request probes; not a cold RSS footprint. Stable physical samples,
+held result fingerprints and errors exact, no operation cache.
+
+### Verification and integrity
+
+This checkout lacked the ignored S.2–S.5E artifact directories on
+entry, although their tracked scripts, notes, pinned reference
+inventories and original observations remain. Historical 632 input
+occurrence/570 operation files themselves cannot be read or re-hashed
+here; **fresh supplemental independent replays** with the documented
+counts and representative categories compare archived S.5E and S.5F
+exactly, not a claim to have recovered the unavailable ignored files.
+Earlier notes and all existing artifacts untouched.
+
+Reference hardware dispatch matters: first replay of the unchanged
+Desktop-tag Astropy generator with native AVX512/SkylakeX had 36
+numerical-table hash mismatches (source rows identical). In a new directory replayed the existing generator
+with `NPY_DISABLE_CPU_FEATURES=X86_V4,AVX512_ICL` and
+`OPENBLAS_CORETYPE=Haswell`, one native thread. All 88 S.2 numerical
+table hashes then match tracked inventory; all 126 fresh S.4 tagged
+Desktop table hashes match exactly. [First replay](build/s5f/verification/desktop-s2/),
+[retries](build/s5f/verification/reference-retries/),
+[verified S.2](build/s5f/verification/desktop-s2-verified/),
+[verified S.4](build/s5f/verification/desktop-s4-verified/).
+No reference overwrite, different CPU selection only in reference
+reproduction/verification, not a production setting. All 18
+independent Astropy and tagged Desktop cases pass original tolerances and
+are also bitwise equal to archived S.5E public results/exports (162
+export comparisons) [exact cases](build/s5f/verification/s4-exact.json).
+
+Native-dispatch frozen regression: 86 passed and two S.5C exact
+barycentric tests failed, **also fail on the untouched archived
+S.5E control**. The 131-occurrence case differs from scalar reference
+at one index by 3.33e-11 km/s, and the synthetic Shapiro conjunction
+case has mask differences; both are existing CPU-dispatch sensitivity,
+not new time-series differences. [Native regression](build/s5f/verification/regression.log),
+[archived control reproductions](build/s5f/verification/native-regression-control.log).
+On reference Haswell/AVX2 dispatch all 88 frozen tests pass. Do not
+modify astronomy or relax exact masks to conceal this platform finding.
+Current SALSA with verified references passes at native dispatch
+(320 passed, two existing xfails); final rank-lifetime refinement
+also rerun in reference dispatch (see final log). Focused time-series
+tests and independent cases also pass under the reference dispatch.
+
+| Gate | Outcome |
+|---|---|
+| Current SALSA with verified references | [320 passed, 2 xfailed, 48 warnings](build/s5f/verification/current-final.log) |
+| Frozen historical/astronomy, reference dispatch | [88 passed, 106 warnings](build/s5f/verification/regression-reference-dispatch.log) |
+| New S.5F durable bitwise/ownership tests | [21 passed](build/s5f/verification/focused.log) |
+| 17 existing process ingestion tests | included in full current suite |
+| Native frozen replay, independent control | [868 arrays and 16 native occurrences exact](build/s5f/verification/legacy-compare.exit) |
+| S.5D supplemental, 296 path + 296 process + 20 BytesIO + 20 FileStorage | [632 occurrence fingerprints exact](build/s5f/verification/fits-compare.exit) |
+| S.5E supplemental, 19 real/shared/mixed configurations × 10 ops × 3 | [570 matched operation fingerprints exact](build/s5f/verification/spectral-compare.exit) |
+| S.3 identical input | [36,578 values, max absolute delta 0, unchanged report](build/s5f/verification/s3-compare.exit) |
+| S.4 | [18 exact cases, 126 tagged tables](build/s5f/verification/s4-exact.json), [full parity report exact](build/s5f/verification/s4-verified-compare.exit) |
+| SSDDR selected unit/integration | [298 passed, 1 skipped, 12 deselected, 70 warnings](build/s5f/verification/ssddr.log) |
+| Online analysis/binary/viewer | [42 passed](build/s5f/verification/online.log) |
+
+408 distinct SALSA passes including 21 new focused tests. Native
+current and reference dispatch frozen qualifications as above. SSDDR
+revision 421f70b8..., Online 7401a7dc..., Desktop exact tag 2.10
+ef979aec...; downstream tests on disposable archived consumer copies
+with candidate source first on PYTHONPATH, existing sibling Python
+environments. Sibling trees remain clean. Same scoped exclusions as
+earlier audits. Historical verified SSDDR source modules and on-off
+archive from build/s0/historical-ssddr hash-match frozen manifest.
+
+810 initial matched numerical/public operation pairs exact, plus
+81 final public/rank pairs and 90 adversarial ranking pairs exact,
+1,015 edge comparisons and 448 serialized outputs exact (no warning
+differences); both independent dispatches tested by focused suite.
+Include first valid duplicate, source/inverse indices, rejected rows,
+unknown/mixed unit and error provenance, near-degenerate frequencies,
+zero/near-zero/cancellation/constant/near-constant signal, invalid
+uncertainties, extreme and reversed times, signed zeros/nonfinite
+values and model/window/fold properties. 18 pinned independent cases have
+complete typed-result and text fingerprint comparison. No golden
+changes. Ordered reduction and solve preserved. [Full exact edges](build/s5f/measurements/edge-exact.json).
+[Integrity](build/s5f/verification/integrity.json): 252 checksum
+checks (21 historical inputs, 12 NPZ, five astronomy resources
+including DE430, 88 S.2 and 126 S.4 tables), all match; production
+other modules, pyproject/dependency RECORD hashes and historical
+AGENTS prefix preserved. Absent originals of later earlier-phase
+ignored manifests are explicitly listed, not silently treated as passes.
+
+### Decision table and next gate
+
+Measured impacts refer to the specified combined route, not additive
+attribution of overlapping changes. Positive savings in latency/CPU.
+All retained science/result payloads unchanged.
+
+| Candidate | Operation | Latency impact | CPU impact | Peak memory impact | Retained | Science | Decision |
+|---|---|---|---|---|---|---|---|
+| 32k three-buffer reuse / invariant signal | 3.6k×10k | paired 126 ms saved | ~120 ms saved | fresh 54.25→42.20 MiB | same | bit-exact | accepted |
+| same | 10k×1k | paired 39 ms saved | ~41 ms saved | fresh 58.80→44.84 MiB | same | bit-exact | accepted |
+| frequency-major ordered rows | all scans | screen competitive | less matrix traffic | three matrices | same | exact | accepted |
+| existing fused GLS/windows | combined | 3.6k candidate 1573 vs 2302 ms separate | avoids repeated trig | same bounded workspace | same | exact | retained |
+| once-only significance factor | FAP/levels | small | factor not repeated | scalar only | same | exact | accepted |
+| vector run detection, stable ranking | 200001 trials | limited-10 136.36→3.17 ms | 126.88→2.81 ms | full trace 23.007→22.243 MiB | same | exact | accepted |
+| larger 64k+ scratch | scan | modest/inconsistent screens | mixed | larger matrices | same | exact sampled | rejected |
+| transpose ordered layout | scan | mixed/slower | mixed | same three buffers | same | exact sampled | rejected |
+| pairwise/strided nonfast reduce | scan/fit | faster experimental | lower accumulation traffic | varies | same | changed bits/masks/peaks/model | rejected |
+| partial cutoff/tie selection | rank | screen few ms on rare huge candidate lists | extra branching/partition | extra scratch | same | exact screened | not adopted |
+| single-window selector | window | projections faster than both | one requested window only | bounded | would need additive schema | exact screened | proposal only |
+| thread blocks 2/4/8 | scan | 4 workers isolated .426→.272 s | CPU↑ under oversubscription | per-worker scratch/PSS↑ | same | exact | rejected for server throughput |
+| grid/prep/model evaluation/fold/root loop | stages | already small | no material optimization | unchanged | same | unchanged | no further changes |
+
+Main remaining numerical bottleneck is exact sequential accumulation
+and sin/cos over observations×frequency; high product workloads remain
+expensive even with bounded matrices. No changed summation, fast
+math, native backend, reduced precision or new automatic execution
+policy. Cross-host CPU dispatch effects established for prior astronomy,
+not permission to change that science. Application must retain work
+and memory admission controls. S.5G should separately profile existing
+text/provenance encoding, especially large 100k/200001-trial results
+and native spectral rows; investigate streaming/bounded formatting
+without changing any numeric text, field ordering, provenance, exclusive
+creation/overwrite behavior or result lifetimes. Do not commence it
+under S.5F.
+
+**Verdict:** S.5F scoped production optimization implemented, exact
+time-series outputs preserved; substantial transient-memory and peak
+ranking savings, modest scan CPU/latency savings with several absolute
+targets still unmet. Reference-dispatch and downstream gates pass,
+native-dispatch pre-existing astronomy failures and absent older local
+artifact qualifications recorded. Stop for maintainer review. No S.5G,
+native backend migration, commit, push or release.
