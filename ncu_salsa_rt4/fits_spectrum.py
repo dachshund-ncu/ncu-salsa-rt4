@@ -17,6 +17,7 @@ import os
 from contextlib import nullcontext
 
 from ._fits_loading import parallel_fits_supported, _backend_lock
+from .noise import LEGACY_SALSA_FITS_RMS, SALSA_FITS_POLICY, fits_noise, validate_fits_estimator
 from .observation import (
     AmplitudeUnitDiagnostics, HeaderCard, NativeSpectrum, NativeVelocityAxis,
     ObservationIdentity, ObservationMetadata, PolarizationRms, UnitDeclaration,
@@ -37,10 +38,13 @@ class FitsLoadError(ValueError):
 class FitsSpectrum:
     def __init__(
             self,
-            fits_input: str | BinaryIO | FileStorage):
+            fits_input: str | BinaryIO | FileStorage, *, noise_estimator=LEGACY_SALSA_FITS_RMS):
         """
         initializes the class instance
         """
+        validate_fits_estimator(noise_estimator)
+        self.noise_estimator = noise_estimator
+        self.noise_region_policy = SALSA_FITS_POLICY
         self.fits_original_fname = self._get_original_filename(fits_input)
         self._identity = None
         self._source_path = os.path.abspath(fits_input) if isinstance(fits_input, str) else None
@@ -63,12 +67,12 @@ class FitsSpectrum:
                 os.unlink(filename)
 
     @classmethod
-    def _for_native(cls, source, context):
+    def _for_native(cls, source, context, noise_estimator):
         """Private decoder used only by a transactional native load."""
         self = cls.__new__(cls)
         self._native_load = context
         try:
-            self.__init__(source)
+            self.__init__(source, noise_estimator=noise_estimator)
         finally:
             del self._native_load
         return self
@@ -221,10 +225,10 @@ class FitsSpectrum:
         self.lhc_tab, self.rhc_tab = self.__read_pol_data(table, nrows)
 
         self.i_tab, self.v_tab = self.__make_iv_tabs(self.lhc_tab, self.rhc_tab)
-        self.rmsLhc = self.__calculate_rms(self.lhc_tab, [25, 300], [-300, -25])
-        self.rmsRhc = self.__calculate_rms(self.rhc_tab, [25, 300], [-300, -25])
-        self.rmsIhc = self.__calculate_rms(self.i_tab, [25, 300], [-300, -25])
-        self.rmsVhc = self.__calculate_rms(self.v_tab, [25, 300], [-300, -25])
+        self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc = (
+            fits_noise(row, estimator=self.noise_estimator)
+            for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)
+        )
         self.velocity_table = self.__generate_velocity_tab(self.v_lsr, self.__dopp_vto, self.__restFreq, self.__freqRang)
         if not np.isfinite(self.velocity_table).all() or not (np.diff(self.velocity_table) > 0).all():
             raise self._load_error("velocity grid", "header must define finite, strictly increasing channel velocities")
@@ -277,7 +281,8 @@ class FitsSpectrum:
             axis = axis_pool.intern(axis)
         return NativeSpectrum(
             identity, metadata, axis,
-            PolarizationRms(self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc),
+            PolarizationRms(self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc,
+                            self.noise_estimator, self.noise_region_policy),
             *(_ArrayStorage.capture(row) for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)),
         )
 
@@ -309,6 +314,8 @@ class FitsSpectrum:
         self.velocity_table = adapt(record.velocity)
         self.i_tab, self.v_tab = adapt(record.stokes_i), adapt(record.stokes_v)
         self.lhc_tab, self.rhc_tab = adapt(record.lhc), adapt(record.rhc)
+        self.noise_estimator = record.rms.estimator
+        self.noise_region_policy = record.rms.region_policy
         self.rmsIhc, self.rmsVhc = record.rms.i, record.rms.v
         self.rmsLhc, self.rmsRhc = record.rms.lhc, record.rms.rhc
         return self
@@ -360,26 +367,6 @@ class FitsSpectrum:
         # --
         vels: np.ndarray = vels[::-1]
         return vels
-
-    def __calculate_rms(
-            self,
-            tab: np.ndarray,
-            left_rms_chan_idxs: list[int],
-            right_rms_chan_idxs: list[int]) -> float:
-        """
-        Calculates rms (root-mean-square) errors for the spectrum
-        This is done by calculating the noise levels on the left and right part of the spectrum
-        :param tab: table with a spectrum samples
-        :param left_rms_chan_idxs: left-window channel indexes
-        :param right_rms_chan_idxs: right-window channel indexes
-        :return: rms noise value
-        """
-        suma: float = 0.0
-        suma += np.sum(tab[left_rms_chan_idxs[0]:left_rms_chan_idxs[1]] * tab[left_rms_chan_idxs[0]:left_rms_chan_idxs[1]])
-        suma += np.sum(tab[right_rms_chan_idxs[0]:right_rms_chan_idxs[1]] * tab[right_rms_chan_idxs[0]:right_rms_chan_idxs[1]])
-        suma /= (abs(left_rms_chan_idxs[1] - left_rms_chan_idxs[0]) + abs(right_rms_chan_idxs[1] - right_rms_chan_idxs[0])) - 1.0
-        rms = np.sqrt(suma)
-        return rms
 
     def __read_pol_data(self, table, nrows):
         polarizations = []

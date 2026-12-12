@@ -141,6 +141,8 @@ class ObservationInfo:
     ordinal: int
     identity: ObservationIdentity
     metadata: ObservationMetadata
+    noise_estimator: str | None = None
+    noise_region_policy: str | None = None
 
     @property
     def mjd(self) -> float:
@@ -381,7 +383,8 @@ def _infos(dataset: SpectralDataset) -> tuple[ObservationInfo, ...]:
         raise TypeError("Analysis requires a SpectralDataset")
     if not len(dataset):
         raise ValueError("Analysis requires at least one observation")
-    return tuple(ObservationInfo(i, r.identity, r.metadata) for i, r in enumerate(dataset, 1))
+    return tuple(ObservationInfo(i, r.identity, r.metadata, r.rms.estimator, r.rms.region_policy)
+                 for i, r in enumerate(dataset, 1))
 
 
 def _resolve(dataset: SpectralDataset, infos: tuple[ObservationInfo, ...],

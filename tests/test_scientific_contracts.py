@@ -5,6 +5,7 @@ import json
 import numpy as np
 import pytest
 
+from ncu_salsa_rt4.noise import LEGACY_SALSA_FITS_RMS
 from ncu_salsa_rt4 import (
     DESKTOP, SALSA_FITS, SALSA_RAW, SSDDR, SCIENTIFIC_PROFILES, Evidence, BandwidthMeaning,
     IntegrationBounds, NativeVelocityAxis, RawMode, SpectralDataset,
@@ -63,7 +64,7 @@ def test_geometry_describes_actual_values_without_assuming_uniformity():
 def test_descriptions_preserve_native_and_adapter_values(tmp_path):
     paths = [fixture(tmp_path / "a.fits", 1024, unit="Jy", right="K"),
              fixture(tmp_path / "b.fits", 2048, shift=1, dtype="D")]
-    dataset = SpectralDataset.from_fits([paths[0], paths[1], paths[0]])
+    dataset = SpectralDataset.from_fits([paths[0], paths[1], paths[0]], noise_estimator=LEGACY_SALSA_FITS_RMS)
     assert len(dataset) == 3
     assert dataset.unique_axis_count == 2
     assert len({r.identity.observation_id for r in dataset}) == 3

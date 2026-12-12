@@ -36,3 +36,10 @@ Treat the pinned application as an independent behavior reference. Scientific co
 | Scientific FITS | Typed card order/content/history, row order and binary Float32 sample bits are acceptance targets for the SSDDR compatibility writer. Full file bytes match in controlled replay. | The new reader admission comparison accepts the established 1e-9 km/s on axes because it reconstructs the legacy grid independently. Its Stokes/sample masks are independently compared. Comment/serialization differences require identified producer or formatting justification; no silent metadata omissions. |
 
 [Captured decisions and headers](../../tests/reference/ssddr/decisions) · [Replay and accepted reference policy](baseline.md)
+
+## E.4.1 noise diagnostics
+
+The [RT4 noise contract](../noise-estimation.md) governs newly displayed
+random-noise and SNR estimates. Published FITS samples, fit residual RMS,
+explicit historical reduction diagnostics and training inputs retain
+their existing contracts.

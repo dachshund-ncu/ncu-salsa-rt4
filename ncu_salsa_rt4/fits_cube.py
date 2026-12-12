@@ -6,6 +6,9 @@ import warnings
 from numpy import dtype, ndarray
 from werkzeug.datastructures import FileStorage
 
+from functools import partial
+from .noise import LEGACY_SALSA_FITS_RMS, validate_fits_estimator
+
 from .fits_spectrum import FitsSpectrum, REST_TOLERANCE_HZ, VELOCITY_TOLERANCE_KMS
 from ._fits_loading import ordered_decode, validate_workers
 from .observation import AmplitudeUnitDiagnostics, ObservationIdentity, _AxisPool
@@ -42,6 +45,7 @@ class FitsCube:
             *,
             strict: bool = False,
             max_workers: int = 1,
+            noise_estimator: str = LEGACY_SALSA_FITS_RMS,
     ) -> None:
         """
         initializes the class
@@ -50,6 +54,8 @@ class FitsCube:
         self.strict = strict
         validate_workers(max_workers)
         self.max_workers = max_workers
+        validate_fits_estimator(noise_estimator)
+        self.noise_estimator = noise_estimator
         self.flagged_obs = self.__read_flagged_obs(self.data_catalog)
         if fits_files is not None:
             self.spectra = self.__load_spectra_from_list(fits_files)
@@ -70,7 +76,8 @@ class FitsCube:
                     fits_files.append(fle_representation)
             else:
                 fits_files.append(fle_representation)
-        return list(ordered_decode(fits_files, FitsSpectrum, self.max_workers))
+        decode = partial(FitsSpectrum, noise_estimator=self.noise_estimator)
+        return list(ordered_decode(fits_files, decode, self.max_workers))
 
     def __load_spectra_from_cat(self, cat_with_source: str) -> list[FitsSpectrum]:
         """

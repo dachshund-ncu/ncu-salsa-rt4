@@ -9,6 +9,7 @@ import pytest
 from astropy.time import Time
 from werkzeug.datastructures import FileStorage
 
+from ncu_salsa_rt4.noise import LEGACY_SALSA_FITS_RMS
 from ncu_salsa_rt4 import FitsSpectrum, SpectralDataset, FitsLoadError
 from ncu_salsa_rt4._fits_metadata import _MetadataPool, _TimestampCache, _NativeDecode, _exact_key
 from .test_native_dataset import fixture, assert_legacy_rows
@@ -63,7 +64,7 @@ def test_actual_header_duplicate_cards_units_and_independent_occurrences(tmp_pat
 
     path = make_fits(tmp_path / "duplicate.fits", edit=edit)
     legacy = FitsSpectrum(str(path))
-    ds = SpectralDataset.from_fits([path, path, path])
+    ds = SpectralDataset.from_fits([path, path, path], noise_estimator=LEGACY_SALSA_FITS_RMS)
     for record in ds:
         assert_legacy_rows(legacy, record)
         assert len(record.metadata.header_cards) == len(legacy._header_cards)

@@ -13,6 +13,8 @@ from typing import ClassVar, Protocol
 
 import numpy as np
 
+from .noise import LEGACY_REDUCTION_EDGE_RMS, POOLED_NOISE, reduction_noise
+
 
 DEFAULT_EDGE_FRACTION = 0.01
 _C_KMS = 299792.458
@@ -316,24 +318,15 @@ def fit_rms(residual: np.ndarray) -> float:
 
 def edge_rms(spectrum: np.ndarray) -> float:
     """About-zero RMS of [20:400] and [-400:-20], or -1 below 1024 channels."""
-    spectrum = _row(spectrum)
-    if len(spectrum) < 1024:
-        return -1
-    squared_sum = 0.0
-    count = 0.0
-    for start, stop in ((20, 400), (len(spectrum) - 400, len(spectrum) - 20)):
-        window = spectrum[start:stop]
-        squared_sum += np.sum(window * window)
-        count += stop - start
-    return np.sqrt((1.0 / count) * squared_sum)
+    return reduction_noise(_row(spectrum), estimator=LEGACY_REDUCTION_EDGE_RMS)
 
 
-def peak_snr(spectrum: np.ndarray) -> float:
-    """Apply the historical peak-to-edge-RMS diagnostic."""
+def peak_snr(spectrum: np.ndarray, *, estimator=LEGACY_REDUCTION_EDGE_RMS) -> float:
+    """Peak divided by positive noise in the established reduction windows."""
     spectrum = _row(spectrum)
     if not spectrum.size:
         return 0
-    noise = edge_rms(spectrum)
+    noise = reduction_noise(spectrum, estimator=estimator)
     return spectrum.max() / noise if noise > 0 else np.nan
 
 

@@ -130,7 +130,7 @@ class _WorkerDecode(_NativeDecode):
             raise _SerialRequired
 
 
-def _decode_chunk(items, target, capacity, state):
+def _decode_chunk(items, target, capacity, state, noise_estimator):
     """Decode a bounded ordered prefix into one exclusively owned shard.
 
     The numeric budget includes even repeated axes conservatively. The
@@ -162,7 +162,7 @@ def _decode_chunk(items, target, capacity, state):
                 try:
                     signature = _signature(path, capacity)
                     context.file_size = signature[2]
-                    spectrum = FitsSpectrum._for_native(path, context)
+                    spectrum = FitsSpectrum._for_native(path, context, noise_estimator)
                     record = spectrum._to_record(identity=identity, metadata_pool=context.metadata,
                                                  axis_pool=axis_pool, verified_axis=spectrum._native_axis)
                     del spectrum
@@ -383,7 +383,7 @@ class FitsIngestionPool:
     def __exit__(self, *_):
         self.close()
 
-    def _load(self, cls, sources, identities, excluded, flags):
+    def _load(self, cls, sources, identities, excluded, flags, noise_estimator):
         self._check_owner()
         if not self._lock.acquire(blocking=False):
             raise RuntimeError("FITS ingestion pool already has an active transaction")
@@ -396,11 +396,11 @@ class FitsIngestionPool:
                 state = _configuration()
             except _SerialRequired:
                 return None
-            return self._transaction(cls, sources, identities, excluded, flags, state)
+            return self._transaction(cls, sources, identities, excluded, flags, state, noise_estimator)
         finally:
             self._lock.release()
 
-    def _transaction(self, cls, sources, identities, excluded, flags, state):
+    def _transaction(self, cls, sources, identities, excluded, flags, state, noise_estimator):
         merge = _Merge()
         pending = deque()
         cursor = sequence = 0
@@ -412,7 +412,7 @@ class FitsIngestionPool:
                 nonlocal sequence
                 path = Path(root) / f"chunk-{sequence}.bin"
                 sequence += 1
-                future = self._executor.submit(_decode_chunk, batch, path, self._capacity, state)
+                future = self._executor.submit(_decode_chunk, batch, path, self._capacity, state, noise_estimator)
                 if front:
                     pending.appendleft((future, path, batch))
                 else:

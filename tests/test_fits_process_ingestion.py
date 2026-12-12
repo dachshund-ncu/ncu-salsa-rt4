@@ -290,14 +290,14 @@ def test_ordered_malformed_and_publication_cancellation(tmp_path, monkeypatch):
 
 # Top-level functions are importable in spawn, intentionally terminate the
 # worker at the specified stage. No production fault injection API.
-def kill_decoding(items, target, capacity, state):
+def kill_decoding(items, target, capacity, state, noise_estimator):
     def abort(self, hdu):
         os._exit(31)
     transport._WorkerDecode.admit_hdu = abort
-    return transport._decode_chunk(items, target, capacity, state)
+    return transport._decode_chunk(items, target, capacity, state, noise_estimator)
 
 
-def kill_transport(items, target, capacity, state):
+def kill_transport(items, target, capacity, state, noise_estimator):
     import builtins
     normal_open = builtins.open
     class PartialWriter:
@@ -314,7 +314,7 @@ def kill_transport(items, target, capacity, state):
         file = normal_open(path, mode, *args, **kwargs)
         return PartialWriter(file) if mode == "xb" else file
     transport.open = open_file
-    return transport._decode_chunk(items, target, capacity, state)
+    return transport._decode_chunk(items, target, capacity, state, noise_estimator)
 
 
 @pytest.mark.parametrize("failure", [kill_decoding, kill_transport])
@@ -358,10 +358,10 @@ def test_callback_mode_uses_caller_serial_decoder(tmp_path):
 _ORIGINAL_DECODE = transport._decode_chunk
 
 
-def delayed_first_chunk(items, target, capacity, state):
+def delayed_first_chunk(items, target, capacity, state, noise_estimator):
     if items[0][1].input_index == 0:
         time.sleep(0.1)
-    return _ORIGINAL_DECODE(items, target, capacity, state)
+    return _ORIGINAL_DECODE(items, target, capacity, state, noise_estimator)
 
 
 def test_out_of_order_completion_reports_first_input_error(tmp_path, monkeypatch):

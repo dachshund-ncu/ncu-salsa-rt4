@@ -10,6 +10,7 @@ import numpy as np
 
 from .calibration import CalibratedSpectrum, CircularPolarization, ImportedCalibration
 from .observation import _ArrayStorage
+from .noise import reduction_noise
 from .reduction import (
     _C_KMS,
     ReductionGrid,
@@ -119,6 +120,15 @@ class ProductPolarization:
         object.__setattr__(self, "_velocities", _ArrayStorage.capture(velocities))
         object.__setattr__(self, "rms", rms)
         object.__setattr__(self, "snr", row.max() / rms if rms > 0 else np.nan)
+
+    @property
+    def noise_std(self) -> float:
+        return reduction_noise(self.spectrum.samples)
+
+    @property
+    def noise_snr(self) -> float:
+        noise = self.noise_std
+        return float(self.spectrum.samples.max() / noise) if noise > 0 else np.nan
 
     @property
     def grid(self) -> ReductionGrid:

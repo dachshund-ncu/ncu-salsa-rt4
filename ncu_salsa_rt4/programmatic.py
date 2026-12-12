@@ -166,8 +166,13 @@ class ScanReduction:
         return reduction.fit_rms(self.contribution.samples) if self.contribution is not None else None
 
     @property
+    def contribution_noise_std(self) -> float | None:
+        return reduction.reduction_noise(self.contribution.samples) if self.contribution is not None else None
+
+    @property
     def contribution_snr(self) -> float | None:
-        return reduction.peak_snr(self.contribution.samples) if self.contribution is not None else None
+        return (reduction.peak_snr(self.contribution.samples, estimator=reduction.POOLED_NOISE)
+                if self.contribution is not None else None)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -184,6 +189,10 @@ class StackedSpectrum:
     @property
     def rms(self) -> float:
         return reduction.edge_rms(self.mean)
+
+    @property
+    def noise_std(self) -> float:
+        return reduction.reduction_noise(self.mean)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -202,8 +211,12 @@ class FinalReduction:
         return reduction.edge_rms(self.unscaled.samples)
 
     @property
+    def noise_std(self) -> float:
+        return reduction.reduction_noise(self.unscaled.samples)
+
+    @property
     def snr(self) -> float:
-        return reduction.peak_snr(self.unscaled.samples)
+        return reduction.peak_snr(self.unscaled.samples, estimator=reduction.POOLED_NOISE)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
