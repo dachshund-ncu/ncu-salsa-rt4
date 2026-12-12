@@ -185,8 +185,8 @@ def verify_case(case, raw, replay, output, bands, warning_events):
                 compare_fit(prefix, final.bbc.grid.velocity_kms, final.interpolated, final.baseline_fit)
             compare(f"{prefix}.unscaled", final.unscaled.samples)
             compare(f"{prefix}.calibrated_or_original", row.spectrum.samples)
-            compare(f"{prefix}.rms", row.rms)
-            compare(f"{prefix}.snr", row.snr)
+            compare(f"{prefix}.rms", row.legacy_rms)
+            compare(f"{prefix}.snr", row.legacy_snr)
             effective = metadata["effective"][pol]
             calibration = row.spectrum.calibration
             assert calibration.factor == effective["final"]["coefficient"]

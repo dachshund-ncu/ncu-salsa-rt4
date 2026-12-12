@@ -132,6 +132,15 @@ def test_invalid_calibration_matches_independent_failures(bands):
     assert table_calibration((band,), observation_mjd=50100., **table_args).factor == 2
 
 
+def independent_final_noise(samples):
+    if len(samples) < 1024:
+        return np.nan
+    regions = (samples[20:400], samples[-400:-20])
+    centered_squares = sum(np.var(region, ddof=1, dtype=np.longdouble) * (len(region) - 1)
+                           for region in regions)
+    return float(np.sqrt(centered_squares / (sum(map(len, regions)) - 2)))
+
+
 def frozen_product(case, bands, replay=None):
     """Assemble from independent final rows and metadata, using the frozen capture by default."""
     decisions = HERE / "decisions" if replay is None else replay
@@ -175,8 +184,13 @@ def frozen_product(case, bands, replay=None):
             row = ProductPolarization(applied, grid, bbc_slot=bbc, systemic_kms=arrays["input.raw_systemic_kms"][0, column],
                                       hardware_id=arrays["input.raw_bbc_ids"][0, column],
                                       first_tsys_mk=arrays["observation.tsysTab"][column, 0] * 1000)
-            exact(row.rms, arrays[f"{pol}.final.rms"])
-            exact(row.snr, arrays[f"{pol}.final.snr"])
+            exact(row.legacy_rms, arrays[f"{pol}.final.rms"])
+            exact(row.legacy_snr, arrays[f"{pol}.final.snr"])
+            expected_noise = independent_final_noise(applied.samples)
+            expected_snr = applied.samples.max() / expected_noise if expected_noise > 0 else np.nan
+            np.testing.assert_allclose(row.noise_std, expected_noise, rtol=3e-15, atol=0)
+            np.testing.assert_allclose(row.snr, expected_snr, rtol=3e-15, atol=0)
+            exact(row.rms, row.noise_std)
             rows.append(row)
         product = ReducedProduct(observation, *rows, allow_grid_mismatch=historical["grid_differences"] is not None)
         exact(product.stokes.i, arrays["final.stokes_i"])

@@ -37,9 +37,11 @@ Treat the pinned application as an independent behavior reference. Scientific co
 
 [Captured decisions and headers](../../tests/reference/ssddr/decisions) · [Replay and accepted reference policy](baseline.md)
 
-## E.4.1 noise diagnostics
+## E.4.1 reduction stage correction
 
-The [RT4 noise contract](../noise-estimation.md) governs newly displayed
-random-noise and SNR estimates. Published FITS samples, fit residual RMS,
-explicit historical reduction diagnostics and training inputs retain
-their existing contracts.
+Individual scan, contribution and running-stack review diagnostics use the
+historical RMS and SNR formulas described above. SALSA's final-spectrum APIs
+and final working/published products default to pooled noise using the same
+two edge windows and minimum width. Explicit legacy final fields reproduce
+the original outputs. FITS serialization, review decisions and trained
+features retain their existing contracts. [Normative noise contract](../noise-estimation.md).

@@ -308,7 +308,12 @@ def finalize_spectrum(
 
 
 def fit_rms(residual: np.ndarray) -> float:
-    """Ordered about-zero RMS across the full residual, typically before folding."""
+    """Historical reduction RMS over the caller's samples in their given order.
+
+    Preserve native sample arithmetic and multiply by the reciprocal sample
+    count before taking the square root. A caller that scales by RMS owns its
+    window and uses this fixed reduction operation.
+    """
     residual = _row(residual)
     squared_sum = 0.0
     for sample in residual:
@@ -321,13 +326,46 @@ def edge_rms(spectrum: np.ndarray) -> float:
     return reduction_noise(_row(spectrum), estimator=LEGACY_REDUCTION_EDGE_RMS)
 
 
+def _peak_to_noise(spectrum: np.ndarray, noise: float) -> float:
+    return spectrum.max() / noise if noise > 0 else np.nan
+
+
 def peak_snr(spectrum: np.ndarray, *, estimator=LEGACY_REDUCTION_EDGE_RMS) -> float:
-    """Peak divided by positive noise in the established reduction windows."""
+    """Compatibility peak SNR with the historical reduction estimator by default."""
     spectrum = _row(spectrum)
     if not spectrum.size:
         return 0
-    noise = reduction_noise(spectrum, estimator=estimator)
-    return spectrum.max() / noise if noise > 0 else np.nan
+    return _peak_to_noise(spectrum, reduction_noise(spectrum, estimator=estimator))
+
+
+def scan_residual_rms(residual: np.ndarray) -> float:
+    """Historical about-zero RMS of a whole scan residual or contribution."""
+    return fit_rms(residual)
+
+
+def scan_edge_rms(samples: np.ndarray) -> float:
+    """Historical edge RMS on a scan-domain row with its existing masks."""
+    return edge_rms(samples)
+
+
+def scan_peak_snr(contribution: np.ndarray) -> float:
+    """Historical peak SNR on an individual scan contribution."""
+    return peak_snr(contribution)
+
+
+def stack_peak_snr(stack: np.ndarray) -> float:
+    """Historical peak SNR for the running stack during scan review."""
+    return peak_snr(stack)
+
+
+def final_spectrum_noise(samples: np.ndarray, *, diagnostics=False):
+    """Pooled within-region standard deviation of an explicitly final row."""
+    return reduction_noise(_row(samples), estimator=POOLED_NOISE, diagnostics=diagnostics)
+
+
+def final_spectrum_snr(samples: np.ndarray) -> float:
+    """Peak SNR from positive pooled noise on an explicitly final row."""
+    return peak_snr(samples, estimator=POOLED_NOISE)
 
 
 def stokes_from_circular(lhc: np.ndarray, rhc: np.ndarray) -> Stokes:

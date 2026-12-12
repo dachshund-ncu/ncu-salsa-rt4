@@ -204,3 +204,16 @@ def test_grid_dimensions_and_rms_boundaries():
     assert kernels.peak_snr(np.empty(0)) == 0
     with pytest.raises(ZeroDivisionError):
         kernels.fit_rms(np.empty(0))
+
+
+@pytest.mark.parametrize(("dtype", "exponent", "forward", "reverse"), [
+    (np.float32, 12, "0x1.5555560000000p+10", "0x1.55555a0000000p+10"),
+    (np.float64, 27, "0x1.5555555555555p+25", "0x1.5555555555557p+25"),
+])
+def test_fit_rms_preserves_supplied_window_precision_and_order(dtype, exponent, forward, reverse):
+    # Pre-E.4.1 f68ea4c fit_rms on the exact same forward and reversed views.
+    samples = np.array([-(2**20), 2**exponent, *([1] * 8), 2**20], dtype=dtype)
+    for window, expected in ((samples[1:-1], forward), (samples[-2:0:-1], reverse)):
+        rms = kernels.fit_rms(window)
+        assert rms.dtype == samples.dtype
+        assert float(rms).hex() == expected

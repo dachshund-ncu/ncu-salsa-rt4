@@ -1,0 +1,290 @@
+{
+  "source_revision": "f68ea4c5e3d05420b35ca39b388b2f452aa71cfb",
+  "source_api": "ncu_salsa_rt4.reduction.peak_snr",
+  "inputs": "frozen S.6A SSDDR contributions and running stack means",
+  "cases": {
+    "fs-automatic": {
+      "sha256": "3b034ab51b3fb5d850e5079ec161fe73b2acfbe4137dadc02f1d7bfff313e2b7",
+      "LHC": {
+        "accepted": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ],
+        "contribution_snr_hex": [
+          "0x1.62761b9830eb8p+2",
+          "0x1.f0e03ca831da8p+1",
+          "0x1.9e3cfd461d054p+2",
+          "0x1.b8c332080b5dap+2",
+          "0x1.92b4aea106dc0p+2",
+          "0x1.5f642b3114d14p+2",
+          "0x1.66e9691434d1ap+2",
+          "0x1.cb29b225138a0p+3",
+          "0x1.c8bb343ded3dfp+2",
+          "0x1.0b5279166e4e5p+2",
+          "0x1.ed582fe6390ddp+1",
+          "0x1.5a8f5bb26b68bp+3",
+          "0x1.55da7972adc77p+2",
+          "0x1.06ab608c13a1bp+2",
+          "0x1.3e71ef947d704p+2"
+        ],
+        "stack_snr_hex": "0x1.7090011718bf6p+3"
+      },
+      "RHC": {
+        "accepted": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ],
+        "contribution_snr_hex": [
+          "0x1.a3883a18f3510p+2",
+          "0x1.1e248df51890ap+2",
+          "0x1.21baa34799aecp+2",
+          "0x1.4b6560c673cebp+2",
+          "0x1.361afde534950p+2",
+          "0x1.b0b8d1470f3e8p+3",
+          "0x1.432eae888588dp+2",
+          "0x1.48ff97cd8e688p+2",
+          "0x1.0a82a43199683p+2",
+          "0x1.12fd634c6b985p+2",
+          "0x1.659e742a2489fp+2",
+          "0x1.19b7991979764p+2",
+          "0x1.2d359b315a752p+2",
+          "0x1.06249fc2c4eaep+2",
+          "0x1.6bfcd871e595cp+2"
+        ],
+        "stack_snr_hex": "0x1.7ce60632d1d39p+3"
+      }
+    },
+    "fs-endpoint": {
+      "sha256": "09bc9201a1ec49aadc2bd2dd5b1613a18f62723e7fe8a6a314dac76e27fe0047",
+      "LHC": {
+        "accepted": [
+          1,
+          2,
+          4,
+          5,
+          7,
+          8,
+          10,
+          11,
+          13,
+          14
+        ],
+        "contribution_snr_hex": [
+          "0x1.090d08d0732a4p+4",
+          "0x1.0249b73ec6b50p+4",
+          "0x1.07eaddc4337c1p+4",
+          "0x1.04bc030302cb6p+4",
+          "0x1.0491301499199p+4",
+          "0x1.07fe05303437dp+4",
+          "0x1.0deff372babd0p+4",
+          "0x1.09cb75e9b0329p+4",
+          "0x1.0aafee2ec33bfp+4",
+          "0x1.03e61ced4a9cfp+4"
+        ],
+        "stack_snr_hex": "0x1.0c3ad0134dfbbp+4"
+      },
+      "RHC": {
+        "accepted": [
+          0,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          10,
+          11,
+          12,
+          14
+        ],
+        "contribution_snr_hex": [
+          "0x1.93426ef3f2a04p+2",
+          "0x1.056f976d78d9fp+3",
+          "0x1.04e6c98bcc961p+4",
+          "0x1.189fa534fd588p+3",
+          "0x1.d266b3e4ca1ccp+2",
+          "0x1.591b6331283b0p+5",
+          "0x1.347f0b96b58b7p+3",
+          "0x1.523653e85c2e4p+2",
+          "0x1.0ca668507cfa3p+2",
+          "0x1.2e7c183767058p+2",
+          "0x1.5f728f37ff729p+2"
+        ],
+        "stack_snr_hex": "0x1.ab7b75aa861a1p+4"
+      }
+    },
+    "fs-interpolated": {
+      "sha256": "5e47934e1af9203886b168b721dc2675835756d97456b58f40bb60d17703e98b",
+      "LHC": {
+        "accepted": [
+          1,
+          2,
+          4,
+          5,
+          7,
+          8
+        ],
+        "contribution_snr_hex": [
+          "0x1.71e84a947a5bep+6",
+          "0x1.ecbea3b8e47cfp+5",
+          "0x1.746cf5715cbc1p+6",
+          "0x1.6f0acdd76d5b9p+6",
+          "0x1.70281b2a3af97p+6",
+          "0x1.755483805aaedp+6"
+        ],
+        "stack_snr_hex": "0x1.581e4a1fc2a47p+6"
+      },
+      "RHC": {
+        "accepted": [
+          0,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8
+        ],
+        "contribution_snr_hex": [
+          "0x1.5b02fc4b757b3p+7",
+          "0x1.55556b6705065p+6",
+          "0x1.5b52fe3ed51eep+7",
+          "0x1.5851fc936437ep+7",
+          "0x1.5cea92ffb7e69p+7",
+          "0x1.564c5275f5c31p+7",
+          "0x1.5bf1d0db5998fp+7"
+        ],
+        "stack_snr_hex": "0x1.3c4da6eff0e9dp+7"
+      }
+    },
+    "onoff-manual": {
+      "sha256": "3adc33b4e7e169b0741e85c84b7d8394391a781a7f6b6fcd47670f7f25630bb8",
+      "LHC": {
+        "accepted": [
+          1,
+          2,
+          4,
+          5,
+          7,
+          8,
+          10,
+          11,
+          13,
+          14,
+          16,
+          17,
+          19
+        ],
+        "contribution_snr_hex": [
+          "0x1.276c6d3ab037ep+6",
+          "0x1.693c5db008ee8p+6",
+          "0x1.9e42b149545fcp+6",
+          "0x1.d517d59bbd0a8p+6",
+          "0x1.36305d6c8196dp+7",
+          "0x1.5330232405e3bp+6",
+          "0x1.7dae59ca9d1ccp+6",
+          "0x1.845325dc471b8p+5",
+          "0x1.f997e21eda976p+2",
+          "0x1.0a8ca840d7d80p+6",
+          "0x1.0d321aedb3988p+7",
+          "0x1.07c950149cf0ep+6",
+          "0x1.6349851948bf8p+3"
+        ],
+        "stack_snr_hex": "0x1.62a193191bd98p+7"
+      },
+      "RHC": {
+        "accepted": [
+          0,
+          2,
+          3,
+          4,
+          6,
+          7,
+          8,
+          10,
+          11,
+          12,
+          14,
+          15,
+          16,
+          18,
+          19
+        ],
+        "contribution_snr_hex": [
+          "0x1.93e88b1043356p+2",
+          "0x1.830960a903488p+2",
+          "0x1.81d5dd789d48fp+2",
+          "0x1.99da227971d1cp+2",
+          "0x1.77fab34495a15p+2",
+          "0x1.c5065dfb13de1p+2",
+          "0x1.cab4d76b9ab9cp+2",
+          "0x1.b63540b13cba4p+2",
+          "0x1.b6655ceffb874p+2",
+          "0x1.cca31a6e65189p+2",
+          "0x1.b6f1a69b6c0dap+2",
+          "0x1.84dbf926dc35bp+2",
+          "0x1.77bf6c77e93d0p+2",
+          "0x1.9aea986c2471cp+2",
+          "0x1.451ba25271f49p+3"
+        ],
+        "stack_snr_hex": "0x1.40f63d5904f2cp+4"
+      }
+    },
+    "synthetic-short": {
+      "sha256": "988127bb41e0f64e10378afcdcf5f3a32952a1eab5649c9301129b4636bd315b",
+      "LHC": {
+        "accepted": [
+          1,
+          2,
+          4
+        ],
+        "contribution_snr_hex": [
+          "nan",
+          "nan",
+          "nan"
+        ],
+        "stack_snr_hex": "nan"
+      },
+      "RHC": {
+        "accepted": [
+          0,
+          2,
+          3,
+          4
+        ],
+        "contribution_snr_hex": [
+          "nan",
+          "nan",
+          "nan",
+          "nan"
+        ],
+        "stack_snr_hex": "nan"
+      }
+    }
+  }
+}

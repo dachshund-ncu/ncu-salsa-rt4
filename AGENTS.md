@@ -21,8 +21,13 @@ or conversion, and does not authorize changing arithmetic.
 The RT4 E.4.1 maintainer decision explicitly authorizes migration of random
 noise to [pooled within-region standard deviation](docs/noise-estimation.md).
 That documented exception covers noise and its downstream uncertainties.
-Historical reader/reduction estimators, fixed selection policies, ONNX
-features and automatic reduction decisions remain reproducible.
+The scan-stage correction keeps historical residual RMS and edge-based SNR
+as the default for individual scans and running-stack review. Final reduced
+spectra use pooled noise through SALSA's explicit final-stage APIs. Stage
+selection is by the calling workflow. Existing selection policies, automatic
+reduction decisions, ONNX features and explicit legacy results are preserved.
+Keep algorithmic RMS in baseline processing and scaling fixed, including
+caller-selected windows, arithmetic order and precision.
 
 
 ## Phase 1 audit baseline

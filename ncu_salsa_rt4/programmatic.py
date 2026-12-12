@@ -159,20 +159,20 @@ class ScanReduction:
 
     @property
     def preview_rms(self) -> float | None:
-        return reduction.fit_rms(self.fit.fit.residual) if self.fit is not None else None
+        return reduction.scan_residual_rms(self.fit.fit.residual) if self.fit is not None else None
 
     @property
     def contribution_rms(self) -> float | None:
-        return reduction.fit_rms(self.contribution.samples) if self.contribution is not None else None
+        return reduction.scan_residual_rms(self.contribution.samples) if self.contribution is not None else None
 
     @property
     def contribution_noise_std(self) -> float | None:
+        """Explicit pooled comparison for callers requesting a standard deviation."""
         return reduction.reduction_noise(self.contribution.samples) if self.contribution is not None else None
 
     @property
     def contribution_snr(self) -> float | None:
-        return (reduction.peak_snr(self.contribution.samples, estimator=reduction.POOLED_NOISE)
-                if self.contribution is not None else None)
+        return reduction.scan_peak_snr(self.contribution.samples) if self.contribution is not None else None
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -188,10 +188,15 @@ class StackedSpectrum:
 
     @property
     def rms(self) -> float:
-        return reduction.edge_rms(self.mean)
+        return reduction.scan_edge_rms(self.mean)
+
+    @property
+    def snr(self) -> float:
+        return reduction.stack_peak_snr(self.mean)
 
     @property
     def noise_std(self) -> float:
+        """Explicit pooled comparison for the pre-final running stack."""
         return reduction.reduction_noise(self.mean)
 
 
@@ -208,15 +213,24 @@ class FinalReduction:
 
     @property
     def rms(self) -> float:
-        return reduction.edge_rms(self.unscaled.samples)
+        """Compatibility field name for the default final-spectrum noise."""
+        return self.noise_std
 
     @property
     def noise_std(self) -> float:
-        return reduction.reduction_noise(self.unscaled.samples)
+        return reduction.final_spectrum_noise(self.unscaled.samples)
 
     @property
     def snr(self) -> float:
-        return reduction.peak_snr(self.unscaled.samples, estimator=reduction.POOLED_NOISE)
+        return reduction.final_spectrum_snr(self.unscaled.samples)
+
+    @property
+    def legacy_rms(self) -> float:
+        return reduction.edge_rms(self.unscaled.samples)
+
+    @property
+    def legacy_snr(self) -> float:
+        return reduction.peak_snr(self.unscaled.samples)
 
 
 @dataclass(frozen=True, slots=True, eq=False)

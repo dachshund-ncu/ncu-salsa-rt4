@@ -10,12 +10,14 @@ import numpy as np
 
 from .calibration import CalibratedSpectrum, CircularPolarization, ImportedCalibration
 from .observation import _ArrayStorage
-from .noise import reduction_noise
 from .reduction import (
     _C_KMS,
     ReductionGrid,
     Stokes,
+    _peak_to_noise,
     edge_rms,
+    final_spectrum_noise,
+    peak_snr,
     grid_differences,
     stokes_from_circular,
 )
@@ -109,7 +111,7 @@ class ProductPolarization:
             if (axis.shape != row.shape or not np.isfinite(axis).all()
                     or not (axis[1:] > axis[:-1]).all()):
                 raise ValueError("Both working axes must be finite, increasing and match the spectrum.")
-        rms = edge_rms(row)
+        rms = final_spectrum_noise(row)
         object.__setattr__(self, "spectrum", spectrum)
         object.__setattr__(self, "bbc_slot", slot)
         object.__setattr__(self, "systemic_kms", float(systemic_kms))
@@ -119,16 +121,23 @@ class ProductPolarization:
         object.__setattr__(self, "_frequencies", _ArrayStorage.capture(frequencies))
         object.__setattr__(self, "_velocities", _ArrayStorage.capture(velocities))
         object.__setattr__(self, "rms", rms)
-        object.__setattr__(self, "snr", row.max() / rms if rms > 0 else np.nan)
+        object.__setattr__(self, "snr", _peak_to_noise(row, rms))
 
     @property
     def noise_std(self) -> float:
-        return reduction_noise(self.spectrum.samples)
+        return self.rms
 
     @property
     def noise_snr(self) -> float:
-        noise = self.noise_std
-        return float(self.spectrum.samples.max() / noise) if noise > 0 else np.nan
+        return self.snr
+
+    @property
+    def legacy_rms(self) -> float:
+        return edge_rms(self.spectrum.samples)
+
+    @property
+    def legacy_snr(self) -> float:
+        return peak_snr(self.spectrum.samples)
 
     @property
     def grid(self) -> ReductionGrid:

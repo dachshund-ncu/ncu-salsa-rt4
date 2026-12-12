@@ -38,8 +38,38 @@ noise caused solely by short or overlapping windows.
 | Region policy | Selection and mask | Canonical availability |
 | --- | --- | --- |
 | `salsa_fits_edges_25_300_v1` | Python `[25:300]` and `[-300:-25]` after SALSA's existing 25 zeroed samples per edge. Each I, V, LHC and RHC row is estimated independently after historical decoding and Stokes arithmetic. | The FITS reader rejects widths of 50 or less. Admitted widths 51–599 have overlapping canonical windows. The windows are adjacent at 600. |
-| `ssddr_reduction_edges_20_400_min_1024_v1` | Python `[20:400]` and `[-400:-20]` on the supplied working residual, contribution, stack or finished row, retaining upstream masks. | The reduction policy starts at 1,024 samples. Widths below it have unavailable canonical edge noise. |
+| `ssddr_reduction_edges_20_400_min_1024_v1` | Python `[20:400]` and `[-400:-20]` on the supplied reduction row, retaining upstream masks. The selected workflow stage determines whether these regions use historical RMS or pooled noise. | The reduction policy starts at 1,024 samples. Widths below it have unavailable canonical edge noise. |
 | `rt4svpp_native_noise_windows_v1` | Desktop one-based inclusive `100–400` and `1648–1948` or existing mirrored scaled defaults. Desktop allows explicit disjoint windows and uses the shortest loaded width. Online uses native width for diagnostics and selected export routes use dataset common width. Online decodes with SALSA, including its 25-edge mask. | Two singleton windows have no residual variance. Desktop's missing-sample admission rule for selected windows continues to apply. |
+
+## Reduction stage selects the default
+
+| Stage | SALSA API | Default |
+| --- | --- | --- |
+| Individual scan | `reduction.scan_residual_rms`, `scan_edge_rms`, `scan_peak_snr` | Historical. The preview RMS covers the unfolded residual. Contribution RMS covers the full folded frequency-switch or unfolded on-off contribution. Contribution SNR uses that contribution's established edge RMS. |
+| Running stack during scan review | `reduction.stack_peak_snr`, `StackedSpectrum.rms` and `.snr` | Historical edge RMS and peak SNR on the accepted stack mean. SSDDR's scan review has a fixed stage policy. |
+| Final polarization | `reduction.final_spectrum_noise`, `final_spectrum_snr`, `FinalReduction.noise_std` and `ProductPolarization.noise_std` | Pooled. Final reduction reports its unscaled row. The product reports the row after applying its existing calibration. Both expose the pooled value as `.rms` for field-name compatibility and preserve explicit `.legacy_rms` and `.legacy_snr`. |
+| Reduced FITS analysis | `NativeSpectrum.from_fits`, `SpectralDataset.from_fits`, RT4SV++ Desktop and Online | Pooled under each reader's existing noise-region policy. The original SALSA FITS reader adapters retain their historical compatibility defaults. |
+
+Callers choose the stage explicitly. Width is used only to apply the established
+edge-region availability rule. The general-purpose pooled kernel and the
+explicit pooled scan/stack comparison properties remain available.
+With two complete 380-sample reduction windows, final noise uses 758 residual
+degrees of freedom. Final noise is zero for constant regional samples. On a nonempty row, SNR
+requires positive noise. The canonical final estimator reports NaN below the
+established 1,024-channel minimum. FITS serialization carries the same samples
+and metadata as before.
+
+## Fixed RMS operations in reduction
+
+RMS used during polynomial baseline processing or as a scale factor belongs
+to the reduction algorithm. Preserve the caller's exact sample selection
+and masks, including any central window. `fit_rms` squares the supplied
+values and accumulates sequentially from `0.0` using the existing NumPy
+precision, then evaluates `sqrt((1.0 / N) * sum)`. The scan preview supplies
+the whole unfolded fit residual. Preserve the zero, empty and nonfinite
+behavior, as well as the timing of the call relative to fitting, folding and
+scaling. This operation is independent of the final-spectrum uncertainty
+estimator.
 
 ## Historical contracts
 
@@ -58,8 +88,11 @@ noise caused solely by short or overlapping windows.
 - `ssddr_edge_about_zero_n_v1` uses about-zero squares in the two reduction
   windows, denominator 760 and the historical `−1` sentinel below width
   1,024. The existing `reduction.edge_rms` and default `reduction.peak_snr`
-  expose this contract. The production preview selects `POOLED_NOISE`
-  explicitly for new stack SNR diagnostics.
+  expose this contract. Scan and running-stack peak SNR divide the full-row
+  maximum by positive historical edge RMS and return zero for empty input.
+  A nonempty row with nonpositive or NaN noise has NaN SNR. Squaring, ordered
+  accumulation and maximum keep the historical NumPy dtype and nonfinite
+  behavior. The estimator does not exclude additional masked or zero samples.
 - `ssddr_residual_about_zero_n_v1` is the ordered full-residual
   `sqrt(sum(x²)/N)`, generally evaluated before folding. `fit_rms` still
   measures fit residual amplitude about zero. The same historical quantity
@@ -70,7 +103,7 @@ Scientific exports record canonical observation provenance in the existing
 metadata fields and comments. Curve-backed time-series exports carry original
 noise provenance alongside the existing uncertainty and selection metadata.
 Historical records and formats without noise metadata keep their existing
-interpretation. The preview selector and these estimates do not affect FITS
+interpretation. These estimates do not affect FITS
 sample serialization, automated reduction decisions or ONNX preprocessing.
 
 Use the versioned [TSV references](../tests/reference/noise/pooled_within_region_std_v1.tsv)
@@ -79,3 +112,9 @@ uses 100-digit decimal arithmetic on the exact represented inputs and the
 pairwise squared-distance identity for the centered sum of squares. Reader-level
 comparisons also need to account for native dtypes, FITS reconstruction and
 sample masks.
+
+The [pre-E.4.1 scan and stack SNR fixture](../tests/reference/ssddr/scan-snr-pre-e4.json)
+captures hexadecimal Float64 outputs from SALSA revision
+`f68ea4c5e3d05420b35ca39b388b2f452aa71cfb` on SHA-256-identified frozen SSDDR
+contributions and stacks. Existing full-residual RMS and FITS reference files
+are preserved.
