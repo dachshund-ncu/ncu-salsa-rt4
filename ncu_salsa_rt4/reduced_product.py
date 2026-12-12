@@ -8,7 +8,7 @@ from typing import ClassVar
 
 import numpy as np
 
-from .calibration import CalibratedSpectrum, CircularPolarization
+from .calibration import CalibratedSpectrum, CircularPolarization, ImportedCalibration
 from .observation import _ArrayStorage
 from .reduction import (
     _C_KMS,
@@ -35,7 +35,7 @@ def _sexagesimal(parts: Sexagesimal, suffixes: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class ProductObservation:
-    """Observation-average MJD and separately identified first-raw-scan metadata."""
+    """Observation-average MJD and metadata for the historical first-scan cards."""
 
     source: str
     observation_mjd: float
@@ -90,6 +90,8 @@ class ProductPolarization:
     def __init__(self, spectrum: CalibratedSpectrum, grid: ReductionGrid, *,
                  bbc_slot: int, systemic_kms: float, hardware_id: int | None = None,
                  first_tsys_mk: float | None = None):
+        if not isinstance(spectrum, CalibratedSpectrum):
+            raise TypeError("A ProductPolarization requires a CalibratedSpectrum.")
         slot = index(bbc_slot)
         if not 1 <= slot <= 4:
             raise ValueError("A BBC slot is a one-based index from 1 to 4.")
@@ -137,6 +139,8 @@ class ReducedProduct:
 
     def __init__(self, observation: ProductObservation, lhc: ProductPolarization,
                  rhc: ProductPolarization, *, allow_grid_mismatch: bool = False):
+        if not isinstance(lhc, ProductPolarization) or not isinstance(rhc, ProductPolarization):
+            raise TypeError("A ReducedProduct requires validated ProductPolarization rows.")
         left = lhc.spectrum.samples
         right = rhc.spectrum.samples
         if left.shape != right.shape:
@@ -166,3 +170,86 @@ class ReducedProduct:
     @property
     def stokes(self) -> Stokes:
         return Stokes(self._i.values, self._v.values)
+
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class SuppliedPolarization:
+    """External working samples with frequencies in FITS order and velocities in working order."""
+
+    bbc_slot: int
+    systemic_kms: float
+    hardware_id: int | None
+    first_tsys_mk: float | None
+    rest_mhz: float
+    amplitude_unit: str | None
+    calibration: ImportedCalibration | None
+    _samples: _ArrayStorage = field(repr=False)
+    _frequencies: _ArrayStorage = field(repr=False)
+    _velocities: _ArrayStorage = field(repr=False)
+
+    def __init__(self, samples: np.ndarray, frequency_mhz: np.ndarray, velocity_kms: np.ndarray, *,
+                 rest_mhz: float, bbc_slot: int, systemic_kms: float, amplitude_unit: str | None,
+                 hardware_id: int | None = None, first_tsys_mk: float | None = None,
+                 calibration: ImportedCalibration | None = None):
+        slot = index(bbc_slot)
+        if not 1 <= slot <= 4:
+            raise ValueError("A BBC slot is a one-based index from 1 to 4.")
+        if not np.isfinite(rest_mhz) or rest_mhz <= 0 or rest_mhz > np.finfo(float).max / 1e6:
+            raise ValueError("Rest frequency must be finite, positive and representable in Hz.")
+        if not np.isfinite(systemic_kms):
+            raise ValueError("Supplied systemic velocity must be finite.")
+        if amplitude_unit is not None and not isinstance(amplitude_unit, str):
+            raise TypeError("A supplied amplitude unit must be text or None.")
+        if calibration is not None and not isinstance(calibration, ImportedCalibration):
+            raise TypeError("Supplied calibration requires an ImportedCalibration declaration.")
+        arrays = (samples, frequency_mhz, velocity_kms)
+        if any(np.ma.is_masked(array) for array in arrays):
+            raise ValueError("Supply samples and axes with any masks already applied.")
+        storage = tuple(_ArrayStorage.capture(array) for array in arrays)
+        size = storage[0].size
+        if not size or any(array.size != size or not np.isfinite(array.values).all() for array in storage):
+            raise ValueError("Supplied samples and axes must have the same nonzero length and finite values.")
+        object.__setattr__(self, "bbc_slot", slot)
+        object.__setattr__(self, "systemic_kms", float(systemic_kms))
+        object.__setattr__(self, "hardware_id", None if hardware_id is None else index(hardware_id))
+        object.__setattr__(self, "first_tsys_mk", None if first_tsys_mk is None else float(first_tsys_mk))
+        object.__setattr__(self, "rest_mhz", float(rest_mhz))
+        object.__setattr__(self, "amplitude_unit", amplitude_unit)
+        object.__setattr__(self, "calibration", calibration)
+        for name, array in zip(("_samples", "_frequencies", "_velocities"), storage, strict=True):
+            object.__setattr__(self, name, array)
+
+    @property
+    def samples(self) -> np.ndarray:
+        return self._samples.values
+
+    @property
+    def frequency_mhz(self) -> np.ndarray:
+        return self._frequencies.values
+
+    @property
+    def velocity_kms(self) -> np.ndarray:
+        return self._velocities.values
+
+
+@dataclass(frozen=True, slots=True, eq=False, init=False)
+class SuppliedSpectralProduct:
+    """Two externally supplied circular rows and explicit observation metadata."""
+
+    observation: ProductObservation
+    lhc: SuppliedPolarization
+    rhc: SuppliedPolarization
+    grid_differences: tuple[float, float] | None
+
+    def __init__(self, observation: ProductObservation, lhc: SuppliedPolarization,
+                 rhc: SuppliedPolarization):
+        if not isinstance(observation, ProductObservation):
+            raise TypeError("A supplied product requires explicit ProductObservation metadata.")
+        if not isinstance(lhc, SuppliedPolarization) or not isinstance(rhc, SuppliedPolarization):
+            raise TypeError("A supplied product requires two SuppliedPolarization rows.")
+        if lhc._samples.size != rhc._samples.size:
+            raise ValueError("Circular polarizations must have the same channel count.")
+        object.__setattr__(self, "observation", observation)
+        object.__setattr__(self, "lhc", lhc)
+        object.__setattr__(self, "rhc", rhc)
+        object.__setattr__(self, "grid_differences", grid_differences(lhc, rhc))

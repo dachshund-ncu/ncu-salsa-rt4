@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from hashlib import sha256
+from operator import index
 from pathlib import Path
 from typing import Literal
 
@@ -164,6 +165,70 @@ class TableProvenance:
         return self.band.lhc if self.polarization == "LHC" else self.band.rhc
 
 
+def _positive_factor(value: float | None) -> float:
+    if not isinstance(value, (float, int, np.floating, np.integer)):
+        raise InvalidCalibrationError("Calibration coefficients must be finite and positive.")
+    try:
+        factor = float(value)
+    except OverflowError as exc:
+        raise InvalidCalibrationError("Calibration coefficients must be finite and positive.") from exc
+    if not np.isfinite(factor) or factor <= 0:
+        raise InvalidCalibrationError("Calibration coefficients must be finite and positive.")
+    return factor
+
+
+@dataclass(frozen=True, slots=True)
+class ImportedCalibration:
+    """An external declaration about supplied samples and its original binding."""
+
+    factor: float | None
+    method: str | None
+    table_identity: str | None = None
+    table_checksum: str | None = None
+    generation: str | None = None
+    observation_mjd: float | None = None
+    epochs: tuple[float | None, float | None] | None = None
+    coverage_mjd: tuple[float | None, float | None] | None = None
+    polarization: CircularPolarization | None = None
+    bbc_slot: int | None = None
+    hardware_id: int | None = None
+    rest_mhz: float | None = None
+
+    def __post_init__(self):
+        if self.factor is not None:
+            if self.method == "NONE":
+                raise InvalidCalibrationError("An applied factor cannot use method NONE.")
+            object.__setattr__(self, "factor", _positive_factor(self.factor))
+        if self.polarization is not None and self.polarization not in _POLARIZATIONS:
+            raise InvalidCalibrationError("Imported polarization must be LHC, RHC or None.")
+        if self.bbc_slot is not None:
+            slot = index(self.bbc_slot)
+            if not 1 <= slot <= 4:
+                raise InvalidCalibrationError("An imported BBC slot is a one-based index from 1 to 4.")
+            object.__setattr__(self, "bbc_slot", slot)
+        if self.hardware_id is not None:
+            object.__setattr__(self, "hardware_id", index(self.hardware_id))
+        for field_name in ("method", "table_identity", "table_checksum", "generation"):
+            value = getattr(self, field_name)
+            if value is not None and (not isinstance(value, str) or
+                                      (value and not value.isprintable()) or
+                                      (field_name != "table_identity" and not value.isascii())):
+                raise InvalidCalibrationError(f"Invalid text for imported {field_name}.")
+        for field_name in ("observation_mjd", "rest_mhz"):
+            value = getattr(self, field_name)
+            if value is not None:
+                if not np.isfinite(value) or (field_name == "rest_mhz" and value <= 0):
+                    raise InvalidCalibrationError(f"Invalid imported {field_name}.")
+                object.__setattr__(self, field_name, float(value))
+        for field_name in ("epochs", "coverage_mjd"):
+            pair = getattr(self, field_name)
+            if pair is not None:
+                values = tuple(pair)
+                if len(values) != 2 or any(value is not None and not np.isfinite(value) for value in values):
+                    raise InvalidCalibrationError(f"Imported {field_name} requires two finite or unknown epochs.")
+                object.__setattr__(self, field_name, tuple(None if v is None else float(v) for v in values))
+
+
 @dataclass(frozen=True, slots=True)
 class Calibration:
     """The effective decision for a single circular polarization."""
@@ -181,15 +246,7 @@ class Calibration:
             if not isinstance(self.reason, str) or not self.reason.strip():
                 raise InvalidCalibrationError("An uncalibrated result needs an explicit reason.")
         else:
-            if not isinstance(self.factor, (float, int, np.floating, np.integer)):
-                raise InvalidCalibrationError("Calibration coefficients must be finite and positive.")
-            try:
-                factor = float(self.factor)
-            except OverflowError as exc:
-                raise InvalidCalibrationError("Calibration coefficients must be finite and positive.") from exc
-            if not np.isfinite(factor) or factor <= 0:
-                raise InvalidCalibrationError("Calibration coefficients must be finite and positive.")
-            object.__setattr__(self, "factor", factor)
+            object.__setattr__(self, "factor", _positive_factor(self.factor))
             if self.reason is not None:
                 raise InvalidCalibrationError("An applied calibration cannot carry an uncalibrated reason.")
             if self.method == "MANUAL":
@@ -210,6 +267,16 @@ def no_calibration(*, reason: str = "disabled") -> Calibration:
 def manual_calibration(factor: float, *, source: str | None = None) -> Calibration:
     """Use a supplied positive Jy/K factor with optional caller provenance."""
     return Calibration("MANUAL", factor, manual_source=source)
+
+
+def unscale_supplied_calibrated_row(samples: np.ndarray, factor: float) -> np.ndarray:
+    """Divide a supplied working row in Float64 and return caller-owned samples."""
+    factor = _positive_factor(factor)
+    working = np.array(samples, dtype=float, copy=True)
+    if working.ndim != 1:
+        raise ValueError("Inverse calibration requires a one-dimensional supplied row.")
+    working /= factor
+    return working
 
 
 def table_calibration(
@@ -284,6 +351,10 @@ class CalibratedSpectrum:
     unscaled: UnscaledSpectrum
     calibration: Calibration
     _samples: _ArrayStorage = field(repr=False)
+
+    def __post_init__(self):
+        if not isinstance(self.calibration, Calibration):
+            raise TypeError("Supply an explicit Calibration decision.")
 
     @property
     def samples(self) -> np.ndarray:

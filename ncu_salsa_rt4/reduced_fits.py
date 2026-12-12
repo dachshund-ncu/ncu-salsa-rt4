@@ -1,15 +1,24 @@
 """Scientific serialization using the historical SSDDR FITS product schema."""
 
+from enum import Enum
 from os import O_EXCL, PathLike, open as open_fd
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
 
-from .reduced_product import ReducedProduct
+from .calibration import Calibration, ImportedCalibration
+from .reduced_product import ProductPolarization, ReducedProduct, SuppliedSpectralProduct
 from .scientific_contracts import SALSA_FITS
 
 _TRANSITIONS = {6030.747: "exOH 6031", 6035.092: "exOH 6035", 6668.518: "CH3OH 6668", 22235.080: "H2O 22235"}
+
+
+class FitsSerializationProfile(Enum):
+    """Admission rules for the shared scientific FITS schema."""
+
+    STRICT = "strict"
+    SSDDR_SUPPLIED = "ssddr_supplied"
 
 
 def _primary_hdu(producer_release: str | None) -> fits.PrimaryHDU:
@@ -22,9 +31,41 @@ def _primary_hdu(producer_release: str | None) -> fits.PrimaryHDU:
     return fits.PrimaryHDU(header=header)
 
 
-def _spectral_header(header: fits.Header, product: ReducedProduct) -> None:
+def _calibration_header(header: fits.Header, number: int, pol: str,
+                        calibration: Calibration | ImportedCalibration | None) -> None:
+    factor = calibration.factor if calibration is not None else None
+    method = calibration.method if calibration is not None else None
+    header[f"CALCOEF{number}"] = (factor, f"{pol} calibration factor [Jy/K]")
+    header[f"CALMETH{number}"] = (method, f"{pol} calibration method")
+    if isinstance(calibration, Calibration):
+        source = calibration.table
+        if source is None:
+            return
+        identity = source.curve.identity
+        checksum = source.curve.checksum
+        generation = source.band.generation
+        observation_mjd = source.observation_mjd
+        epochs = source.epochs
+    elif isinstance(calibration, ImportedCalibration) and calibration.epochs is not None and method != "NONE":
+        identity = calibration.table_identity or "UNKNOWN"
+        checksum = calibration.table_checksum or "UNKNOWN"
+        generation = calibration.generation
+        observation_mjd = calibration.observation_mjd
+        epochs = calibration.epochs
+    else:
+        return
+    header[f"CALTAB{number}"] = identity.encode("ascii", "backslashreplace").decode("ascii")
+    header[f"CALSHA{number}"] = checksum
+    header[f"CALGEN{number}"] = generation or "UNKNOWN"
+    header[f"CALOBS{number}"] = (observation_mjd, "Observation epoch used [MJD]")
+    header[f"CALMJD{number}A"] = (epochs[0], "Lower calibration epoch [MJD]")
+    header[f"CALMJD{number}B"] = (epochs[1], "Upper calibration epoch [MJD]")
+
+
+def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpectralProduct) -> None:
     obs = product.observation
-    lhc_grid = product.lhc.grid
+    lhc = product.lhc
+    lhc_grid = lhc.grid if isinstance(lhc, ProductPolarization) else lhc
     rest = lhc_grid.rest_mhz
     frequencies = lhc_grid.frequency_mhz
     velocities = lhc_grid.velocity_kms
@@ -52,7 +93,7 @@ def _spectral_header(header: fits.Header, product: ReducedProduct) -> None:
     header["FRQ_RANG"] = (frequencies[-1] - frequencies[0], "Bandwidth [MHz]")
     header["VEL_BEG"] = (velocities[-1], "Radio LSR velocity of first FITS row [km/s]")
     header["VEL_END"] = (velocities[0], "Radio LSR velocity of last FITS row [km/s]")
-    header["VSYS"] = (product.lhc.systemic_kms, "System velocity in km/s.")
+    header["VSYS"] = (lhc.systemic_kms, "System velocity in km/s.")
     for key, value, comment in (
         ("DOPP_VSU", obs.lsr_kms, "First raw scan solar LSR term [km/s]"),
         ("DOPP_VOB", obs.barycentric_kms, "First raw scan barycentric correction [km/s]"),
@@ -67,46 +108,51 @@ def _spectral_header(header: fits.Header, product: ReducedProduct) -> None:
     header["SCAN_TYP"] = "FINAL   "
 
     for number, (pol, row) in enumerate((("LHC", product.lhc), ("RHC", product.rhc)), 1):
-        grid = row.grid
+        validated = isinstance(row, ProductPolarization)
+        grid = row.grid if validated else row
         frequency = grid.frequency_mhz
         velocity = grid.velocity_kms
-        calibration = row.spectrum.calibration
         header[f"BBC{number}"] = (row.bbc_slot, f"{pol} BBC slot (one-based)")
         header[f"BBCID{number}"] = (row.hardware_id, f"{pol} hardware BBC ID from first raw scan")
         if row.first_tsys_mk is not None and np.isfinite(row.first_tsys_mk):
             header[f"TSYS{number}"] = (row.first_tsys_mk / 1000.0, f"{pol} reader Tsys, first raw scan [K]")
         header[f"FREQ{number}"] = (grid.rest_mhz * 1e6, f"{pol} rest frequency [Hz]")
-        header[f"FRQ_MIN{number}"] = (float(frequency[0]), f"{pol} minimum frequency [MHz]")
-        header[f"FRQ_MAX{number}"] = (float(frequency[-1]), f"{pol} maximum frequency [MHz]")
-        header[f"VEL_MIN{number}"] = (float(velocity[0]), f"{pol} minimum radio LSR velocity [km/s]")
-        header[f"VEL_MAX{number}"] = (float(velocity[-1]), f"{pol} maximum radio LSR velocity [km/s]")
-        header[f"CALCOEF{number}"] = (calibration.factor, f"{pol} calibration factor [Jy/K]")
-        header[f"CALMETH{number}"] = (calibration.method, f"{pol} calibration method")
-        source = calibration.table
-        if source is not None:
-            identity = source.curve.identity.encode("ascii", "backslashreplace").decode("ascii")
-            header[f"CALTAB{number}"] = identity
-            header[f"CALSHA{number}"] = source.curve.checksum
-            header[f"CALGEN{number}"] = source.band.generation or "UNKNOWN"
-            header[f"CALOBS{number}"] = (source.observation_mjd, "Observation epoch used [MJD]")
-            header[f"CALMJD{number}A"] = (source.epochs[0], "Lower calibration epoch [MJD]")
-            header[f"CALMJD{number}B"] = (source.epochs[1], "Upper calibration epoch [MJD]")
+        header[f"FRQ_MIN{number}"] = (float(frequency[0] if validated else frequency.min()),
+                                     f"{pol} minimum frequency [MHz]")
+        header[f"FRQ_MAX{number}"] = (float(frequency[-1] if validated else frequency.max()),
+                                     f"{pol} maximum frequency [MHz]")
+        header[f"VEL_MIN{number}"] = (float(velocity[0] if validated else velocity.min()),
+                                     f"{pol} minimum radio LSR velocity [km/s]")
+        header[f"VEL_MAX{number}"] = (float(velocity[-1] if validated else velocity.max()),
+                                     f"{pol} maximum radio LSR velocity [km/s]")
+        _calibration_header(header, number, pol, row.spectrum.calibration if validated else row.calibration)
 
 
-def build_reduced_fits(product: ReducedProduct, *, producer_release: str | None) -> fits.HDUList:
-    """Build caller-owned HDUs, with the explicit SSDDR compatibility producer version."""
+def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, producer_release: str | None,
+                       profile: FitsSerializationProfile = FitsSerializationProfile.STRICT) -> fits.HDUList:
+    """Build caller-owned HDUs. Supplied products require the SSDDR_SUPPLIED profile."""
     if producer_release is not None and not isinstance(producer_release, str):
         raise ValueError("Producer release must be text or None.")
+    if profile is FitsSerializationProfile.STRICT:
+        if not isinstance(product, ReducedProduct):
+            raise TypeError("The strict FITS profile requires a ReducedProduct.")
+        rows = (product.lhc.spectrum, product.rhc.spectrum)
+    elif profile is FitsSerializationProfile.SSDDR_SUPPLIED:
+        if not isinstance(product, SuppliedSpectralProduct):
+            raise TypeError("The SSDDR_SUPPLIED FITS profile requires a SuppliedSpectralProduct.")
+        rows = (product.lhc, product.rhc)
+    else:
+        raise ValueError("Select a FitsSerializationProfile.")
     columns = []
-    for number, row in enumerate((product.lhc, product.rhc), 1):
-        working = row.spectrum.samples
-        if working.size <= 2 * SALSA_FITS.edge_zero_channels:
+    for number, row in enumerate(rows, 1):
+        working = row.samples
+        if profile is FitsSerializationProfile.STRICT and working.size <= 2 * SALSA_FITS.edge_zero_channels:
             raise ValueError("The FITS reader needs at least one channel inside the zeroed edges.")
         with np.errstate(over="ignore"):
             samples = working[::-1].astype(np.float32)
         if not np.isfinite(samples).all():
             raise ValueError(f"Polarization {number} exceeds the finite FITS column range.")
-        unit = row.spectrum.amplitude_unit
+        unit = row.amplitude_unit
         if not isinstance(unit, str) or not unit.isascii() or not unit.isprintable():
             unit = None  # The numerical product remains valid when a label cannot be encoded.
         columns.append(fits.Column(name=f"Pol {number}", format="E", unit=unit, array=samples))
@@ -120,11 +166,12 @@ def _open_exclusive(path, flags):
     return open_fd(path, flags | O_EXCL, 0o666)
 
 
-def write_reduced_fits(product: ReducedProduct, destination: str | PathLike, *,
-                       producer_release: str | None) -> None:
+def write_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, destination: str | PathLike, *,
+                       producer_release: str | None,
+                       profile: FitsSerializationProfile = FitsSerializationProfile.STRICT) -> None:
     """Write to a new explicit path, removing a partial file if serialization fails."""
     path = Path(destination)
-    with build_reduced_fits(product, producer_release=producer_release) as hdus:
+    with build_reduced_fits(product, producer_release=producer_release, profile=profile) as hdus:
         stream = open(path, "wb", opener=_open_exclusive)
         try:
             with stream:

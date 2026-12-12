@@ -1,0 +1,36 @@
+{
+  "sources": {
+    "dataClass.py": "74d983bddebec5c7f674138ff68c2fdd0f56c9ffe7832458b50b16c421f65f5a",
+    "exports.py": "c4362a18641d924a12b7e5dc15dc1811be77f738c0e662847a0211019b77ecad"
+  },
+  "producer_release": "1.31",
+  "fits_sha256": {
+    "one": "893218e82adcb707461b0f7f1e29c268a2217cb673ded5b63db268df5ddc1394",
+    "two": "7a82c3a0c7df5767da5685d87b819032a4c8ba139a63bef0d4ccd50b823df20c",
+    "short": "e50877ba50a2b8da752e0e1e89f9146b89a015eedd3774b7cf6eba04a5c5f217",
+    "edge-limit": "b75200bad0f9d32b03e5a93ae998a12c100655837d2e585c2ca7d99af1b303f4",
+    "above-edge-limit": "41b3fd8be38942c74603a3711b3da2eb19f90860184001245daffde20c152508",
+    "non-increasing": "2c4adb2bc136ee627722a257a960d8241dcda9a1634247d0bb2f64449cebd2de",
+    "axis-input-dtype": "c44f5a8b776091207a1dee5576fea13bf7d04e25cee1e83e489768c6f00e31f0",
+    "flattened-and-replaced": "d6df232aee26e62c2eb2bffbd9c4664a5fd8097413edea4b11e693ae42a6fb56",
+    "unknown-table-fields": "6dc169653cd02404584fba0ce18816fa4eba140a0f3508dc0276f63242fb5590",
+    "manual-unity": "4f9c4c8d41e68863ad75cd0aebf85213d9b0f51672e5ed5938cb8e7d19674e7a"
+  },
+  "inverse_float64_le_hex": {
+    "unity": "0000000000000080000000000000c03f000000000000f8bf",
+    "float64-rounding": "555555555555d53f575555555555d53f0000000000000080",
+    "float32-input": "d8899d183bb1b33fd8899d183bb1c33fecc44eac133be13f",
+    "integer-input": "922449922449d23fdbb66ddbb66ddbbfb76ddbb66ddbf63f",
+    "empty": "",
+    "nonfinite-assignment": "000000000000f87f000000000000f07f000000000000f0ff",
+    "overflow": "000000000000f07f"
+  },
+  "invalid_factors": {
+    "None": "Calibration coefficients must be finite and positive.",
+    "nan": "Calibration coefficients must be finite and positive.",
+    "inf": "Calibration coefficients must be finite and positive.",
+    "-1.0": "Calibration coefficients must be finite and positive.",
+    "0.0": "Calibration coefficients must be finite and positive."
+  },
+  "identical_assignment_float64_le_hex": "9b9999999999b93f9b9999999999c93f656666666666e63f"
+}

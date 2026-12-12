@@ -9,7 +9,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from operator import index
-from typing import ClassVar
+from typing import ClassVar, Protocol
 
 import numpy as np
 
@@ -74,6 +74,17 @@ class ReductionGrid:
     rest_mhz: float
     frequency_mhz: np.ndarray
     velocity_kms: np.ndarray
+
+
+class _SpectralCoordinates(Protocol):
+    @property
+    def rest_mhz(self) -> float: ...
+
+    @property
+    def frequency_mhz(self) -> np.ndarray: ...
+
+    @property
+    def velocity_kms(self) -> np.ndarray: ...
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -159,8 +170,8 @@ def reduction_grid(
     return ReductionGrid(rest_mhz, _readonly(frequency), _readonly(velocity))
 
 
-def grid_differences(lhc: ReductionGrid, rhc: ReductionGrid) -> tuple[float, float] | None:
-    """Report maximum velocity and frequency differences for unequal SSDDR grids."""
+def grid_differences(lhc: _SpectralCoordinates, rhc: _SpectralCoordinates) -> tuple[float, float] | None:
+    """Compare SSDDR coordinates by index without interpreting their physical geometry."""
     if lhc.velocity_kms.shape != rhc.velocity_kms.shape:
         raise ValueError("Polarization grids must have equal channel counts.")
     velocity = float(np.max(np.abs(lhc.velocity_kms - rhc.velocity_kms)))
