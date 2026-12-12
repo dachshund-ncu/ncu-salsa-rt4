@@ -12,6 +12,8 @@ from uuid import uuid4
 
 import numpy as np
 
+from .noise import POOLED_NOISE
+
 from .scientific_contracts import (
     FitsUpstreamProvenance, NativeGridGeometry, SALSA_FITS, ScientificProfile,
     UNKNOWN_FITS_UPSTREAM,
@@ -301,14 +303,16 @@ class PolarizationRms:
     v: float
     lhc: float
     rhc: float
+    estimator: str | None = None
+    region_policy: str | None = None
 
 
 @dataclass(frozen=True, slots=True, eq=False, weakref_slot=True)
 class NativeSpectrum:
     """Immutable reduced spectrum with its own identity and native grid.
 
-    Values preserve the decoded dtype (including byte order), exact legacy
-    Stokes/RMS arithmetic and zeroed edges. Derived rows are stored, not
+    Values preserve the decoded dtype (including byte order), established
+    Stokes arithmetic, named noise provenance and zeroed edges. Derived rows are stored, not
     recalculated on access. All views borrow immutable storage.
     """
 
@@ -328,10 +332,11 @@ class NativeSpectrum:
             raise ValueError("Observation MJD must be finite")
 
     @classmethod
-    def from_fits(cls, source) -> NativeSpectrum:
+    def from_fits(cls, source, *, noise_estimator=POOLED_NOISE) -> NativeSpectrum:
         from .fits_spectrum import FitsSpectrum
         from os import PathLike, fspath
-        return FitsSpectrum(fspath(source) if isinstance(source, PathLike) else source).to_record()
+        return FitsSpectrum(fspath(source) if isinstance(source, PathLike) else source,
+                            noise_estimator=noise_estimator).to_record()
 
     @property
     def velocity(self) -> np.ndarray:

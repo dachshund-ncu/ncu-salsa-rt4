@@ -6,6 +6,7 @@ from math import isfinite
 from dataclasses import asdict
 from enum import StrEnum
 
+from .noise import POOLED_NOISE
 from ._export_records import csv_row, scalar_projection
 from .observation import ObservationIdentity, UnitDeclaration
 from .spectral_analysis import ChannelInterval, NearestVelocity, FullNative, CurveKind, SelectedChannels
@@ -94,6 +95,9 @@ def _source_provenance(info):
         meta = asdict(info)
     if info.channel_rms is None:
         meta.pop("channel_rms")
+    if info.noise_estimator != POOLED_NOISE:
+        meta.pop("noise_estimator", None)
+        meta.pop("noise_region_policy", None)
     return meta
 
 

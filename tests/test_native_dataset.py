@@ -59,7 +59,12 @@ def test_native_exact_storage_and_adapter_preserve_precision(tmp_path, kind):
     p = fixture(tmp_path / "native.fits", dtype="E" if kind == "scaled" else kind,
                 scale=0.125 if kind == "scaled" else None)
     old = FitsSpectrum(str(p))
-    record = NativeSpectrum.from_fits(p)
+    from ncu_salsa_rt4.noise import LEGACY_SALSA_FITS_RMS, POOLED_NOISE, fits_noise
+    record = NativeSpectrum.from_fits(p, noise_estimator=LEGACY_SALSA_FITS_RMS)
+    canonical = NativeSpectrum.from_fits(p)
+    assert canonical.rms.estimator == POOLED_NOISE
+    assert canonical.rms.i == fits_noise(record.stokes_i)
+    assert canonical.stokes_i.tobytes() == record.stokes_i.tobytes()
     assert_legacy_rows(old, record)
     assert record.metadata.coordinate_policy == "legacy_salsa"
     assert record.metadata.taper_provenance == "unknown"

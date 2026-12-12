@@ -18,6 +18,13 @@ permits diagnostics but no unit-based rejection, exclusion, inference
 or conversion, and does not authorize changing arithmetic.
 
 
+The RT4 E.4.1 maintainer decision explicitly authorizes migration of random
+noise to [pooled within-region standard deviation](docs/noise-estimation.md).
+That documented exception covers noise and its downstream uncertainties.
+Historical reader/reduction estimators, fixed selection policies, ONNX
+features and automatic reduction decisions remain reproducible.
+
+
 ## Phase 1 audit baseline
 
 The Phase 1 audit covered SALSA `0.1.4` at commit `401ff26360ce2358d5ebc1b7147a6e92bcafdb09`. Findings below describe that revision. The sibling SSDDR checkout used for compatibility review was at `c44cf546474b50a7046ab2fc8a2011c7e494dffd` and pinned that SALSA revision. Treat observed behavior as a regression reference. Scientific validity requires independent evidence.

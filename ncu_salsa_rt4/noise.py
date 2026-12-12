@@ -1,0 +1,200 @@
+"""Named RT4 noise estimators and explicit native channel selections."""
+
+from dataclasses import dataclass
+from math import hypot, isfinite, sqrt
+from operator import index
+
+import numpy as np
+
+POOLED_NOISE = "pooled_within_region_std_v1"
+LEGACY_SALSA_FITS_RMS = "salsa_fits_about_zero_nominal_n_minus_1_v1"
+LEGACY_DESKTOP_RMS = "desktop_about_zero_n_minus_1_v1"
+LEGACY_REDUCTION_EDGE_RMS = "ssddr_edge_about_zero_n_v1"
+RESIDUAL_RMS = "ssddr_residual_about_zero_n_v1"
+
+SALSA_FITS_POLICY = "salsa_fits_edges_25_300_v1"
+SSDDR_EDGE_POLICY = "ssddr_reduction_edges_20_400_min_1024_v1"
+DESKTOP_WINDOW_POLICY = "rt4svpp_native_noise_windows_v1"
+
+_UNAVAILABLE = float("nan")
+_TINY = np.finfo(np.float64).tiny
+
+
+@dataclass(frozen=True, slots=True)
+class RegionalMoments:
+    count: int
+    mean: float
+    centered_sum_squares: float
+
+    @property
+    def variance(self) -> float:
+        return self.centered_sum_squares / (self.count - 1) if self.count > 1 else _UNAVAILABLE
+
+
+@dataclass(frozen=True, slots=True)
+class NoiseEstimate:
+    noise_std: float
+    count: int
+    degrees_of_freedom: int
+    regions: tuple[RegionalMoments, ...]
+    estimator: str = POOLED_NOISE
+
+
+def _normalized_regions(regions, count):
+    try:
+        # Keep caller order for deterministic accumulation and diagnostics.
+        regions = tuple((index(start), index(stop)) for start, stop in regions)
+    except (TypeError, ValueError):
+        return ()
+    if not regions or any(not 0 <= start < stop <= count for start, stop in regions):
+        return ()
+    ordered = sorted(regions)
+    if any(left[1] > right[0] for left, right in zip(ordered, ordered[1:])):
+        return ()
+    return regions
+
+
+def _center(window):
+    # Shift before taking the mean to retain fluctuations near a large baseline.
+    offsets = window - window[0]
+    offset_mean = offsets.mean(dtype=np.float64)
+    offsets -= offset_mean
+    return offsets, float(window[0] + offset_mean)
+
+
+def pooled_noise(samples, regions, *, diagnostics=False) -> float | NoiseEstimate:
+    """Estimate pooled noise in zero-based half-open regions on one native row.
+
+    An invalid selection, selected nonfinite value, or nonrepresentable new
+    standard deviation yields NaN. Zero is a valid result. Diagnostic mode
+    returns selected counts and per-region moments where they are defined.
+    """
+    samples = np.asarray(samples)
+    if samples.ndim != 1 or samples.dtype.kind not in "iuf":
+        raise TypeError("Noise estimation requires one row of real scalar samples.")
+    windows = _normalized_regions(regions, samples.size)
+    count = sum(stop - start for start, stop in windows)
+    degrees = count - len(windows)
+    if not windows:
+        return NoiseEstimate(_UNAVAILABLE, count, degrees, ()) if diagnostics else _UNAVAILABLE
+
+    squared = 0.
+    moments = [] if diagnostics else None
+    with np.errstate(over="ignore", invalid="ignore", under="ignore"):
+        for start, stop in windows:
+            window = np.asarray(samples[start:stop], dtype=np.float64)
+            centered, mean = _center(window)
+            ss = float(np.dot(centered, centered))
+            squared += ss
+            if diagnostics:
+                moments.append(RegionalMoments(stop - start, mean, ss))
+
+        if degrees <= 0:
+            value = _UNAVAILABLE
+        elif squared >= _TINY and isfinite(squared):
+            value = sqrt(squared) / sqrt(degrees)
+        else:
+            # Slow path for floating-point extremes. Scale each region by a
+            # binary exponent, then merge norms with hypot across regions.
+            # Normalize by sqrt(df) before rescaling to avoid overflowing SS.
+            value = 0.
+            divisor = sqrt(degrees)
+            for i, (start, stop) in enumerate(windows):
+                window = np.asarray(samples[start:stop], dtype=np.float64)
+                magnitude = float(np.max(np.abs(window)))
+                if not isfinite(magnitude):
+                    value = _UNAVAILABLE
+                    if diagnostics:
+                        moments[i] = RegionalMoments(stop - start, _UNAVAILABLE, _UNAVAILABLE)
+                    continue
+                _, exponent = np.frexp(magnitude)
+                centered, mean = _center(np.ldexp(window, -exponent))
+                norm = sqrt(float(np.dot(centered, centered)))
+                contribution = float(np.ldexp(norm / divisor, exponent))
+                if not np.isnan(value):
+                    value = hypot(value, contribution)
+                if diagnostics:
+                    moments[i] = RegionalMoments(stop - start, float(np.ldexp(mean, exponent)),
+                                                 float(np.ldexp(norm * norm, 2 * exponent)))
+    if not isfinite(value):
+        value = _UNAVAILABLE
+    return NoiseEstimate(value, count, degrees, tuple(moments)) if diagnostics else value
+
+
+def salsa_fits_regions(count):
+    """Existing Python [25:300] and [-300:-25] slices, resolved to indices."""
+    return ((25, min(count, 300)), (max(0, count - 300), count - 25))
+
+
+def ssddr_edge_regions(count):
+    """Reduction uses [20:400] and [-400:-20] from 1,024 channels onward."""
+    return ((20, 400), (count - 400, count - 20)) if count >= 1024 else ()
+
+
+def desktop_default_regions(count):
+    """Default or scaled Desktop windows as zero-based half-open indices."""
+    if count < 2:
+        return ()
+    if count >= 1948:
+        return ((99, 400), (1647, 1948))
+    first = max(1, count * 100 // 2048)
+    last = min(count // 2, max(first, count * 400 // 2048))
+    return ((first - 1, last), (count - last, count + 1 - first))
+
+
+def validate_fits_estimator(estimator):
+    if estimator not in (POOLED_NOISE, LEGACY_SALSA_FITS_RMS):
+        raise ValueError(f"Unknown SALSA FITS noise estimator: {estimator!r}")
+
+
+def fits_noise(samples, *, estimator=POOLED_NOISE):
+    """Estimate on the decoded, masked SALSA FITS sample row."""
+    if estimator == POOLED_NOISE:
+        return pooled_noise(samples, salsa_fits_regions(len(samples)))
+    validate_fits_estimator(estimator)
+    # Native-dtype square/reduction and nominal denominator are historical.
+    first, second = samples[25:300], samples[-300:-25]
+    total = 0.0
+    total += np.sum(first * first)
+    total += np.sum(second * second)
+    return np.sqrt(total / 549.0)
+
+
+def desktop_noise(samples, count=None, *, estimator=POOLED_NOISE):
+    """Desktop region policy applied to a caller's decoded sample row."""
+    count = len(samples) if count is None else count
+    regions = desktop_default_regions(count)
+    if estimator == POOLED_NOISE:
+        return pooled_noise(samples, regions) if count <= len(samples) else _UNAVAILABLE
+    if estimator != LEGACY_DESKTOP_RMS:
+        raise ValueError(f"Unknown Desktop noise estimator: {estimator!r}")
+    if not regions:
+        return _UNAVAILABLE
+    values = [float(value) for start, stop in regions for value in samples[start:stop]]
+    if not all(map(isfinite, values)):
+        return _UNAVAILABLE
+    denominator = len(values) - 1
+    total = sum(value * value for value in values)
+    if isfinite(total):
+        return sqrt(total / denominator)
+    divisor = sqrt(denominator)
+    return hypot(*(value / divisor for value in values))
+
+
+def reduction_noise(samples, *, estimator=POOLED_NOISE, diagnostics=False):
+    """Estimate reduction edge noise with the established SSDDR region policy."""
+    samples = np.asarray(samples)
+    regions = ssddr_edge_regions(len(samples))
+    if estimator == POOLED_NOISE:
+        return pooled_noise(samples, regions, diagnostics=diagnostics)
+    if estimator != LEGACY_REDUCTION_EDGE_RMS or diagnostics:
+        raise ValueError(f"Unsupported reduction noise contract: {estimator!r}")
+    if not regions:
+        return -1
+    squared_sum = 0.0
+    count = 0.0
+    for start, stop in regions:
+        window = samples[start:stop]
+        squared_sum += np.sum(window * window)
+        count += stop - start
+    return np.sqrt((1.0 / count) * squared_sum)

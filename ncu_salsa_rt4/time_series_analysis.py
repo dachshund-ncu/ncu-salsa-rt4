@@ -68,7 +68,9 @@ class TimeSeriesObservation:
     rhc_unit: UnitDeclaration | None = None
     coordinate_policy: str | None = None
     time_scale: str | None = None
-    channel_rms: float | None = None  # original channel RMS, separate from integration error
+    channel_rms: float | None = None  # original channel noise, separate from integration error
+    noise_estimator: str | None = None
+    noise_region_policy: str | None = None
 
     def __post_init__(self):
         object.__setattr__(self, "peak_channels", tuple(self.peak_channels))
@@ -149,7 +151,8 @@ class TimeSeries:
             observations.append(TimeSeriesObservation(
                 info.identity, info.ordinal, info.iso_time, m.source_name, row.selected,
                 row.peak_channels, row.peak_velocity, declarations, m.lhc_unit, m.rhc_unit,
-                m.coordinate_policy, m.time_scale, float(getattr(row.channel_rms, attribute))))
+                m.coordinate_policy, m.time_scale, float(getattr(row.channel_rms, attribute)),
+                info.noise_estimator, info.noise_region_policy))
         # ResolvedSelection is scalar metadata (may reference ObservationInfo,
         # which has metadata but no sample or velocity buffers).
         return cls(_storage(times), _storage(amplitudes), _storage(uncertainties),
