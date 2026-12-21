@@ -4,7 +4,9 @@
 
 ## REST policy and tuning checks in 0.3.0
 
-Load `ScanSet` with native REST by default or pass `rest_policy="legacy"` before preparation. The optional `rest_policy` arguments on `prepare_observation` and `ReductionPlan` assert the recorded mode. Changing modes requires a new load and fresh contributions. To bind a metadata snapshot pass `registry=...` to preparation. Use `prepared.tuning_diagnostics(slot, accepted)` before stacking. Each finished hand carries its `selection`, including differences from the first scan. The product retains scalar RAW provenance on `product.observation.raw_provenance`. [Examples and scientific implications](../spectral-transitions-st1-st2.md)
+`ScanSet(path, registry=snapshot)` binds the numerical registry before tuning. Its default `legacy_bounded` policy retains the RT4 6668.518 MHz reference within the inclusive ±2 kHz correction interval. Use `rest_policy="native"` for the declared setting or `"legacy_exact"` (alias `"legacy"`) for integer-MHz replay. The optional `rest_policy` and `registry` arguments on `prepare_observation` and `ReductionPlan` assert the recorded choices. Reload RAW and rebuild contributions after changing either. Include both policy and registry digest in cache keys.
+
+Inspect `prepared.scans[i].rest_frequencies[slot - 1]` for the original token, declaration, identification, decision and effective setting. `record.identification` describes the declaration and `record.identify()` describes the effective value. Use `prepared.tuning_diagnostics(slot, accepted)` before stacking. Each finished hand carries its `selection`, including differences from the first scan. The product retains scalar RAW provenance on `product.observation.raw_provenance`. [Examples and scientific implications](../spectral-transitions-st2-3.md)
 
 ## Prepared RAW boundary
 

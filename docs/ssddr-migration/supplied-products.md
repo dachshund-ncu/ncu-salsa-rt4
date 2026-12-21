@@ -4,7 +4,7 @@ Use the default writer with `ReducedProduct` for SALSA reduction results. Use `S
 
 ## REST provenance and labels in 0.3.0
 
-Pass the original `ProductObservation` from preparation when possible. The keyword-only fields `raw_provenance` and `registry` preserve the RAW history and an optional identification snapshot. Without provenance the writer records `RESTPOL=unknown`. Both writer calls support `label_policy="registry"` by default, an explicit `registry` snapshot, or `label_policy="legacy"` to replay the old four-key metadata. Supplied settings never undergo RAW matching. [FITS contract](../spectral-transitions-st1-st2.md#fits-contract)
+Pass the original `ProductObservation` from preparation when possible. The keyword-only fields `raw_provenance` and `registry` preserve the RAW history and the bound RAW registry. Without provenance the writer records `RESTPOL=unknown`. Both writer calls support `label_policy="registry"` by default, an explicit `registry` snapshot, or `label_policy="legacy"` to replay the old four-key metadata. Supplied settings never undergo RAW matching. [FITS contract](../spectral-transitions-st2-3.md#fits-contract)
 
 ## Public interfaces
 

@@ -25,7 +25,7 @@ from .reference.ssddr.test_calibration_products import sample_product
 def test_identification_boundaries(identifier, nominal, radius):
     registry = load_transition_registry()
     assert registry is load_transition_registry()
-    assert len(registry.transitions) == 5
+    assert len(registry.transitions) == 13
     match = registry.identify(nominal)
     assert match.kind is MatchKind.EXACT and match.transition is registry[identifier]
     assert match.nominal_hz == nominal and match.offset_hz == 0
@@ -57,7 +57,7 @@ transitions:
 
 @pytest.mark.parametrize("old,new,problem", [
     ("schema_version: 1", "schema_version: true", "schema_version"),
-    ("schema_version: 1", "schema_version: 2", "schema_version"),
+    ("schema_version: 1", "schema_version: 3", "schema_version"),
     ("demo:", "Bad-ID:", "ID"),
     ("demo:", "demo: {}\n  demo:", "Duplicate"),
     ("molecule: TEST", "molecule: A\n    molecule: B", "Duplicate"),
@@ -210,3 +210,88 @@ def test_overlapping_exports_keep_registry_snapshots_isolated(tmp_path):
     with ThreadPoolExecutor(max_workers=4) as executor:
         outputs = list(executor.map(label, [custom, default] * 8))
     assert outputs == [("TEST LINE", custom.digest), ("CH3OH 6668", default.digest)] * 8
+
+
+V2 = """schema_version: 2
+registry_version: "test"
+transitions:
+  demo:
+    molecule: TEST
+    fits_label: TEST LINE
+    reduction_frequency_hz: 6668518000
+    identification_range_hz: [6668517900, 6668518100]
+    correction_range_hz: [6668517999, 6668518003]
+    laboratory_frequency_hz: 6668519200
+    laboratory_uncertainty_hz: 800
+    laboratory_reference: {authors: Test, year: 2000}
+"""
+
+
+@pytest.mark.parametrize("old,new", [
+    ("schema_version: 2", "schema_version: 1"),
+    ("schema_version: 2", "schema_version: 9"),
+    ("TEST LINE", "UNKNOWN"),
+    ("demo:", "demo: {}\n  demo:"),
+    ("6668518000", ".inf"),
+    ("6668519200", ".nan"),
+    ("6668519200", "false"),
+    ("800\n", "-1\n"),
+    ("800\n", ".inf\n"),
+    ("year: 2000", "extra: 1"),
+    ("year: 2000", "year: 2001, year: 2000"),
+    ("6668517999, 6668518003", "6668518001, 6668518003"),
+    ("6668517999, 6668518003", "6668518003, 6668517999"),
+    ("6668517999, 6668518003", "6668517800, 6668518003"),
+    ("6668517999, 6668518003", "6668517999, 6668518200"),
+    ("6668517999, 6668518003", "6668517999, .nan"),
+    ("correction_range_hz", "typo"),
+    ("reduction_frequency_hz", "identification_frequency_hz"),
+    ("[6668517999, 6668518003]", "["),
+    ("[6668517999, 6668518003]", "!!python/tuple [6668517999, 6668518003]"),
+    ("demo:", """second:
+    molecule: X
+    fits_label: Other
+    reduction_frequency_hz: 6668518004
+    identification_range_hz: [6668518003, 6668518004]
+    correction_range_hz: [6668518003, 6668518004]
+  demo:"""),
+])
+def test_malformed_v2(tmp_path, old, new):
+    path = tmp_path / "invalid.yaml"
+    path.write_text(V2.replace(old, new))
+    with pytest.raises(ValueError):
+        load_transition_registry(path)
+
+
+def test_all_shipped_identification_endpoints():
+    registry = load_transition_registry()
+    assert [t.id for t in registry.transitions if t.correction_range_hz] == ["ch3oh_6668"]
+    for line in registry.transitions:
+        for edge, sign in zip(line.bounds_hz, (-1, 1), strict=True):
+            assert registry.identify(edge).transition is line
+            for hz in (edge + sign, nextafter(edge, sign * inf)):
+                assert registry.identify(hz).transition is None
+
+
+def test_v1_cannot_grant_correction_permission(tmp_path):
+    path = tmp_path / "v1.yaml"
+    path.write_text(CONFIG + "    correction_range_hz: [6668517999, 6668518001]\n")
+    with pytest.raises(ValueError, match="schema_version 1"):
+        load_transition_registry(path)
+
+
+def test_same_effective_settings_with_different_registry_cannot_share_bound_rows(tmp_path):
+    from ncu_salsa_rt4.reduced_product import SelectionProvenance
+    from ncu_salsa_rt4.scientific_contracts import RawMode, RawReductionProvenance
+
+    path = tmp_path / "other.yaml"
+    path.write_text(V2)
+    a, b = load_transition_registry(), load_transition_registry(path)
+    product = sample_product()
+    raw = RawReductionProvenance(RawMode.ON_OFF, True, None, registry=a)
+    observation = replace(product.observation, observation_id="test", raw_provenance=raw)
+    selection = SelectionProvenance("test", 1, raw.rest_policy, (), (), b.digest)
+    row = ProductPolarization(product.lhc.spectrum, product.lhc.grid, bbc_slot=1,
+                              systemic_kms=product.lhc.systemic_kms, selection=selection)
+    with pytest.raises(ValueError, match="registry"):
+        ReducedProduct(observation, row, product.rhc)

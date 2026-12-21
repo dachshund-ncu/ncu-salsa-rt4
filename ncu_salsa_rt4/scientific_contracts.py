@@ -3,11 +3,15 @@
 Evidence concerns the implementation or provenance, not physical correctness.
 Profiles are deliberately not accepted as algorithm-selection arguments.
 """
-from dataclasses import dataclass, replace
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
 from enum import StrEnum
+from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from .transitions import TransitionMatch, TransitionRegistry, load_transition_registry
+from .transitions import TransitionMatch, TransitionRegistry
 
 if TYPE_CHECKING:
     from .astronomy import AstronomyDiagnostics
@@ -25,6 +29,7 @@ class Evidence(StrEnum):
 class ProfileId(StrEnum):
     SALSA_RAW = "legacy_salsa_raw_v1"
     SALSA_RAW_NATIVE = "salsa_raw_native_v1"
+    SALSA_RAW_BOUNDED = "salsa_raw_legacy_bounded_v1"
     SALSA_FITS = "legacy_salsa_fits_v1"
     DESKTOP = "rt4svpp_desktop_2.10"
     SSDDR = "ssddr_reduction_export_v1"
@@ -208,7 +213,16 @@ SALSA_RAW_NATIVE = replace(
                        "8192-bin FFT, 4096 selected bins per BBC, no authoritative physical axis",
     ),
 )
-SCIENTIFIC_PROFILES = (SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR, SALSA_RAW_NATIVE)
+SALSA_RAW_BOUNDED = replace(
+    SALSA_RAW_NATIVE, id=ProfileId.SALSA_RAW_BOUNDED,
+    coordinates=replace(
+        SALSA_RAW_NATIVE.coordinates,
+        reconstruction="radio topocentric tracking with interval-authorized REST normalization, "
+                       "shared LO[0]-BW[0]/4, 8192-bin FFT, 4096 selected bins per BBC, "
+                       "no authoritative physical axis",
+    ),
+)
+SCIENTIFIC_PROFILES = (SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR, SALSA_RAW_NATIVE, SALSA_RAW_BOUNDED)
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,8 +260,31 @@ UNKNOWN_FITS_UPSTREAM = FitsUpstreamProvenance()
 class RestFrequencyPolicy(StrEnum):
     """Select the scientific REST input before RAW tuning."""
 
+    LEGACY_BOUNDED = "legacy_bounded"
     NATIVE = "native"
+    LEGACY_EXACT = "legacy_exact"
     LEGACY = "legacy"
+
+    @property
+    def canonical(self) -> RestFrequencyPolicy:
+        """Keep the caller's spelling in provenance, compare aliases by semantics."""
+        return self.LEGACY_EXACT if self is self.LEGACY else self
+
+
+class RestDecision(StrEnum):
+    ALREADY_AT_REFERENCE = "already_at_reference"
+    NORMALIZED = "normalized"
+    OUTSIDE_CORRECTION_RANGE = "outside_correction_range"
+    CORRECTION_NOT_CONFIGURED = "correction_not_configured"
+    UNIDENTIFIED = "unidentified"
+    NATIVE = "native"
+    LEGACY_EXACT = "legacy_exact"
+
+
+def _token_hz(token: str) -> Decimal:
+    # Shift the decimal point without binary rounding or dependence on the caller's Decimal precision.
+    sign, digits, exponent = Decimal(token).as_tuple()
+    return Decimal((sign, digits, exponent + 6))
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,16 +297,69 @@ class RestFrequencyRecord:
     declared_mhz: float
     effective_mhz: float
     policy: RestFrequencyPolicy
+    decision: RestDecision
+    identification: TransitionMatch
+    registry_version: str
+    registry_digest: str
+    _effective_match: TransitionMatch = field(repr=False)
+
+    @classmethod
+    def _resolve(cls, scan_index: int, bbc_slot: int, token: str, declared_mhz: float,
+                 legacy_mhz: float, policy: RestFrequencyPolicy, registry: TransitionRegistry):
+        hz = _token_hz(token)
+        match = registry.identify(hz)
+        line = match.transition
+        effective = declared_mhz
+        if policy is RestFrequencyPolicy.NATIVE:
+            decision = RestDecision.NATIVE
+        elif policy.canonical is RestFrequencyPolicy.LEGACY_EXACT:
+            decision = RestDecision.LEGACY_EXACT
+            effective = legacy_mhz
+        elif line is None:
+            decision = RestDecision.UNIDENTIFIED
+        elif line.correction_range_hz is None:
+            decision = RestDecision.CORRECTION_NOT_CONFIGURED
+        elif not line.correction_range_hz[0] <= hz <= line.correction_range_hz[1]:
+            decision = RestDecision.OUTSIDE_CORRECTION_RANGE
+        else:
+            effective = line.reduction_frequency_hz / 1_000_000
+            decision = (RestDecision.ALREADY_AT_REFERENCE if effective == declared_mhz
+                        else RestDecision.NORMALIZED)
+        effective_match = registry.identify(_token_hz(str(effective))) if effective != declared_mhz else match
+        return cls(scan_index, bbc_slot, token, declared_mhz, effective, policy, decision,
+                   match, registry.registry_version, registry.digest, effective_match)
+
+    @property
+    def transition_id(self) -> str | None:
+        line = self.identification.transition
+        return line.id if line else None
+
+    @property
+    def reduction_frequency_hz(self) -> int | None:
+        line = self.identification.transition
+        return line.reduction_frequency_hz if line else None
+
+    @property
+    def laboratory_frequency_hz(self) -> int | float | None:
+        line = self.identification.transition
+        return line.laboratory_frequency_hz if line else None
+
+    @property
+    def correction_hz(self) -> float:
+        """Signed change in Hz. Preserve sub-Hz differences without MHz cancellation."""
+        if not self.replaced:
+            return 0.0
+        return float(Fraction(_token_hz(str(self.effective_mhz))) - Fraction(_token_hz(self.token)))
 
     @property
     def replaced(self) -> bool:
-        return self.policy is RestFrequencyPolicy.LEGACY and self.declared_mhz != self.effective_mhz
+        return self.declared_mhz != self.effective_mhz
 
     def identify(self, registry: TransitionRegistry | None = None) -> TransitionMatch:
-        """Identify the effective setting on demand, independently of scientific processing."""
-        if registry is None:
-            registry = load_transition_registry()
-        return registry.identify(self.effective_mhz * 1e6)
+        """Return the effective setting's identification under the tuning snapshot."""
+        if registry is not None and registry.digest != self.registry_digest:
+            raise ValueError("Registry differs from the original tuning snapshot.")
+        return self._effective_match
 
 
 class RawMode(StrEnum):
@@ -290,9 +380,20 @@ class RawReductionProvenance:
     bbc_count: int = 4
     pairing: str = "adjacent archive members; (first_mK/1000-second_mK/1000)/2"
     folding_applied: bool = False
-    rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.NATIVE
+    rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.LEGACY_BOUNDED
     rest_frequencies: tuple[tuple[RestFrequencyRecord, ...], ...] = ()
+    registry: TransitionRegistry | None = field(default=None, repr=False)
+
+    @property
+    def registry_digest(self) -> str | None:
+        return self.registry.digest if self.registry else None
+
+    @property
+    def registry_version(self) -> str | None:
+        return self.registry.registry_version if self.registry else None
 
     @property
     def profile(self) -> ScientificProfile:
+        if self.rest_policy is RestFrequencyPolicy.LEGACY_BOUNDED:
+            return SALSA_RAW_BOUNDED
         return SALSA_RAW_NATIVE if self.rest_policy is RestFrequencyPolicy.NATIVE else SALSA_RAW

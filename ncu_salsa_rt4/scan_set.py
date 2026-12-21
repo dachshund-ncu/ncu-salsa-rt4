@@ -22,6 +22,7 @@ from ._barycentric import _observation_barycentric
 from .scan_merged import MergedScan
 from .astronomy import configured_astronomy
 from .scientific_contracts import RawMode, RawReductionProvenance, RestFrequencyPolicy
+from .transitions import TransitionRegistry, _bind_registry
 
 
 def _json_scan(spectra):
@@ -29,6 +30,10 @@ def _json_scan(spectra):
 
 
 class ScanSet:
+    @property
+    def registry(self) -> TransitionRegistry:
+        return self._registry
+
     @property
     def rest_policy(self) -> RestFrequencyPolicy:
         return self._rest_policy
@@ -43,10 +48,12 @@ class ScanSet:
         *,
         archive_limits: ArchiveLimits | None = None,
         compact_memory: bool = False,
-        rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.NATIVE,
+        rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.LEGACY_BOUNDED,
+        registry: TransitionRegistry | None = None,
     ):
         """Reduce an observation, optionally releasing per-scan diagnostic buffers."""
         self._rest_policy = RestFrequencyPolicy(rest_policy)
+        self._registry = _bind_registry(registry)
         self.isOnOff = on_off
         self.debug = debug
         self.use_optimized_methods = use_optimized_methods
@@ -63,6 +70,7 @@ class ScanSet:
             RawMode.ON_OFF if on_off else RawMode.FREQUENCY_SWITCH,
             bool(use_optimized_methods), astronomy, rest_policy=self.rest_policy,
             rest_frequencies=tuple(scan.rest_frequencies for scan in self.scans),
+            registry=self.registry,
         )
 
     def __load_data(self, archive_filename: str):
@@ -111,7 +119,8 @@ class ScanSet:
     def read_scans_from_filenames(self, list_of_filenames):
         scans = []
         for i, filename in enumerate(list_of_filenames):
-            scan = Scan(filename, self.isOnOff, rest_policy=self.rest_policy, scan_index=i)
+            scan = Scan(filename, self.isOnOff, rest_policy=self.rest_policy, scan_index=i,
+                        registry=self.registry)
             if self.compact_memory:
                 # The parsed ndarray is independent of these four diagnostic lists.
                 del scan.bbc1I, scan.bbc2I, scan.bbc3I, scan.bbc4I

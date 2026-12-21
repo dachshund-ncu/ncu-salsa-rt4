@@ -1,28 +1,105 @@
-# Metadata identification only. Bounds are inclusive Hz.
-schema_version: 1
-registry_version: "1.0"
+# Integer Hz for tuning and identification. Only correction_range_hz permits replacement.
+schema_version: 2
+registry_version: "2.0"
 transitions:
   ch3oh_6668:
     molecule: CH3OH
     fits_label: CH3OH 6668
-    rest_frequency_hz: 6668518000
-    frequency_range_hz: [6652518000, 6684518000]
+    identification_frequency_hz: 6668518000
+    identification_range_hz: [6652518000, 6684518000]
+    reduction_frequency_hz: 6668518000
+    correction_range_hz: [6668516000, 6668520000]
+    laboratory_frequency_hz: 6668519200
+    laboratory_uncertainty_hz: 800
+    laboratory_reference: {authors: "Breckenridge & Kukolich", year: 1995}
+    references: ["ApJ 438, 504", "Müller et al. 2004, A&A 428, Table 1"]
+    notes: >
+      The PI retains the historical RT4 setting for continuity of monitoring.
+      The 2 kHz half-width is an operational choice. The published 800 Hz
+      uncertainty is quoted at two sigma in the original Table 1.
   ch3oh_12178:
     molecule: CH3OH
     fits_label: CH3OH 12178
-    rest_frequency_hz: 12178595000
-    frequency_range_hz: [12162595000, 12194595000]
+    identification_frequency_hz: 12178595000
+    identification_range_hz: [12162595000, 12194595000]
+    laboratory_frequency_hz: 12178595000
+    laboratory_uncertainty_hz: 3000
+    laboratory_reference: {authors: "Gaines et al.", year: 1974}
     references: ["Müller et al. 2004, A&A 428, Table 2"]
   h2o_22235:
     molecule: H2O
     fits_label: H2O 22235
-    rest_frequency_hz: 22235080000
-    frequency_range_hz: [22219080000, 22251080000]
+    identification_frequency_hz: 22235080000
+    identification_range_hz: [22219080000, 22251080000]
+    notes: "Operational 6(16) to 5(23) setting with multiple hyperfine components."
+  # Exact historical settings only, including OH lines separated by less than 16 MHz.
+  hi_1420:
+    molecule: HI
+    fits_label: HI 1420
+    reduction_frequency_hz: 1420405751
+    laboratory_frequency_hz: 1420405751.768
+    laboratory_uncertainty_hz: 0.002
+    references: ["Hellwig et al., IEEE Trans. Instrum. Meas., p. 207"]
+  oh_1612:
+    molecule: OH
+    fits_label: OH 1612
+    reduction_frequency_hz: 1612231010
+    laboratory_frequency_hz: 1612230825
+    laboratory_uncertainty_hz: 15
+    references: ["Lev et al., compiled in New J. Phys. 17, 045014"]
+  oh_1665:
+    molecule: OH
+    fits_label: OH 1665
+    reduction_frequency_hz: 1665401840
+    laboratory_frequency_hz: 1665401803
+    laboratory_uncertainty_hz: 12
+    references: ["Hudson et al., compiled in New J. Phys. 17, 045014"]
+  oh_1667:
+    molecule: OH
+    fits_label: OH 1667
+    reduction_frequency_hz: 1667359030
+    laboratory_frequency_hz: 1667358996
+    laboratory_uncertainty_hz: 4
+    references: ["Hudson et al., compiled in New J. Phys. 17, 045014"]
+  oh_1720:
+    molecule: OH
+    fits_label: OH 1720
+    reduction_frequency_hz: 1720529980
+    laboratory_frequency_hz: 1720529887
+    laboratory_uncertainty_hz: 10
+    references: ["Lev et al., compiled in New J. Phys. 17, 045014"]
+  exoh_4765:
+    molecule: OH
+    fits_label: exOH 4765
+    reduction_frequency_hz: 4765562000
+    laboratory_frequency_hz: 4765562000
+    laboratory_uncertainty_hz: 3000
+    references: ["Lovas 2004, Rad68"]
+  exoh_6017:
+    molecule: OH
+    fits_label: exOH 6017
+    reduction_frequency_hz: 6016746000
+    laboratory_frequency_hz: 6016746000
+    laboratory_uncertainty_hz: 8000
+    references: ["Lovas 2004, Rad68"]
   exoh_6031:
     molecule: OH
     fits_label: exOH 6031
-    rest_frequency_hz: 6030747000
+    reduction_frequency_hz: 6030747000
+    laboratory_frequency_hz: 6030747000
+    laboratory_uncertainty_hz: 5000
+    references: ["Lovas 2004, Mee75"]
   exoh_6035:
     molecule: OH
     fits_label: exOH 6035
-    rest_frequency_hz: 6035092000
+    reduction_frequency_hz: 6035092000
+    laboratory_frequency_hz: 6035092000
+    laboratory_uncertainty_hz: 5000
+    references: ["Lovas 2004, Mee75"]
+  exoh_6049:
+    molecule: OH
+    fits_label: exOH 6049
+    reduction_frequency_hz: 6049084000
+    laboratory_frequency_hz: 6049084000
+    laboratory_uncertainty_hz: 8000
+    references: ["Lovas 2004, Bea78"]

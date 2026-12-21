@@ -11,7 +11,7 @@ from astropy.io import fits
 from .calibration import Calibration, ImportedCalibration
 from .reduced_product import ProductPolarization, ReducedProduct, SuppliedSpectralProduct
 from .scientific_contracts import RestFrequencyPolicy, SALSA_FITS
-from .transitions import TransitionLabelPolicy, TransitionRegistry, load_transition_registry
+from .transitions import TransitionLabelPolicy, TransitionRegistry, _bind_registry
 
 # Byte-replay contract at f4bac30. Keys must stay in binary64 MHz, even for custom registries.
 _LEGACY_LABELS = MappingProxyType({
@@ -69,14 +69,17 @@ def _calibration_header(header: fits.Header, number: int, pol: str,
 
 def _transition_header(header: fits.Header, product: ReducedProduct | SuppliedSpectralProduct,
                        registry: TransitionRegistry | None) -> None:
-    bound = product.observation.registry
-    if registry is not None and not isinstance(registry, TransitionRegistry):
-        raise TypeError("Supply a validated TransitionRegistry.")
-    if registry is not None and bound is not None and registry.digest != bound.digest:
-        raise ValueError("Registry differs from the prepared observation.")
-    registry = registry or bound or load_transition_registry()
-    # Read the unrounded hand declarations already used for the numerical cards.
-    left, right = (registry.identify(header[f"FREQ{n}"]) for n in (1, 2))
+    registry = _bind_registry(registry, product.observation.registry)
+    raw = product.observation.raw_provenance
+
+    def identify(row, n):
+        if raw and raw.rest_frequencies:
+            record = raw.rest_frequencies[0][row.bbc_slot - 1]
+            if record.effective_mhz * 1e6 == header[f"FREQ{n}"]:
+                return record.identify(registry)
+        return registry.identify(header[f"FREQ{n}"])
+
+    left, right = identify(product.lhc, 1), identify(product.rhc, 2)
     conflict = left.transition != right.transition
     if conflict:
         if left.transition and not right.transition:
@@ -97,11 +100,20 @@ def _transition_header(header: fits.Header, product: ReducedProduct | SuppliedSp
 def _rest_header(header: fits.Header, product: ReducedProduct | SuppliedSpectralProduct) -> None:
     raw = product.observation.raw_provenance
     header["RESTPOL"] = (raw.rest_policy.value if raw else "unknown", "RAW REST handling")
+    if raw and raw.registry is not None:
+        header["TRNVER"] = raw.registry.registry_version
+        header["TRNSHA"] = raw.registry.digest
+    if raw and raw.rest_frequencies:
+        a, b = product.lhc.bbc_slot - 1, product.rhc.bbc_slot - 1
+        different = sum(scan[a].declared_mhz != scan[b].declared_mhz for scan in raw.rest_frequencies)
+        header["RHDIFF"] = (different, "RAW scans with unequal hand declarations")
     for n, row in enumerate((product.lhc, product.rhc), 1):
         if raw and raw.rest_frequencies:
             first = raw.rest_frequencies[0][row.bbc_slot - 1]
             header[f"RDECL{n}"] = (first.declared_mhz * 1e6, "First scan declared REST [Hz]")
-            header[f"RCHANG{n}"] = (first.replaced, "First scan REST changed by legacy matching")
+            header[f"RCHANG{n}"] = (first.replaced, "First scan REST numerically changed")
+            header[f"RDECIS{n}"] = (first.decision.value, "First scan REST decision")
+            header[f"RCORR{n}"] = (first.correction_hz, "First scan effective minus declared [Hz]")
         if isinstance(row, ProductPolarization) and row.selection:
             differences = row.selection.differences
             header[f"TUNDIFF{n}"] = (len(differences), "Selected scans differing from first tuning")
@@ -183,8 +195,8 @@ def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpec
     if policy is TransitionLabelPolicy.REGISTRY:
         _transition_header(header, product, registry)
         _rest_header(header, product)
-    elif obs.raw_provenance and obs.raw_provenance.rest_policy is RestFrequencyPolicy.NATIVE:
-        # Legacy labels alone cannot make native tuning a historical product.
+    elif obs.raw_provenance and obs.raw_provenance.rest_policy.canonical is not RestFrequencyPolicy.LEGACY_EXACT:
+        # Only exact historical replay omits RAW provenance.
         _rest_header(header, product)
 
 

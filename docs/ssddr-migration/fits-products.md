@@ -4,7 +4,7 @@
 
 ## 0.3.0 metadata selection
 
-Both writers use registry labels by default. Supply an optional `registry=load_transition_registry(path)` snapshot or choose `label_policy="legacy"` for historical labels. For byte replay select both legacy RAW tuning and legacy labels. The historical table below describes the earlier profile. The [current FITS cards and conflict rules](../spectral-transitions-st1-st2.md#fits-contract) document how the production profile extends it.
+Both writers use registry labels by default. Bind `registry=load_transition_registry(path)` at RAW load. A writer override must match that digest. Unbound external products accept an identification snapshot at export. Choose `label_policy="legacy"` for historical labels. For byte replay select `rest_policy="legacy_exact"` and legacy labels. The historical table below describes the earlier profile. The [current FITS cards and conflict rules](../spectral-transitions-st2-3.md#fits-contract) document how the production profile extends it.
 
 ## Working product
 

@@ -21,6 +21,7 @@ from operator import itemgetter, methodcaller
 from os import fspath
 
 from .scientific_contracts import RestFrequencyPolicy, RestFrequencyRecord
+from .transitions import TransitionRegistry, _bind_registry
 
 # Historical RT4 tuning algorithm, including the disputed last entry.
 _LEGACY_REST_MHZ = (
@@ -48,22 +49,26 @@ class ScanLoadError(ValueError):
 
 
 class Scan:
-    _rest_policy = RestFrequencyPolicy.NATIVE
+    @property
+    def registry(self) -> TransitionRegistry:
+        return self._registry
 
     @property
     def rest_policy(self) -> RestFrequencyPolicy:
         return self._rest_policy
 
     def __init__(self, filename, onOFF=False, *,
-                 rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.NATIVE,
+                 rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.LEGACY_BOUNDED,
+                 registry: TransitionRegistry | None = None,
                  scan_index: int = 0):
         self._rest_policy = RestFrequencyPolicy(rest_policy)
+        self._registry = _bind_registry(registry)
         self.scan_index = scan_index
         self.isOnOff: bool = onOFF
         # constants
         self.c: float = 2.99792458e+5
         self.NN = 8192
-        if self.rest_policy is RestFrequencyPolicy.LEGACY:
+        if self.rest_policy.canonical is RestFrequencyPolicy.LEGACY_EXACT:
             self.template_restfreqs = list(_LEGACY_REST_MHZ)
         # read data
         self.fname = filename
@@ -575,20 +580,20 @@ class Scan:
 
     def __match_rest_frequencies(self):
         """Resolve once per parsed scan, before either path computes the sky frequency."""
-        if getattr(self, "rest_frequencies", ()):
+        if not hasattr(self, "rest_tokens") or self.rest_frequencies:
             return
-        if self.rest_policy is RestFrequencyPolicy.LEGACY:
+        self.rest[:] = self.declared_rest_mhz
+        if self.rest_policy.canonical is RestFrequencyPolicy.LEGACY_EXACT:
             rest_ints = self.rest.astype(int)
             for tmp in self.template_restfreqs:
                 mask = rest_ints == int(tmp)
                 self.rest[mask] = tmp
-        if hasattr(self, "rest_tokens"):
-            self.rest_frequencies = tuple(
-                RestFrequencyRecord(self.scan_index, i + 1, token, self.declared_rest_mhz[i],
-                                    float(self.rest[i]), self.rest_policy)
-                for i, token in enumerate(self.rest_tokens)
-            )
-
+        self.rest_frequencies = tuple(
+            RestFrequencyRecord._resolve(self.scan_index, i + 1, token, self.declared_rest_mhz[i],
+                                         float(self.rest[i]), self.rest_policy, self.registry)
+            for i, token in enumerate(self.rest_tokens)
+        )
+        self.rest[:] = [record.effective_mhz for record in self.rest_frequencies]
 
     def __correct_doppler_shift(self):
         # -- doppler shift correction --

@@ -98,6 +98,10 @@ class PreparedObservation:
     def rest_policy(self) -> RestFrequencyPolicy | None:
         return self.raw_provenance.rest_policy if self.raw_provenance else None
 
+    @property
+    def registry(self) -> TransitionRegistry | None:
+        return self.metadata.registry
+
     def tuning_diagnostics(self, bbc_slot: int,
                            accepted: Iterable[int] | None = None) -> tuple[TuningDifference, ...]:
         """Compare selected pair members with scan zero before stacking, without filtering."""
@@ -142,8 +146,13 @@ def _compare_tuning(prepared: PreparedObservation, bbc: PreparedBBC,
         return None
 
     registry = prepared.metadata.registry or load_transition_registry()
-    reference = registry.identify(first.rest_mhz[i] * 1e6).transition
-    current = registry.identify(scan.rest_mhz[i] * 1e6).transition
+    def transition(member):
+        if member.rest_frequencies:
+            return member.rest_frequencies[i].identify(registry).transition
+        return registry.identify(member.rest_mhz[i] * 1e6).transition
+
+    reference = transition(first)
+    current = transition(scan)
     if current != reference:
         fields.append("transition")
     compatible = True
@@ -199,7 +208,8 @@ def prepare_observation(raw: ScanSet, *, integration_seconds: float | None = Non
                         registry: TransitionRegistry | None = None) -> PreparedObservation:
     """Capture scalar metadata and borrow existing ScanSet pair rows without reprocessing RAW."""
     provenance = getattr(raw, "reduction_provenance", None)
-    if rest_policy is not None and (not provenance or provenance.rest_policy != RestFrequencyPolicy(rest_policy)):
+    if rest_policy is not None and (not provenance or
+                                    provenance.rest_policy.canonical != RestFrequencyPolicy(rest_policy).canonical):
         raise ValueError("REST policy differs from RAW provenance. Load the archive again with the requested policy.")
     if registry is not None and not isinstance(registry, TransitionRegistry):
         raise TypeError("Supply a validated TransitionRegistry.")
@@ -213,9 +223,13 @@ def prepare_observation(raw: ScanSet, *, integration_seconds: float | None = Non
     filename = Path(source_path).name if source_path is not None else first.sourcename
     identity = ObservationIdentity.create(filename, source_path)
     scans = tuple(_scan_metadata(i, scan) for i, scan in enumerate(raw.scans))
-    if provenance and any(record.policy != provenance.rest_policy
-                          for scan in scans for record in scan.rest_frequencies):
-        raise ValueError("Scans belong to a different REST policy than the observation.")
+    if provenance and provenance.registry is not None:
+        if tuple(scan.rest_frequencies for scan in scans) != provenance.rest_frequencies or any(
+            record.policy != provenance.rest_policy or record.registry_digest != provenance.registry.digest
+            or scan.rest_mhz[record.bbc_slot - 1] != record.effective_mhz
+            for scan in scans for record in scan.rest_frequencies
+        ):
+            raise ValueError("Scan settings differ from the original RAW REST policy or registry.")
     metadata = ProductObservation(
         first.sourcename, raw.mjd, first.isotime,
         (first.rah, first.ram, first.ras), (first.decd, first.decm, first.decs),

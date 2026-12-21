@@ -35,6 +35,7 @@ from .reduced_product import (
 )
 from .reduction import BaselineFit, FinalBaseline, ScanFit
 from .scientific_contracts import RawReductionProvenance, RestFrequencyPolicy
+from .transitions import TransitionRegistry
 
 if TYPE_CHECKING:
     from .scan_set import ScanSet
@@ -130,15 +131,18 @@ class PolarizationPlan:
 
 @dataclass(frozen=True, slots=True)
 class ReductionPlan:
-    """An optional REST policy asserts how the input was already tuned."""
+    """Optional REST policy and registry assert how the input was already tuned."""
     lhc: PolarizationPlan
     rhc: PolarizationPlan
     allow_grid_mismatch: bool = False
     rest_policy: RestFrequencyPolicy | None = field(default=None, kw_only=True)
+    registry: TransitionRegistry | None = field(default=None, kw_only=True, repr=False)
 
     def __post_init__(self):
         if self.rest_policy is not None:
             object.__setattr__(self, "rest_policy", RestFrequencyPolicy(self.rest_policy))
+        if self.registry is not None and not isinstance(self.registry, TransitionRegistry):
+            raise TypeError("Supply a validated TransitionRegistry.")
 
 
 class TuningWarning(UserWarning):
@@ -314,8 +318,9 @@ def stack_scans(
         rows.append(contribution.samples)
     differences = prepared.tuning_diagnostics(bbc.slot, selected)
     selection = SelectionProvenance(prepared.identity.observation_id, bbc.slot,
-                                    prepared.rest_policy, tuple(selected), differences)
-    if prepared.rest_policy is RestFrequencyPolicy.NATIVE and any(
+                                    prepared.rest_policy, tuple(selected), differences,
+                                    prepared.registry.digest if prepared.registry else None)
+    if prepared.rest_policy in (RestFrequencyPolicy.NATIVE, RestFrequencyPolicy.LEGACY_BOUNDED) and any(
         not change.possible_switch_phase for change in differences
     ):
         warnings.warn(f"BBC {bbc.slot} has differing scan settings. Stacking by index on the first "
@@ -397,8 +402,11 @@ def reduce_observation(
         prepared = prepare_observation(raw)
     else:
         prepared = raw
-    if plan.rest_policy is not None and prepared.rest_policy != plan.rest_policy:
+    if plan.rest_policy is not None and (prepared.rest_policy is None or
+                                         prepared.rest_policy.canonical != plan.rest_policy.canonical):
         raise ValueError("REST policy differs from the plan. Load the archive again with the requested policy.")
+    if plan.registry is not None and (prepared.registry is None or prepared.registry.digest != plan.registry.digest):
+        raise ValueError("Registry differs from the plan. Reload RAW to change the registry.")
     left = prepared.bbc(plan.lhc.bbc_slot).grid
     right = prepared.bbc(plan.rhc.bbc_slot).grid
     if reduction.grid_differences(left, right) is not None and not plan.allow_grid_mismatch:

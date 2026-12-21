@@ -7,25 +7,35 @@ NCU SALSA is a high-performance Python library developed for processing of the s
 
 ## REST handling in 0.3.0
 
-**RAW reduction now preserves the declared rest frequency of every scan and BBC.**
-For example, 6668.519 MHz remains 6668.519 MHz for tuning and calibration and
-is exported as 6668519000 Hz with the label `CH3OH 6668`. Reprocessing an
-observation can change the spectrum if earlier software replaced its REST.
+**The default `legacy_bounded` policy normalizes each RAW declaration only
+inside an explicitly approved interval.** The packaged rules map 6668.516
+through 6668.520 MHz inclusive to 6668.518 MHz. All other declarations
+survive unchanged, including 6668.999 MHz, which is still identified as
+`CH3OH 6668`.
+
+### Known scientific limitation: Historical 6.7 GHz methanol rest frequency
+
+The Principal Investigator retains 6668.518 MHz for continuity with long-term
+RT4 monitoring. It is a less accurate representation of the published
+[6668.5192 ± 0.0008 MHz laboratory measurement](https://articles.adsabs.harvard.edu/pdf/1995ApJ...438..504B).
+Account for the 1200 Hz difference when comparing absolute velocities. The
+fixed-sky-frequency scale of about 0.054 km/s is not a measured error for
+every spectrum.
 
 ```python
-from ncu_salsa_rt4 import RestFrequencyPolicy, ScanSet, load_transition_registry
+from ncu_salsa_rt4 import ScanSet, load_transition_registry
 
-raw = ScanSet(tar_bz2_archive)  # Native REST
+registry = load_transition_registry()  # Or supply an explicit YAML path
+raw = ScanSet(tar_bz2_archive, registry=registry)
 setting = raw.scans[0].rest_frequencies[2]  # First scan, BBC slot 3
-match = setting.identify(load_transition_registry())
-print(setting.declared_mhz, setting.effective_mhz, match.fits_label, match.offset_hz)
-historical = ScanSet(tar_bz2_archive, rest_policy=RestFrequencyPolicy.LEGACY)
+print(setting.token, setting.decision, setting.effective_mhz, setting.correction_hz)
+native = ScanSet(tar_bz2_archive, rest_policy="native")  # Keep each RAW REST
+historical = ScanSet(tar_bz2_archive, rest_policy="legacy_exact")  # Alias "legacy"
 ```
 
-For a complete historical replay also pass `label_policy="legacy"` to
-`write_reduced_fits`. The default metadata registry supports two methanol
-lines, water and two excited OH lines. Identification never retunes the data.
-See [policy, examples, compatibility and measurements](docs/spectral-transitions-st1-st2.md)
+For complete historical replay also pass `label_policy="legacy"` to
+`write_reduced_fits`. Use a fresh load for each policy or registry.
+See [configuration, caveats and measurements](docs/spectral-transitions-st2-3.md)
 and the [changelog](CHANGELOG.md).
 
 ## 🌌 Core Purpose

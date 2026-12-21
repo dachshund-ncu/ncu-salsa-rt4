@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from ._process_fits import FitsIngestionPool as FitsIngestionPool
     from .dataset import SpectralDataset as SpectralDataset, ExcludedObservation as ExcludedObservation
     from .transitions import (
+        LaboratoryReference as LaboratoryReference,
         MatchKind as MatchKind,
         Transition as Transition,
         TransitionLabelPolicy as TransitionLabelPolicy,
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
         load_transition_registry as load_transition_registry,
     )
     from .scientific_contracts import (
+        RestDecision as RestDecision,
+        SALSA_RAW_BOUNDED as SALSA_RAW_BOUNDED,
         RestFrequencyPolicy as RestFrequencyPolicy,
         RestFrequencyRecord as RestFrequencyRecord,
         SALSA_RAW_NATIVE as SALSA_RAW_NATIVE,
@@ -59,6 +62,9 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS = {
+    "LaboratoryReference": "transitions",
+    "RestDecision": "scientific_contracts",
+    "SALSA_RAW_BOUNDED": "scientific_contracts",
     "RestFrequencyPolicy": "scientific_contracts",
     "RestFrequencyRecord": "scientific_contracts",
     "SALSA_RAW_NATIVE": "scientific_contracts",

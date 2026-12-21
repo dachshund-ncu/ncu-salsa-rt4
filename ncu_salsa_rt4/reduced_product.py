@@ -22,7 +22,7 @@ from .reduction import (
     stokes_from_circular,
 )
 from .scientific_contracts import SSDDR, RawReductionProvenance, RestFrequencyPolicy
-from .transitions import TransitionRegistry
+from .transitions import TransitionRegistry, _bind_registry
 
 Sexagesimal = tuple[str | int | float, str | int | float, str | int | float]
 _ISOT = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?", re.ASCII)
@@ -49,6 +49,11 @@ class TuningDifference:
     transition_id: str | None
     possible_switch_phase: bool
 
+    @property
+    def same_effective_rest(self) -> bool:
+        """Different declarations that coincide on the effective grid."""
+        return "declared_rest_mhz" in self.fields and "rest_mhz" not in self.fields
+
 
 @dataclass(frozen=True, slots=True)
 class SelectionProvenance:
@@ -57,6 +62,7 @@ class SelectionProvenance:
     rest_policy: RestFrequencyPolicy | None
     accepted: tuple[int, ...]
     differences: tuple[TuningDifference, ...]
+    registry_digest: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +86,8 @@ class ProductObservation:
     source_dec: str = field(init=False)
 
     def __post_init__(self):
+        if self.raw_provenance is not None and self.raw_provenance.registry is not None:
+            object.__setattr__(self, "registry", _bind_registry(self.registry, self.raw_provenance.registry))
         if not isinstance(self.source, str) or not self.source.strip() or not self.source.isascii() or not self.source.isprintable():
             raise ValueError("A printable ASCII source name is required.")
         if not np.isfinite((self.observation_mjd, self.az_deg, self.el_deg)).all():
@@ -194,8 +202,9 @@ class ReducedProduct:
             if row.selection is not None and (
                 row.selection.observation_id != observation.observation_id
                 or row.selection.rest_policy != (raw.rest_policy if raw else None)
+                or row.selection.registry_digest != (observation.registry.digest if observation.registry else None)
             ):
-                raise ValueError("Polarization belongs to a different observation or REST policy.")
+                raise ValueError("Polarization belongs to a different observation, REST policy or registry.")
         left = lhc.spectrum.samples
         right = rhc.spectrum.samples
         if left.shape != right.shape:

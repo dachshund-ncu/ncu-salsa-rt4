@@ -2,9 +2,10 @@
 
 ## 0.3.0 — Unreleased
 
-- **Scientific default change.** RAW processing now uses each scan's declared REST for each BBC. Earlier releases replaced settings in 15 integer-MHz intervals. Affected observations can have different rotations, samples, velocity grids, noise estimates and calibration selections. Use `ScanSet(..., rest_policy="legacy")` to reproduce the earlier numerical policy. Existing astronomy, DSP, grid, calibration and statistical algorithms are unchanged.
-- Added immutable per-occurrence REST provenance, preparation and plan checks, selected-scan tuning diagnostics and FITS provenance cards.
+- **RAW REST default** is now `legacy_bounded`. The only packaged correction maps 6668516000–6668520000 Hz inclusive to the historical 6668518000 Hz. The PI retains this setting for monitoring continuity. It is 1200 Hz below the published laboratory central value. Review absolute velocity comparisons.
+- Select `native` for the S.T1/S.T2 declared frequencies or `legacy_exact` (alias `legacy`) for all 15 historical integer-MHz buckets. Reload RAW after changing policy or registry. The original astronomy, DSP, grid, calibration and statistical algorithms remain unchanged.
+- Schema 2 separates identity, historical settings, laboratory data and the two independent intervals. Schema 1 stays identification-only. Each scan and BBC retains its original token, decision, correction and registry identity. Preparation, plans and FITS export check the bound snapshot.
 - Both FITS writers identify lines from a packaged, validated YAML registry. This includes 12.2 GHz methanol. Unknown settings remain exportable. For historical bytes, also pass `label_policy="legacy"` to the writer with the same input, resources, decisions and producer version.
 - PyYAML ≥6.0 is a direct dependency. No sibling repository or archive configuration is required.
 
-See [the migration guide and verification results](docs/spectral-transitions-st1-st2.md).
+See [the migration guide and verification results](docs/spectral-transitions-st2-3.md).

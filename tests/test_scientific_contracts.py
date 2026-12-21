@@ -18,7 +18,7 @@ from .regression.environment import load_manifest, reference_astronomy
 
 def test_profiles_are_versioned_frozen_and_serializable():
     profiles = json.loads(json.dumps([asdict(profile) for profile in SCIENTIFIC_PROFILES]))
-    assert len({row["id"] for row in profiles}) == 5
+    assert len({row["id"] for row in profiles}) == 6
     assert "declared REST" in SALSA_RAW_NATIVE.coordinates.reconstruction
     assert "matched rest templates" in SALSA_RAW.coordinates.reconstruction
     assert SALSA_FITS.coordinates.spacing is SpacingRule.DECLARED_RANGE_OVER_N_MINUS_ONE

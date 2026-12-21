@@ -1,5 +1,7 @@
 # Spectral transitions and native REST in SALSA 0.3.0
 
+> **Historical stage report.** [S.T2.3](spectral-transitions-st2-3.md) supersedes the default, registry binding and reproduction commands below. Select `rest_policy="native"` explicitly to replay this stage.
+
 S.T1 and S.T2 · 20 December 2026 · Release review
 
 ## What changes scientifically
