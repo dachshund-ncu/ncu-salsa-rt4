@@ -10,7 +10,7 @@ from astropy.time import Time
 from ncu_salsa_rt4 import ScanSet
 from ncu_salsa_rt4 import _barycentric as candidate
 from ncu_salsa_rt4.scan import Scan
-from .environment import find_de430, load_manifest
+from .environment import find_de430
 from .test_solar_lsr import ARCHIVES
 
 SITE = (53.09546, 18.56406, 133.61)
@@ -38,6 +38,26 @@ def test_barycentric_observations(archive):
     # identical correction implies identical downstream branch and rounding.
     np.testing.assert_array_equal(actual, reference)
     assert all(isinstance(s.baryvel, np.float64) for s in obs.scans)
+
+
+@pytest.mark.usefixtures("astronomy")
+def test_frozen_ut1_prediction_and_leap_second():
+    from astropy.utils import data, iers
+
+    table = iers.earth_orientation_table.get()
+    assert not data.conf.allow_internet and not iers.conf.auto_download
+    assert table.time_now.mjd == table.meta["predictive_mjd"] == 61371
+    epochs = Time([61097, 61369, 61741], format="mjd", scale="utc")
+    _, status = table.ut1_utc(epochs, return_status=True)
+    np.testing.assert_array_equal(status, [iers.FROM_IERS_B, iers.FROM_IERS_A,
+                                           iers.FROM_IERS_A_PREDICTION])
+    # A status query alone bypasses Astropy's age check. Exercise UT1 too.
+    assert np.isfinite(epochs.ut1.jd).all()
+    leap = Time(["2016-12-31T23:59:59", "2016-12-31T23:59:60", "2017-01-01T00:00:00"],
+                scale="utc")
+    np.testing.assert_array_equal(leap.tai.isot, ["2017-01-01T00:00:35.000",
+                                                  "2017-01-01T00:00:36.000",
+                                                  "2017-01-01T00:00:37.000"])
 
 
 @pytest.mark.usefixtures("astronomy")
@@ -108,6 +128,20 @@ def test_multiple_blocks_preserve_occurrences(monkeypatch):
     assert [n for n, _ in seen] == [64, 64, 2]
     assert len({loc for _, loc in seen}) == 1
     assert all(s.time_of_observation is time for s in rows)
+
+
+@pytest.mark.usefixtures("astronomy")
+def test_projection_independent_of_batch_position(monkeypatch):
+    # Put the rounding-sensitive direction first (scalar initialization),
+    # inside a block, at a boundary and in a one-element tail.
+    t = Time("2026-02-26T00:00:00.123456", scale="utc")
+    rows = [SimpleNamespace(time_of_observation=t, RA=i*24/131, DEC=-90.+180*i/130)
+            for i in (124, 0, 65, 130)]
+    expected = np.array([historical(t, s.RA*15, s.DEC) for s in rows])
+    indices = [0, 1, 0, 0, 2, 3, 0, 0]
+    monkeypatch.setattr(candidate, "_BATCH_SIZE", 3)
+    actual = candidate._observation_barycentric([rows[i] for i in indices], *SITE)
+    np.testing.assert_array_equal(actual, expected[indices])
 
 
 @pytest.mark.usefixtures("astronomy")
@@ -188,6 +222,11 @@ def test_direct_kernel_states_and_recovery(tmp_path, manifest):
 
 @pytest.mark.usefixtures("astronomy")
 def test_shapiro_conjunctions_preserve_singular_masks():
+    assert_shapiro_conjunctions(None)
+
+
+def assert_shapiro_conjunctions(diagnostics):
+    """Compare within one time context, using either DE430 access path."""
     from barycorrpy import PINT_erfautils
 
     dates = Time(["1973-07-01", "1999-12-31", "2016-12-31", "2026-02-26"],
@@ -211,7 +250,7 @@ def test_shapiro_conjunctions_preserve_singular_masks():
     with np.errstate(divide="ignore", invalid="ignore"):
         reference = np.array([historical(t, ra, dec) for t, ra, dec in
                               zip(utc, rows[:, 2], rows[:, 3], strict=True)])
-        actual = candidate._batch(utc, rows[:, 2], rows[:, 3], loc, None)
+        actual = candidate._batch(utc, rows[:, 2], rows[:, 3], loc, diagnostics)
     for mask in (np.isnan, np.isposinf, np.isneginf):
         np.testing.assert_array_equal(mask(actual), mask(reference))
     finite = np.isfinite(reference)

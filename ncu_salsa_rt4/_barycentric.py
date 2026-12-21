@@ -92,8 +92,10 @@ def _relativistic_terms(station, states, direction):
         relative = observer - body_position
         distance = np.sqrt(np.sum(relative * relative, axis=1))
         unit = relative / distance[:, None]
-        along = np.sum(unit * direction, axis=1)
-        transverse = np.sum((direction - along[:, None] * unit) * beta, axis=1)
+        # Match BCPy's three-component np.dot reductions. Rounding the
+        # products separately can change whether 1 + along is exactly zero.
+        along = np.vecdot(unit, direction)
+        transverse = np.vecdot(direction - along[:, None] * unit, beta)
         shapiro += -2. * GM[body] * transverse / ((c*c) * distance * (1. + along))
         term = np.zeros_like(distance)
         np.divide(GM[body], distance, out=term, where=distance != 0)
@@ -116,7 +118,7 @@ def _batch(utc, ra, dec, location, diagnostics):
     # Zero parallax selects rhohat=rhat, BetaStar=0 and zlighttravel=0.
     # Retain non-predictive measured redshift=0 and the final subtraction
     # rather than simplifying z_b algebraically (rounding is material).
-    redshift = -1. - shapiro - 0. + gamma * (1. + np.sum(beta * direction, axis=1)) / (1. + gravity)
+    redshift = -1. - shapiro - 0. + gamma * (1. + np.vecdot(beta, direction)) / (1. + gravity)
     return c * ((1. + redshift) * (1. + 0.) - 1.) / 1000.
 
 

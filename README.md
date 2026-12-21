@@ -85,6 +85,11 @@ initializes barycorrpy and loads IERS B on demand. For offline raw processing, p
 the Astropy cache with the Earth-orientation and leap-second data for the observation
 epochs and the JPL DE430 kernel. See the [offline worker setup](AGENTS.md#phase-7g-explicit-raw-astronomy-readiness)
 and [verified regression resources](AGENTS.md#astronomy-and-external-fixtures).
+An offline worker still checks the age of IERS predictions at UT1 conversion.
+Check coverage and freshness before accepting observations that need predictions.
+The [historical replay clock and barycentric comparison](docs/barycentric-reproducibility-st2-2.md)
+apply only to verification. Near conjunctions, use the same numerical environment
+when reproducing a scalar result, including its nonfinite classification.
 
 ## 📖 Quick start
 

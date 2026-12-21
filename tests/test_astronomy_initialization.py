@@ -104,6 +104,52 @@ else:
 """, mode, kernel, cache=str(empty) if mode == "paths" else None)
 
 
+def test_offline_worker_enforces_predictive_age(prepared):
+    run_prepared(prepared, OFFLINE + """
+from math import isfinite
+from types import SimpleNamespace
+
+from astropy.time import Time
+from astropy.utils import iers
+import pytest
+from ncu_salsa_rt4 import initialize_astronomy
+from ncu_salsa_rt4._barycentric import _observation_barycentric
+
+report = initialize_astronomy(ut1_iers_b=root / "IERS_B_bundled")
+table = iers.earth_orientation_table.get()
+assert not hasattr(table, "_time_now")
+assert report.iers_auto_max_age_days == iers.conf.auto_max_age == 15
+start = report.ut1_predictive_start_mjd
+
+def correction(mjd):
+    # A fresh Time avoids reusing a cached UT1 conversion.
+    scan = SimpleNamespace(time_of_observation=Time(mjd, format="mjd", scale="utc"),
+                           RA=12., DEC=30.)
+    return _observation_barycentric([scan], 53.09546, 18.56406, 133.61)[0]
+
+table._time_now = Time(start + 15, format="mjd", scale="utc")
+measured = correction(start - 2)
+assert isfinite(correction(report.ut1_mjd[1] - 1))
+table._time_now = Time(start + 16, format="mjd", scale="utc")
+assert correction(start - 2) == measured
+with pytest.raises(ValueError, match="predictive values"):
+    correction(report.ut1_mjd[1] - 1)
+""")
+
+
+def test_offline_worker_conjunctions_with_full_erfa_history(prepared):
+    run_prepared(prepared, OFFLINE + """
+from astropy.time import Time
+from ncu_salsa_rt4 import initialize_astronomy
+from tests.regression.test_barycentric import assert_shapiro_conjunctions
+
+report = initialize_astronomy(ut1_iers_b=root / "IERS_B_bundled")
+# Bulletin C 72's 1973 offset with the worker's pre-1972 entries intact.
+assert Time("1973-07-01", scale="utc").tai.isot == "1973-07-01T00:00:12.000"
+assert_shapiro_conjunctions(report)
+""")
+
+
 def test_cache_worker_matches_automatic_reduction_with_same_resources(prepared, tmp_path):
     for mode in ("automatic", "initialized"):
         output = tmp_path / mode

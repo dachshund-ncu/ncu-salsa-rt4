@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import erfa
 from astropy.config.paths import set_temp_cache
+from astropy.time import Time
 from astropy.utils import data, iers
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -81,19 +82,28 @@ def reference_astronomy(manifest):
             if "url" in resources[key]:
                 data.import_file_to_cache(resources[key]["url"], path)
 
-        with data.conf.set_temp("allow_internet", False):
+        with data.conf.set_temp("allow_internet", False), iers.conf.set_temp("auto_download", False):
             polar_motion = iers.IERS_B.read(paths["IERS_B"])
             # Preserve the warm-cache IERS_Auto merge of A with the packaged B table.
             bundled_b = iers.IERS_B.read(paths["IERS_B_bundled"])
             with patch.object(iers.IERS_B, "iers_table", bundled_b):
                 ut1 = iers.IERS_Auto.read(file=paths["IERS_A"])
+            # Astropy's table-local test clock. Replay at the first prediction
+            # in this verified snapshot, without changing any observation UTC
+            # or relaxing the live worker's predictive-age limit.
+            ut1._time_now = Time(ut1.meta["predictive_mjd"], format="mjd", scale="utc")
             leap_seconds = iers.LeapSeconds.open(str(paths["leap_seconds"]))
             original_leap_seconds = erfa.leap_seconds.get().copy()
             try:
+                # Finish Astropy's one-time UTC initialization offline before
+                # installing the frozen leap seconds, as in the worker setup.
+                _ = ut1.time_now.tai
+                # Preserve Phase 2's exact Bulletin C installation. The worker
+                # also retains earlier ERFA entries. Test its early epochs
+                # separately (see docs/barycentric-reproducibility-st2-2.md).
                 erfa.leap_seconds.set(leap_seconds)
                 with (
                     iers.earth_orientation_table.set(ut1),
-                    iers.conf.set_temp("auto_download", False),
                     iers.conf.set_temp("iers_degraded_accuracy", "error"),
                     use_pint_polar_motion(polar_motion),
                 ):
