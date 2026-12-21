@@ -79,7 +79,9 @@ def load_raw(manifest, case_name, mode, *, compact_memory=False):
         patch.object(Scan, "_Scan__correct_doppler_shift", capture_rotation),
         patch.object(Scan, "perform_fourier_transform", capture_selected_fft),
     ):
-        observation = ScanSet(str(archive), on_off=case["on_off"], compact_memory=compact_memory, **kwargs)
+        # Phase 2 references predate native REST and require the complete historical tuning rule.
+        observation = ScanSet(str(archive), on_off=case["on_off"], compact_memory=compact_memory,
+                              rest_policy="legacy", **kwargs)
 
     with tarfile.open(archive, "r:bz2") as stream:
         members = [member.name for member in stream if member.isfile()]

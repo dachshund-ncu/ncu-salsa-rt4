@@ -198,7 +198,7 @@ def compare_iers(table_path):
 
         for date in (25, 26):
             archive = FIXTURES / f"archives/g32p74_202602{date}.tar.bz2"
-            base = baseline if date == 26 else ScanSet(str(archive))
+            base = baseline if date == 26 else ScanSet(str(archive), rest_policy="legacy")
             mjd = [scan.mjd for scan in base.scans]
             assert updated["MJD"].value[0] <= min(mjd) <= max(mjd) <= updated["MJD"].value[-1]
             spacing_hz = base.scans[0].bw * 1e6 / base.scans[0].NNch
@@ -219,7 +219,7 @@ def compare_iers(table_path):
                 ("both", updated, updated),
             ):
                 with use_pint_polar_motion(polar), iers.earth_orientation_table.set(ut1):
-                    run = ScanSet(str(archive))
+                    run = ScanSet(str(archive), rest_policy="legacy")
                 changes = {field: summarize(np.asarray([
                     getattr(new, field) - getattr(old, field)
                     for old, new in zip(base.scans, run.scans, strict=True)

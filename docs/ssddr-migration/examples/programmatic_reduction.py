@@ -2,10 +2,10 @@
 
 from dataclasses import replace
 
-from ncu_salsa_rt4 import SpectralDataset
+from ncu_salsa_rt4 import SpectralDataset, TransitionLabelPolicy
 from ncu_salsa_rt4.calibration import manual_calibration, no_calibration
 from ncu_salsa_rt4.programmatic import (
-    FinalDecision, PolarizationPlan, ReductionPlan, ScanDecision, TableCalibration,
+    FinalDecision, PolarizationPlan, ScanDecision, TableCalibration,
     calibrate_final, finish_stack, prepare_observation, reduce_observation, reduce_scan, stack_scans,
 )
 from ncu_salsa_rt4.reduced_fits import write_reduced_fits
@@ -21,10 +21,10 @@ def make_polarization(raw, slot, accepted, baseline, final, calibration):
     return PolarizationPlan(slot, decisions, accepted, final, calibration)
 
 
-def reduce_and_read(raw, plan, destination, *, producer_release):
+def reduce_and_read(raw, plan, destination, *, producer_release, label_policy=TransitionLabelPolicy.REGISTRY):
     """raw is a loaded ScanSet constructed with the caller's requested RAW mode."""
     result = reduce_observation(raw, plan)
-    write_reduced_fits(result.product, destination, producer_release=producer_release)
+    write_reduced_fits(result.product, destination, producer_release=producer_release, label_policy=label_policy)
     return SpectralDataset.from_fits([destination])
 
 

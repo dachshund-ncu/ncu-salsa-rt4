@@ -85,7 +85,7 @@ def test_prepared_view_and_complete_sequential_equivalence(case, tmp_path):
     assert_products(assemble(prepared, plan, finals), traced.product)
     assert_products(traced.product, direct)
     target = tmp_path / "synthetic.fits"
-    write_reduced_fits(traced.product, target, producer_release="1.30")
+    write_reduced_fits(traced.product, target, producer_release="1.30", label_policy="legacy")
     assert target.read_bytes() == (HERE / "products/synthetic-short.fits").read_bytes()
     compare_records(SpectralDataset.from_fits([target])[0], SpectralDataset.from_fits(
         [HERE / "products/synthetic-short.fits"],
@@ -289,7 +289,7 @@ def test_documented_example(case, tmp_path):
     example = Path(__file__).resolve().parents[3] / "docs/ssddr-migration/examples/programmatic_reduction.py"
     workflow = runpy.run_path(str(example))
     path = tmp_path / "example.fits"
-    result = workflow["reduce_and_read"](raw, plan, path, producer_release="1.30")
+    result = workflow["reduce_and_read"](raw, plan, path, producer_release="1.30", label_policy="legacy")
     assert path.read_bytes() == (HERE / "products/synthetic-short.fits").read_bytes()
     assert len(result) == 1
     ordinal = plan.lhc.accepted[0]

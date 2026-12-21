@@ -210,7 +210,7 @@ def verify_case(case, raw, replay, output, bands, warning_events):
     assert all(key.endswith(".labels") for key in remaining), remaining
     version = next(value for key, value, _ in metadata["fits_headers"][0] if key == "VERSION")
     target = output / f"{case}.fits"
-    write_reduced_fits(result.product, target, producer_release=version)
+    write_reduced_fits(result.product, target, producer_release=version, label_policy="legacy")
     return {
         "exact_array_count": len(compared), "historical_keys_covered": sorted(compared),
         "raw_lsr_tolerance_max_difference_kms": deviations, "corrected_v_samples": len(legacy_v),
@@ -247,7 +247,7 @@ def main():
                         assert file_digest(source, "sha256").hexdigest() == spec["sha256"]
                     with warnings.catch_warnings(record=True) as caught:
                         warnings.simplefilter("always")
-                        raw = ScanSet(path, spec["on_off"], compact_memory=True)
+                        raw = ScanSet(path, spec["on_off"], compact_memory=True, rest_policy="legacy")
                     raw_cache[location] = raw, [[w.category.__name__, str(w.message)] for w in caught]
                 raw, events = raw_cache[location]
             reports[case] = verify_case(case, raw, args.replay, args.output, bands, events)

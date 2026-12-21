@@ -2,6 +2,10 @@
 
 `ncu_salsa_rt4.programmatic` composes the accepted reduction, calibration and product operations. It accepts a loaded `ScanSet` or a reusable `PreparedObservation`. The two modes of use share `reduce_scan`, `stack_scans`, `finish_stack` and `calibrate_final`. The product is ready for independent scientific FITS serialization. SSDDR and archive applications supply decisions, resources, progress presentation and publication.
 
+## REST policy and tuning checks in 0.3.0
+
+Load `ScanSet` with native REST by default or pass `rest_policy="legacy"` before preparation. The optional `rest_policy` arguments on `prepare_observation` and `ReductionPlan` assert the recorded mode. Changing modes requires a new load and fresh contributions. To bind a metadata snapshot pass `registry=...` to preparation. Use `prepared.tuning_diagnostics(slot, accepted)` before stacking. Each finished hand carries its `selection`, including differences from the first scan. The product retains scalar RAW provenance on `product.observation.raw_provenance`. [Examples and scientific implications](../spectral-transitions-st1-st2.md)
+
 ## Prepared RAW boundary
 
 `prepare_observation(raw)` captures metadata and uses the existing ordered `ScanSet.mergedScans` rows. It creates occurrence identity through `ObservationIdentity`, indexes raw members and adjacent pairs in archive order, and records the existing pair MJD. Member records retain UTC, MJD, original header `INT`, pointing, Tsys in mK, independent BBC tuning and hardware IDs, and available correction terms. The four first-scan tunings feed S.6B `reduction_grid` with the RAW mode and channel count. Product metadata uses the observation-average MJD and first raw scan values for the historical FITS fields. First-scan sexagesimal components pass through the historical formatter. The existing RAW reader continues to own decimal coordinates and its correction provenance.

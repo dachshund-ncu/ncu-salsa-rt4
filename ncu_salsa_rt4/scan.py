@@ -20,6 +20,16 @@ from itertools import islice
 from operator import itemgetter, methodcaller
 from os import fspath
 
+from .scientific_contracts import RestFrequencyPolicy, RestFrequencyRecord
+
+# Historical RT4 tuning algorithm, including the disputed last entry.
+_LEGACY_REST_MHZ = (
+    1420.405751, 1612.23101, 1665.40184, 1667.35903, 1720.52998,
+    6668.518, 6030.747, 6035.092, 6049.084, 6016.746,
+    4765.562, 4592.976, 4593.098, 4829.664, 2178.595,
+)
+
+
 class ScanLoadError(ValueError):
     """A raw scan could not be read or its input could not be parsed."""
 
@@ -38,27 +48,23 @@ class ScanLoadError(ValueError):
 
 
 class Scan:
-    def __init__(self, filename, onOFF=False):
+    _rest_policy = RestFrequencyPolicy.NATIVE
+
+    @property
+    def rest_policy(self) -> RestFrequencyPolicy:
+        return self._rest_policy
+
+    def __init__(self, filename, onOFF=False, *,
+                 rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.NATIVE,
+                 scan_index: int = 0):
+        self._rest_policy = RestFrequencyPolicy(rest_policy)
+        self.scan_index = scan_index
         self.isOnOff: bool = onOFF
         # constants
         self.c: float = 2.99792458e+5
         self.NN = 8192
-        self.template_restfreqs = [
-            1420.405751, # HI
-            1612.23101,
-            1665.40184,
-            1667.35903,
-            1720.52998,
-            6668.518, # CH3OH
-            6030.747,
-            6035.092,
-            6049.084,
-            6016.746,
-            4765.562,
-            4592.976,
-            4593.098,
-            4829.664,
-            2178.595]
+        if self.rest_policy is RestFrequencyPolicy.LEGACY:
+            self.template_restfreqs = list(_LEGACY_REST_MHZ)
         # read data
         self.fname = filename
         self.read_header_and_data()
@@ -287,6 +293,12 @@ class Scan:
                         raise self._input_error(label, "must be nonzero for Doppler tuning")
                     values.append(value)
             setattr(self, attribute, asarray(values))
+            if field == "REST":
+                self.rest_tokens = tuple(tokens)
+                self.declared_rest_mhz = tuple(values)
+                self.rest_frequencies: tuple[RestFrequencyRecord, ...] = ()
+            elif field == "LO":
+                self.declared_lo_mhz = tuple(values)
 
     def _create_datestring(self) -> str:
         """
@@ -562,12 +574,20 @@ class Scan:
         self.Vdop = self.baryvel + self.lsrvel
 
     def __match_rest_frequencies(self):
-        """Vectorized matching of rest frequencies to templates."""
-        # Convert template to set for O(1) lookup or use np.isin
-        rest_ints = self.rest.astype(int)
-        for tmp in self.template_restfreqs:
-            mask = rest_ints == int(tmp)
-            self.rest[mask] = tmp
+        """Resolve once per parsed scan, before either path computes the sky frequency."""
+        if getattr(self, "rest_frequencies", ()):
+            return
+        if self.rest_policy is RestFrequencyPolicy.LEGACY:
+            rest_ints = self.rest.astype(int)
+            for tmp in self.template_restfreqs:
+                mask = rest_ints == int(tmp)
+                self.rest[mask] = tmp
+        if hasattr(self, "rest_tokens"):
+            self.rest_frequencies = tuple(
+                RestFrequencyRecord(self.scan_index, i + 1, token, self.declared_rest_mhz[i],
+                                    float(self.rest[i]), self.rest_policy)
+                for i, token in enumerate(self.rest_tokens)
+            )
 
 
     def __correct_doppler_shift(self):

@@ -90,7 +90,7 @@ assert report.ut1_iers_b == (paths["ut1_iers_b"] if paths else report.iers_b)
 
 if paths:
     from benchmarks.concurrency_cases import science_arrays, verify_golden
-    verify_golden("astronomy", science_arrays(ScanSet(archive)))
+    verify_golden("astronomy", science_arrays(ScanSet(archive, rest_policy="legacy")))
 else:
     assert ScanSet(archive).noOfScans == 20
 assert initialize_astronomy(**paths) is report

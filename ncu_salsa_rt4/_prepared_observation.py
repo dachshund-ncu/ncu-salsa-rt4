@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from operator import index
 from os import fspath
@@ -11,9 +12,10 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from .observation import ObservationIdentity, _ArrayStorage
-from .reduced_product import ProductObservation
-from .reduction import ReductionGrid, reduction_grid
-from .scientific_contracts import RawReductionProvenance
+from .reduced_product import ProductObservation, TuningDifference
+from .reduction import ReductionGrid, grid_differences, reduction_grid
+from .scientific_contracts import RawReductionProvenance, RestFrequencyPolicy, RestFrequencyRecord
+from .transitions import TransitionRegistry, load_transition_registry
 
 if TYPE_CHECKING:
     from .scan_set import ScanSet
@@ -41,6 +43,12 @@ class RawScanMetadata:
     hardware_ids: tuple[int, ...]
     lsr_kms: float | None
     barycentric_kms: float | None
+    rest_frequencies: tuple[RestFrequencyRecord, ...] = ()
+    observing_mhz: tuple[float, ...] = ()
+    freqa_mhz: tuple[float, ...] = ()
+    bbcfr_mhz: tuple[float, ...] = ()
+    declared_lo_mhz: tuple[float, ...] = ()
+    polarizations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -86,6 +94,23 @@ class PreparedObservation:
     pairs: tuple[PreparedPair, ...]
     bbcs: tuple[PreparedBBC, ...]
 
+    @property
+    def rest_policy(self) -> RestFrequencyPolicy | None:
+        return self.raw_provenance.rest_policy if self.raw_provenance else None
+
+    def tuning_diagnostics(self, bbc_slot: int,
+                           accepted: Iterable[int] | None = None) -> tuple[TuningDifference, ...]:
+        """Compare selected pair members with scan zero before stacking, without filtering."""
+        bbc = self.bbc(bbc_slot)
+        pairs = self.pairs if accepted is None else (self.pair(i) for i in accepted)
+        changes = []
+        for pair in pairs:
+            for scan in pair.members:
+                difference = _compare_tuning(self, bbc, scan)
+                if difference is not None:
+                    changes.append(difference)
+        return tuple(changes)
+
     def pair(self, pair_index: int) -> PreparedPair:
         pair_index = index(pair_index)
         if not 0 <= pair_index < len(self.pairs):
@@ -94,6 +119,47 @@ class PreparedObservation:
 
     def bbc(self, slot: int) -> PreparedBBC:
         return self.bbcs[_bbc_index(slot)]
+
+
+def _compare_tuning(prepared: PreparedObservation, bbc: PreparedBBC,
+                    scan: RawScanMetadata) -> TuningDifference | None:
+    first = prepared.scans[0]
+    i = bbc.slot - 1
+    fields = []
+    for name in ("rest_mhz", "bandwidth_mhz", "systemic_kms", "hardware_ids", "polarizations",
+                  "observing_mhz", "freqa_mhz", "bbcfr_mhz", "declared_lo_mhz"):
+        a, b = getattr(first, name), getattr(scan, name)
+        if a[i:i + 1] != b[i:i + 1]:
+            fields.append(name)
+    # Doppler tuning uses LO and quarter-bandwidth from slot one even for other slots.
+    if i and (first.declared_lo_mhz[:1] != scan.declared_lo_mhz[:1]
+              or first.bandwidth_mhz[:1] != scan.bandwidth_mhz[:1]):
+        fields.append("shared_lo")
+    if first.rest_frequencies and scan.rest_frequencies:
+        if first.rest_frequencies[i].declared_mhz != scan.rest_frequencies[i].declared_mhz:
+            fields.append("declared_rest_mhz")
+    if not fields:
+        return None
+
+    registry = prepared.metadata.registry or load_transition_registry()
+    reference = registry.identify(first.rest_mhz[i] * 1e6).transition
+    current = registry.identify(scan.rest_mhz[i] * 1e6).transition
+    if current != reference:
+        fields.append("transition")
+    compatible = True
+    if {"rest_mhz", "bandwidth_mhz", "systemic_kms"}.intersection(fields):
+        try:
+            grid = reduction_grid(scan.rest_mhz[i], scan.bandwidth_mhz[i], scan.systemic_kms[i],
+                                  prepared.pairs[0].row(bbc.slot).size, on_off=prepared.on_off)
+            compatible = grid_differences(bbc.grid, grid) is None
+        except ValueError:
+            compatible = None  # The later setting cannot define a working grid.
+    possible_phase = (not prepared.on_off and scan.index % 2 == 1
+                      and set(fields) <= {"observing_mhz", "freqa_mhz", "bbcfr_mhz",
+                                          "declared_lo_mhz", "shared_lo"})
+    return TuningDifference(scan.index, bbc.slot, tuple(fields), compatible,
+                            reference.id if reference else None, current.id if current else None,
+                            possible_phase)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -122,11 +188,21 @@ def _scan_metadata(i, scan) -> RawScanMetadata:
         getattr(scan, "INT", None), scan.AZ, scan.EL, tuple(scan.tsys),
         tuple(scan.rest), tuple(scan.bw), tuple(scan.vlsr), tuple(getattr(scan, "bbcnr", ())),
         getattr(scan, "lsrvel", None), getattr(scan, "baryvel", None),
+        tuple(getattr(scan, "rest_frequencies", ())), tuple(getattr(scan, "freq", ())),
+        tuple(getattr(scan, "freqa", ())), tuple(getattr(scan, "bbcfr", ())),
+        tuple(getattr(scan, "declared_lo_mhz", ())), tuple(getattr(scan, "polnames", ())),
     )
 
 
-def prepare_observation(raw: ScanSet, *, integration_seconds: float | None = None) -> PreparedObservation:
+def prepare_observation(raw: ScanSet, *, integration_seconds: float | None = None,
+                        rest_policy: RestFrequencyPolicy | None = None,
+                        registry: TransitionRegistry | None = None) -> PreparedObservation:
     """Capture scalar metadata and borrow existing ScanSet pair rows without reprocessing RAW."""
+    provenance = getattr(raw, "reduction_provenance", None)
+    if rest_policy is not None and (not provenance or provenance.rest_policy != RestFrequencyPolicy(rest_policy)):
+        raise ValueError("REST policy differs from RAW provenance. Load the archive again with the requested policy.")
+    if registry is not None and not isinstance(registry, TransitionRegistry):
+        raise TypeError("Supply a validated TransitionRegistry.")
     if not raw.mergedScans or len(raw.scans) != 2 * len(raw.mergedScans):
         raise ValueError("The observation must contain two raw scans per merged scan.")
     on_off = raw.isOnOff
@@ -137,11 +213,15 @@ def prepare_observation(raw: ScanSet, *, integration_seconds: float | None = Non
     filename = Path(source_path).name if source_path is not None else first.sourcename
     identity = ObservationIdentity.create(filename, source_path)
     scans = tuple(_scan_metadata(i, scan) for i, scan in enumerate(raw.scans))
+    if provenance and any(record.policy != provenance.rest_policy
+                          for scan in scans for record in scan.rest_frequencies):
+        raise ValueError("Scans belong to a different REST policy than the observation.")
     metadata = ProductObservation(
         first.sourcename, raw.mjd, first.isotime,
         (first.rah, first.ram, first.ras), (first.decd, first.decm, first.decs),
         first.AZ, first.EL, scans[0].lsr_kms, scans[0].barycentric_kms,
         integration_seconds=integration_seconds, observation_id=identity.observation_id,
+        raw_provenance=provenance, registry=registry,
     )
     if any(len(values) != 4 for values in (scans[0].rest_mhz, scans[0].bandwidth_mhz,
                                           scans[0].systemic_kms, scans[0].tsys_mk)):
@@ -161,7 +241,7 @@ def prepare_observation(raw: ScanSet, *, integration_seconds: float | None = Non
             raise ValueError(f"Merged scan {i + 1} needs four floating-point rows of {channels} channels.")
         pairs.append(PreparedPair(identity.observation_id, i, pair.mjd, (scans[2 * i], scans[2 * i + 1]),
                                   _borrow(rows)))
-    return PreparedObservation(identity, metadata, on_off, getattr(raw, "reduction_provenance", None),
+    return PreparedObservation(identity, metadata, on_off, provenance,
                                scans, tuple(pairs), tuple(bbcs))
 
 

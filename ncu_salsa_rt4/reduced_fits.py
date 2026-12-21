@@ -3,15 +3,20 @@
 from enum import Enum
 from os import O_EXCL, PathLike, open as open_fd
 from pathlib import Path
+from types import MappingProxyType
 
 import numpy as np
 from astropy.io import fits
 
 from .calibration import Calibration, ImportedCalibration
 from .reduced_product import ProductPolarization, ReducedProduct, SuppliedSpectralProduct
-from .scientific_contracts import SALSA_FITS
+from .scientific_contracts import RestFrequencyPolicy, SALSA_FITS
+from .transitions import TransitionLabelPolicy, TransitionRegistry, load_transition_registry
 
-_TRANSITIONS = {6030.747: "exOH 6031", 6035.092: "exOH 6035", 6668.518: "CH3OH 6668", 22235.080: "H2O 22235"}
+# Byte-replay contract at f4bac30. Keys must stay in binary64 MHz, even for custom registries.
+_LEGACY_LABELS = MappingProxyType({
+    6030.747: "exOH 6031", 6035.092: "exOH 6035", 6668.518: "CH3OH 6668", 22235.080: "H2O 22235",
+})
 
 
 class FitsSerializationProfile(Enum):
@@ -62,7 +67,52 @@ def _calibration_header(header: fits.Header, number: int, pol: str,
     header[f"CALMJD{number}B"] = (epochs[1], "Upper calibration epoch [MJD]")
 
 
-def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpectralProduct) -> None:
+def _transition_header(header: fits.Header, product: ReducedProduct | SuppliedSpectralProduct,
+                       registry: TransitionRegistry | None) -> None:
+    bound = product.observation.registry
+    if registry is not None and not isinstance(registry, TransitionRegistry):
+        raise TypeError("Supply a validated TransitionRegistry.")
+    if registry is not None and bound is not None and registry.digest != bound.digest:
+        raise ValueError("Registry differs from the prepared observation.")
+    registry = registry or bound or load_transition_registry()
+    # Read the unrounded hand declarations already used for the numerical cards.
+    left, right = (registry.identify(header[f"FREQ{n}"]) for n in (1, 2))
+    conflict = left.transition != right.transition
+    if conflict:
+        if left.transition and not right.transition:
+            header["MOLECULE"] = (left.fits_label, "LHC only. RHC unidentified.")
+        else:
+            header["MOLECULE"] = ("UNKNOWN", "No common transition identification")
+        header.add_history("LHC and RHC transition identifications differ. See TRNID1 and TRNID2.")
+    else:
+        header["MOLECULE"] = (left.fits_label, "Transition identification on reference grids")
+    header["TRNVER"] = registry.registry_version
+    header["TRNSHA"] = registry.digest
+    header["TRNCONF"] = (conflict, "Different or partially identified hands")
+    for n, match in enumerate((left, right), 1):
+        header[f"TRNID{n}"] = match.transition.id if match.transition else "UNKNOWN"
+        header[f"TRNMAT{n}"] = match.kind.value
+
+
+def _rest_header(header: fits.Header, product: ReducedProduct | SuppliedSpectralProduct) -> None:
+    raw = product.observation.raw_provenance
+    header["RESTPOL"] = (raw.rest_policy.value if raw else "unknown", "RAW REST handling")
+    for n, row in enumerate((product.lhc, product.rhc), 1):
+        if raw and raw.rest_frequencies:
+            first = raw.rest_frequencies[0][row.bbc_slot - 1]
+            header[f"RDECL{n}"] = (first.declared_mhz * 1e6, "First scan declared REST [Hz]")
+            header[f"RCHANG{n}"] = (first.replaced, "First scan REST changed by legacy matching")
+        if isinstance(row, ProductPolarization) and row.selection:
+            differences = row.selection.differences
+            header[f"TUNDIFF{n}"] = (len(differences), "Selected scans differing from first tuning")
+            header[f"TUNGRID{n}"] = (all(d.grid_compatible is True for d in differences),
+                                     "All selected working grids compatible")
+            if any("transition" in d.fields for d in differences):
+                header.add_history(f"Hand {n} includes different transitions. Label refers to first scan.")
+
+
+def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpectralProduct,
+                     policy: TransitionLabelPolicy, registry: TransitionRegistry | None) -> None:
     obs = product.observation
     lhc = product.lhc
     lhc_grid = lhc.grid if isinstance(lhc, ProductPolarization) else lhc
@@ -101,7 +151,11 @@ def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpec
         header[key] = (float(value) if value is not None and np.isfinite(value) else None, comment)
     header["DOPP_VTO"] = (0.0, "Residual Doppler correction on LSR grid [km/s]")
     header["RESTFRQ"] = rest * 1e6
-    header["MOLECULE"] = (_TRANSITIONS.get(rest, "UNKNOWN"), "Nominal transition for LHC rest setting")
+    if policy is TransitionLabelPolicy.LEGACY:
+        if registry is not None:
+            raise ValueError("The historical label policy does not accept a registry.")
+        # Keep the original value, comment and position in the historical schema.
+        header["MOLECULE"] = (_LEGACY_LABELS.get(rest, "UNKNOWN"), "Nominal transition for LHC rest setting")
     header["TIME"] = obs.first_utc
     header["AZ"] = float(round(obs.az_deg, 4))
     header["Z"] = float(round(90.0 - obs.el_deg, 4))
@@ -126,10 +180,18 @@ def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpec
         header[f"VEL_MAX{number}"] = (float(velocity[-1] if validated else velocity.max()),
                                      f"{pol} maximum radio LSR velocity [km/s]")
         _calibration_header(header, number, pol, row.spectrum.calibration if validated else row.calibration)
+    if policy is TransitionLabelPolicy.REGISTRY:
+        _transition_header(header, product, registry)
+        _rest_header(header, product)
+    elif obs.raw_provenance and obs.raw_provenance.rest_policy is RestFrequencyPolicy.NATIVE:
+        # Legacy labels alone cannot make native tuning a historical product.
+        _rest_header(header, product)
 
 
 def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, producer_release: str | None,
-                       profile: FitsSerializationProfile = FitsSerializationProfile.STRICT) -> fits.HDUList:
+                       profile: FitsSerializationProfile = FitsSerializationProfile.STRICT,
+                       label_policy: TransitionLabelPolicy = TransitionLabelPolicy.REGISTRY,
+                       registry: TransitionRegistry | None = None) -> fits.HDUList:
     """Build caller-owned HDUs. Supplied products require the SSDDR_SUPPLIED profile."""
     if producer_release is not None and not isinstance(producer_release, str):
         raise ValueError("Producer release must be text or None.")
@@ -157,7 +219,7 @@ def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, pro
             unit = None  # The numerical product remains valid when a label cannot be encoded.
         columns.append(fits.Column(name=f"Pol {number}", format="E", unit=unit, array=samples))
     table = fits.BinTableHDU.from_columns(columns)
-    _spectral_header(table.header, product)
+    _spectral_header(table.header, product, TransitionLabelPolicy(label_policy), registry)
     return fits.HDUList([_primary_hdu(producer_release), table])
 
 
@@ -168,10 +230,13 @@ def _open_exclusive(path, flags):
 
 def write_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, destination: str | PathLike, *,
                        producer_release: str | None,
-                       profile: FitsSerializationProfile = FitsSerializationProfile.STRICT) -> None:
+                       profile: FitsSerializationProfile = FitsSerializationProfile.STRICT,
+                       label_policy: TransitionLabelPolicy = TransitionLabelPolicy.REGISTRY,
+                       registry: TransitionRegistry | None = None) -> None:
     """Write to a new explicit path, removing a partial file if serialization fails."""
     path = Path(destination)
-    with build_reduced_fits(product, producer_release=producer_release, profile=profile) as hdus:
+    with build_reduced_fits(product, producer_release=producer_release, profile=profile,
+                            label_policy=label_policy, registry=registry) as hdus:
         stream = open(path, "wb", opener=_open_exclusive)
         try:
             with stream:

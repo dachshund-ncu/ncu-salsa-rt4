@@ -3,9 +3,11 @@
 Evidence concerns the implementation or provenance, not physical correctness.
 Profiles are deliberately not accepted as algorithm-selection arguments.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING
+
+from .transitions import TransitionMatch, TransitionRegistry, load_transition_registry
 
 if TYPE_CHECKING:
     from .astronomy import AstronomyDiagnostics
@@ -22,6 +24,7 @@ class Evidence(StrEnum):
 
 class ProfileId(StrEnum):
     SALSA_RAW = "legacy_salsa_raw_v1"
+    SALSA_RAW_NATIVE = "salsa_raw_native_v1"
     SALSA_FITS = "legacy_salsa_fits_v1"
     DESKTOP = "rt4svpp_desktop_2.10"
     SSDDR = "ssddr_reduction_export_v1"
@@ -197,7 +200,15 @@ SSDDR = ScientificProfile(
     edge_policy="baseline exclusion uses edge fraction; export does not apply reader zero mask",
 )
 
-SCIENTIFIC_PROFILES = (SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR)
+SALSA_RAW_NATIVE = replace(
+    SALSA_RAW, id=ProfileId.SALSA_RAW_NATIVE, source_revision="0.3.0",
+    coordinates=replace(
+        SALSA_RAW.coordinates,
+        reconstruction="radio topocentric tracking with declared REST, shared LO[0]-BW[0]/4, "
+                       "8192-bin FFT, 4096 selected bins per BBC, no authoritative physical axis",
+    ),
+)
+SCIENTIFIC_PROFILES = (SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR, SALSA_RAW_NATIVE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,6 +243,35 @@ class FitsUpstreamProvenance:
 UNKNOWN_FITS_UPSTREAM = FitsUpstreamProvenance()
 
 
+class RestFrequencyPolicy(StrEnum):
+    """Select the scientific REST input before RAW tuning."""
+
+    NATIVE = "native"
+    LEGACY = "legacy"
+
+
+@dataclass(frozen=True, slots=True)
+class RestFrequencyRecord:
+    """One zero-based scan occurrence and one-based BBC in file order."""
+
+    scan_index: int
+    bbc_slot: int
+    token: str
+    declared_mhz: float
+    effective_mhz: float
+    policy: RestFrequencyPolicy
+
+    @property
+    def replaced(self) -> bool:
+        return self.policy is RestFrequencyPolicy.LEGACY and self.declared_mhz != self.effective_mhz
+
+    def identify(self, registry: TransitionRegistry | None = None) -> TransitionMatch:
+        """Identify the effective setting on demand, independently of scientific processing."""
+        if registry is None:
+            registry = load_transition_registry()
+        return registry.identify(self.effective_mhz * 1e6)
+
+
 class RawMode(StrEnum):
     FREQUENCY_SWITCH = "frequency_switch"
     ON_OFF = "on_off"
@@ -250,7 +290,9 @@ class RawReductionProvenance:
     bbc_count: int = 4
     pairing: str = "adjacent archive members; (first_mK/1000-second_mK/1000)/2"
     folding_applied: bool = False
+    rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.NATIVE
+    rest_frequencies: tuple[tuple[RestFrequencyRecord, ...], ...] = ()
 
     @property
     def profile(self) -> ScientificProfile:
-        return SALSA_RAW
+        return SALSA_RAW_NATIVE if self.rest_policy is RestFrequencyPolicy.NATIVE else SALSA_RAW

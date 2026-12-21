@@ -7,7 +7,7 @@ import pytest
 
 from ncu_salsa_rt4.noise import LEGACY_SALSA_FITS_RMS
 from ncu_salsa_rt4 import (
-    DESKTOP, SALSA_FITS, SALSA_RAW, SSDDR, SCIENTIFIC_PROFILES, Evidence, BandwidthMeaning,
+    DESKTOP, SALSA_FITS, SALSA_RAW, SALSA_RAW_NATIVE, SSDDR, SCIENTIFIC_PROFILES, Evidence, BandwidthMeaning,
     IntegrationBounds, NativeVelocityAxis, RawMode, SpectralDataset,
     SpacingRule, FitsSpectrum,
 )
@@ -18,7 +18,9 @@ from .regression.environment import load_manifest, reference_astronomy
 
 def test_profiles_are_versioned_frozen_and_serializable():
     profiles = json.loads(json.dumps([asdict(profile) for profile in SCIENTIFIC_PROFILES]))
-    assert len({row["id"] for row in profiles}) == 4
+    assert len({row["id"] for row in profiles}) == 5
+    assert "declared REST" in SALSA_RAW_NATIVE.coordinates.reconstruction
+    assert "matched rest templates" in SALSA_RAW.coordinates.reconstruction
     assert SALSA_FITS.coordinates.spacing is SpacingRule.DECLARED_RANGE_OVER_N_MINUS_ONE
     assert DESKTOP.coordinates.spacing is SpacingRule.DECLARED_RANGE_OVER_N
     assert SALSA_RAW.coordinates.spacing is SpacingRule.NOMINAL_OVER_N

@@ -24,7 +24,8 @@ from tests.reference.ssddr.test_calibration_products import sample_product
 
 
 REFERENCE = json.loads(Path(__file__).with_name("supplied_compatibility.json").read_text())
-OPTIONS = dict(producer_release=REFERENCE["producer_release"], profile=FitsSerializationProfile.SSDDR_SUPPLIED)
+OPTIONS = dict(producer_release=REFERENCE["producer_release"], profile=FitsSerializationProfile.SSDDR_SUPPLIED,
+               label_policy="legacy")
 
 
 def project_session(obs, spectra, bbcs, frequency, velocity, factors, provenance, bindings=None):

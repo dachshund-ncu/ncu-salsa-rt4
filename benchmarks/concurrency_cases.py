@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.error import URLError
 
-from .workloads import observation_input, science_arrays
+from .workloads import historical_rest_options, observation_input, science_arrays
 
 RAW = ("astronomy", "frequency_switch", "on_off")
 
@@ -132,7 +132,8 @@ def raw_observation(plan, case, nested=False):
 
     path, info = plan["raw"][case]
     options = {"compact_memory": True} if plan.get("compact_memory") else {}
-    return ScanSet(path, on_off=info["on_off"], use_multithreaded_utils=nested, **options)
+    return ScanSet(path, on_off=info["on_off"], use_multithreaded_utils=nested,
+                   **historical_rest_options(ScanSet), **options)
 
 
 def fits_collection(plan):

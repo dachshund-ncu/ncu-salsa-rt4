@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from operator import index
 from typing import TYPE_CHECKING, Literal
+import warnings
 
 import numpy as np
 
@@ -29,14 +30,17 @@ from .calibration import (
     table_calibration,
 )
 from .observation import _ArrayStorage
-from .reduced_product import ProductObservation, ProductPolarization, ReducedProduct
+from .reduced_product import (
+    ProductObservation, ProductPolarization, ReducedProduct, SelectionProvenance, TuningDifference,
+)
 from .reduction import BaselineFit, FinalBaseline, ScanFit
-from .scientific_contracts import RawReductionProvenance
+from .scientific_contracts import RawReductionProvenance, RestFrequencyPolicy
 
 if TYPE_CHECKING:
     from .scan_set import ScanSet
 
 __all__ = [
+    "TuningDifference", "TuningWarning", "SelectionProvenance",
     "ObservationDiagnostics", "PreparedBBC", "PreparedObservation", "PreparedPair", "RawScanMetadata",
     "prepare_observation", "observation_diagnostics",
     "ScanBaseline", "ScanDecision", "FinalDecision", "TableCalibration", "PolarizationPlan", "ReductionPlan",
@@ -126,9 +130,19 @@ class PolarizationPlan:
 
 @dataclass(frozen=True, slots=True)
 class ReductionPlan:
+    """An optional REST policy asserts how the input was already tuned."""
     lhc: PolarizationPlan
     rhc: PolarizationPlan
     allow_grid_mismatch: bool = False
+    rest_policy: RestFrequencyPolicy | None = field(default=None, kw_only=True)
+
+    def __post_init__(self):
+        if self.rest_policy is not None:
+            object.__setattr__(self, "rest_policy", RestFrequencyPolicy(self.rest_policy))
+
+
+class TuningWarning(UserWarning):
+    """Selected scans differ from the first-scan settings. Arithmetic is unchanged."""
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -181,6 +195,7 @@ class StackedSpectrum:
     bbc: PreparedBBC
     accepted: tuple[int, ...]
     _mean: _ArrayStorage = field(repr=False)
+    selection: SelectionProvenance
 
     @property
     def mean(self) -> np.ndarray:
@@ -207,6 +222,7 @@ class FinalReduction:
     accepted: tuple[int, ...]
     decision: FinalDecision
     unscaled: UnscaledSpectrum
+    selection: SelectionProvenance
     baseline_fit: BaselineFit | None
     edit_mask: np.ndarray | None = field(repr=False)
     interpolated: np.ndarray | None = field(repr=False)
@@ -296,8 +312,16 @@ def stack_scans(
             raise ValueError("Accepted scan membership contains a duplicate pair.")
         selected[pair_index] = None
         rows.append(contribution.samples)
+    differences = prepared.tuning_diagnostics(bbc.slot, selected)
+    selection = SelectionProvenance(prepared.identity.observation_id, bbc.slot,
+                                    prepared.rest_policy, tuple(selected), differences)
+    if prepared.rest_policy is RestFrequencyPolicy.NATIVE and any(
+        not change.possible_switch_phase for change in differences
+    ):
+        warnings.warn(f"BBC {bbc.slot} has differing scan settings. Stacking by index on the first "
+                      "grid. Inspect selection.differences.", TuningWarning, stacklevel=2)
     mean = reduction.stack_mean(rows, channel_count=bbc.grid.velocity_kms.size)
-    return StackedSpectrum(prepared.metadata, bbc, tuple(selected), _ArrayStorage.capture(mean))
+    return StackedSpectrum(prepared.metadata, bbc, selection.accepted, _ArrayStorage.capture(mean), selection)
 
 
 def finish_stack(
@@ -316,7 +340,7 @@ def finish_stack(
         fit = None
     interpolated = unscaled.samples if result.interpolated is result.spectrum else result.interpolated
     return FinalReduction(stack.observation, stack.bbc, stack.accepted, decision, unscaled,
-                          fit, result.edit_mask, interpolated)
+                          stack.selection, fit, result.edit_mask, interpolated)
 
 
 def calibrate_final(
@@ -338,7 +362,8 @@ def calibrate_final(
             raise ValueError(f"{polarization} table calibration coordinates differ from the final row.")
     scaled = apply_calibration(final.unscaled, decision)
     return ProductPolarization(scaled, bbc.grid, bbc_slot=bbc.slot, systemic_kms=bbc.systemic_kms,
-                               hardware_id=bbc.hardware_id, first_tsys_mk=bbc.first_tsys_mk)
+                               hardware_id=bbc.hardware_id, first_tsys_mk=bbc.first_tsys_mk,
+                               selection=final.selection)
 
 
 def _check_plan(prepared: PreparedObservation, plan: PolarizationPlan) -> None:
@@ -372,6 +397,8 @@ def reduce_observation(
         prepared = prepare_observation(raw)
     else:
         prepared = raw
+    if plan.rest_policy is not None and prepared.rest_policy != plan.rest_policy:
+        raise ValueError("REST policy differs from the plan. Load the archive again with the requested policy.")
     left = prepared.bbc(plan.lhc.bbc_slot).grid
     right = prepared.bbc(plan.rhc.bbc_slot).grid
     if reduction.grid_differences(left, right) is not None and not plan.allow_grid_mismatch:

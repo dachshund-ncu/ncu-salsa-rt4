@@ -1,0 +1,28 @@
+# Metadata identification only. Bounds are inclusive Hz.
+schema_version: 1
+registry_version: "1.0"
+transitions:
+  ch3oh_6668:
+    molecule: CH3OH
+    fits_label: CH3OH 6668
+    rest_frequency_hz: 6668518000
+    frequency_range_hz: [6652518000, 6684518000]
+  ch3oh_12178:
+    molecule: CH3OH
+    fits_label: CH3OH 12178
+    rest_frequency_hz: 12178595000
+    frequency_range_hz: [12162595000, 12194595000]
+    references: ["Müller et al. 2004, A&A 428, Table 2"]
+  h2o_22235:
+    molecule: H2O
+    fits_label: H2O 22235
+    rest_frequency_hz: 22235080000
+    frequency_range_hz: [22219080000, 22251080000]
+  exoh_6031:
+    molecule: OH
+    fits_label: exOH 6031
+    rest_frequency_hz: 6030747000
+  exoh_6035:
+    molecule: OH
+    fits_label: exOH 6035
+    rest_frequency_hz: 6035092000

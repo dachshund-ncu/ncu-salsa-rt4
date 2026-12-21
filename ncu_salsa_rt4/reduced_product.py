@@ -21,7 +21,8 @@ from .reduction import (
     grid_differences,
     stokes_from_circular,
 )
-from .scientific_contracts import SSDDR
+from .scientific_contracts import SSDDR, RawReductionProvenance, RestFrequencyPolicy
+from .transitions import TransitionRegistry
 
 Sexagesimal = tuple[str | int | float, str | int | float, str | int | float]
 _ISOT = re.compile(r"(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?", re.ASCII)
@@ -34,6 +35,28 @@ def _sexagesimal(parts: Sexagesimal, suffixes: str) -> str:
         raise ValueError("Coordinates require three numeric sexagesimal components.")
     padded = [part.zfill(3 if part.startswith("-") else 2) for part in fields]
     return "".join(part + suffix for part, suffix in zip(padded, suffixes, strict=True))
+
+
+@dataclass(frozen=True, slots=True)
+class TuningDifference:
+    """One selected occurrence compared with the first scan in the same slot."""
+
+    scan_index: int
+    bbc_slot: int
+    fields: tuple[str, ...]
+    grid_compatible: bool | None
+    reference_transition_id: str | None
+    transition_id: str | None
+    possible_switch_phase: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionProvenance:
+    observation_id: str
+    bbc_slot: int
+    rest_policy: RestFrequencyPolicy | None
+    accepted: tuple[int, ...]
+    differences: tuple[TuningDifference, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +74,8 @@ class ProductObservation:
     barycentric_kms: float | None = None
     integration_seconds: float | None = None
     observation_id: str | None = None
+    raw_provenance: RawReductionProvenance | None = field(default=None, kw_only=True, repr=False)
+    registry: TransitionRegistry | None = field(default=None, kw_only=True, repr=False)
     source_ra: str = field(init=False)
     source_dec: str = field(init=False)
 
@@ -80,6 +105,7 @@ class ProductPolarization:
     """One selected BBC grid, its working row and first-raw-scan settings."""
 
     spectrum: CalibratedSpectrum
+    selection: SelectionProvenance | None
     bbc_slot: int
     systemic_kms: float
     hardware_id: int | None
@@ -92,7 +118,7 @@ class ProductPolarization:
 
     def __init__(self, spectrum: CalibratedSpectrum, grid: ReductionGrid, *,
                  bbc_slot: int, systemic_kms: float, hardware_id: int | None = None,
-                 first_tsys_mk: float | None = None):
+                 first_tsys_mk: float | None = None, selection: SelectionProvenance | None = None):
         if not isinstance(spectrum, CalibratedSpectrum):
             raise TypeError("A ProductPolarization requires a CalibratedSpectrum.")
         slot = index(bbc_slot)
@@ -112,6 +138,9 @@ class ProductPolarization:
                     or not (axis[1:] > axis[:-1]).all()):
                 raise ValueError("Both working axes must be finite, increasing and match the spectrum.")
         rms = final_spectrum_noise(row)
+        if selection is not None and selection.bbc_slot != slot:
+            raise ValueError("Selected BBC differs from the reduction provenance.")
+        object.__setattr__(self, "selection", selection)
         object.__setattr__(self, "spectrum", spectrum)
         object.__setattr__(self, "bbc_slot", slot)
         object.__setattr__(self, "systemic_kms", float(systemic_kms))
@@ -160,6 +189,13 @@ class ReducedProduct:
                  rhc: ProductPolarization, *, allow_grid_mismatch: bool = False):
         if not isinstance(lhc, ProductPolarization) or not isinstance(rhc, ProductPolarization):
             raise TypeError("A ReducedProduct requires validated ProductPolarization rows.")
+        raw = observation.raw_provenance
+        for row in (lhc, rhc):
+            if row.selection is not None and (
+                row.selection.observation_id != observation.observation_id
+                or row.selection.rest_policy != (raw.rest_policy if raw else None)
+            ):
+                raise ValueError("Polarization belongs to a different observation or REST policy.")
         left = lhc.spectrum.samples
         right = rhc.spectrum.samples
         if left.shape != right.shape:

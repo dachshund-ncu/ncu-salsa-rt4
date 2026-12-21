@@ -27,7 +27,18 @@ if TYPE_CHECKING:
     )
     from ._process_fits import FitsIngestionPool as FitsIngestionPool
     from .dataset import SpectralDataset as SpectralDataset, ExcludedObservation as ExcludedObservation
+    from .transitions import (
+        MatchKind as MatchKind,
+        Transition as Transition,
+        TransitionLabelPolicy as TransitionLabelPolicy,
+        TransitionMatch as TransitionMatch,
+        TransitionRegistry as TransitionRegistry,
+        load_transition_registry as load_transition_registry,
+    )
     from .scientific_contracts import (
+        RestFrequencyPolicy as RestFrequencyPolicy,
+        RestFrequencyRecord as RestFrequencyRecord,
+        SALSA_RAW_NATIVE as SALSA_RAW_NATIVE,
         Evidence as Evidence,
         ProfileId as ProfileId,
         SpacingRule as SpacingRule,
@@ -48,6 +59,15 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS = {
+    "RestFrequencyPolicy": "scientific_contracts",
+    "RestFrequencyRecord": "scientific_contracts",
+    "SALSA_RAW_NATIVE": "scientific_contracts",
+    "Transition": "transitions",
+    "TransitionRegistry": "transitions",
+    "TransitionMatch": "transitions",
+    "TransitionLabelPolicy": "transitions",
+    "MatchKind": "transitions",
+    "load_transition_registry": "transitions",
     "Evidence": "scientific_contracts",
     "ProfileId": "scientific_contracts",
     "SpacingRule": "scientific_contracts",
@@ -93,7 +113,7 @@ _EXPORTS = {
 }
 _SUBMODULES = ("scan", "scan_set", "scan_merged", "fits_spectrum", "fits_cube",
                "spectral_analysis", "scientific_exports", "time_series_analysis", "reduction",
-               "calibration", "reduced_product", "reduced_fits", "programmatic", "noise")
+               "calibration", "reduced_product", "reduced_fits", "programmatic", "noise", "transitions")
 __all__ = [*_EXPORTS, *_SUBMODULES]
 
 

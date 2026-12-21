@@ -5,6 +5,29 @@ NCU SALSA is a high-performance Python library developed for processing of the s
 
 
 
+## REST handling in 0.3.0
+
+**RAW reduction now preserves the declared rest frequency of every scan and BBC.**
+For example, 6668.519 MHz remains 6668.519 MHz for tuning and calibration and
+is exported as 6668519000 Hz with the label `CH3OH 6668`. Reprocessing an
+observation can change the spectrum if earlier software replaced its REST.
+
+```python
+from ncu_salsa_rt4 import RestFrequencyPolicy, ScanSet, load_transition_registry
+
+raw = ScanSet(tar_bz2_archive)  # Native REST
+setting = raw.scans[0].rest_frequencies[2]  # First scan, BBC slot 3
+match = setting.identify(load_transition_registry())
+print(setting.declared_mhz, setting.effective_mhz, match.fits_label, match.offset_hz)
+historical = ScanSet(tar_bz2_archive, rest_policy=RestFrequencyPolicy.LEGACY)
+```
+
+For a complete historical replay also pass `label_policy="legacy"` to
+`write_reduced_fits`. The default metadata registry supports two methanol
+lines, water and two excited OH lines. Identification never retunes the data.
+See [policy, examples, compatibility and measurements](docs/spectral-transitions-st1-st2.md)
+and the [changelog](CHANGELOG.md).
+
 ## 🌌 Core Purpose
 In digital radio spectroscopy, signals are digitized and quantized (typically 2-level or 3-level). This process introduces non-linear distortions in the correlation. NCU SALSA implements the **Van Vleck Correction** to recover the true analog correlation from quantized samples, alongside precise Earth-rotation and orbital velocity compensations.
 

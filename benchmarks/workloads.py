@@ -50,6 +50,11 @@ def fingerprint(observation):
     return digest.hexdigest()
 
 
+def historical_rest_options(scan_set):
+    """Use Phase 2 REST for golden comparisons, including on pre-policy control revisions."""
+    return {"rest_policy": "legacy"} if hasattr(scan_set, "rest_policy") else {}
+
+
 def verify_observation(observation, case, optimized):
     import numpy as np
 
@@ -108,7 +113,7 @@ def raw_worker(task, manifest):
 
     def load():
         return ScanSet(str(path), on_off=input_row["on_off"], use_optimized_methods=task["optimized"],
-                       use_multithreaded_utils=task["threaded"])
+                       use_multithreaded_utils=task["threaded"], **historical_rest_options(ScanSet))
 
     # First observation in this process initializes time/ephemeris work after package setup.
     before_first = process_metrics()

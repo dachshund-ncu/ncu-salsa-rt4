@@ -2,6 +2,10 @@
 
 `ncu_salsa_rt4.reduced_product` assembles an SSDDR working-spectrum product. `ncu_salsa_rt4.reduced_fits` constructs and writes its historical FITS projection. The product holds scientific inputs and results while the application owns destinations and publication. See the [S.6A FITS acceptance criteria](scientific-contracts.md#fits-writer-acceptance).
 
+## 0.3.0 metadata selection
+
+Both writers use registry labels by default. Supply an optional `registry=load_transition_registry(path)` snapshot or choose `label_policy="legacy"` for historical labels. For byte replay select both legacy RAW tuning and legacy labels. The historical table below describes the earlier profile. The [current FITS cards and conflict rules](../spectral-transitions-st1-st2.md#fits-contract) document how the production profile extends it.
+
 ## Working product
 
 | Input or result | Contract |

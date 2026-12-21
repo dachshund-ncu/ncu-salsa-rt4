@@ -27,6 +27,7 @@ def capture_parser(tmp_path, monkeypatch):
         root = scratch / roots.pop()
         captured.append([(file.relative_to(root), file.read_bytes()) for file in files])
         assert all(Path(path).is_file() for path in paths)
+        return []  # No parsed scans in this extraction-only stub.
 
     # Stop at the parser boundary. The reduction and parser are covered by the science suite.
     monkeypatch.setattr(ScanSet, "read_scans_from_filenames", read_scans)

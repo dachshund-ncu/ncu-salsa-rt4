@@ -219,7 +219,7 @@ def compare_fits_and_readers(case, bands, output, replay=None):
     product, release = frozen_product(case, bands, replay)
     reference = (HERE / "products" if replay is None else replay) / f"{case}.fits"
     generated = output / reference.name
-    write_reduced_fits(product, generated, producer_release=release)
+    write_reduced_fits(product, generated, producer_release=release, label_policy="legacy")
     with fits.open(reference, memmap=False) as expected, fits.open(generated, memmap=False) as actual:
         assert len(actual) == len(expected) == 2
         actual.verify("exception")
