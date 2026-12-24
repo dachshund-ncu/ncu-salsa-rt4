@@ -1,0 +1,965 @@
+{
+  "previous_sha256": "5a541eab82dc74e6bd6f41eb9180f887a15b0fb2b53a02d4056eea34cfc3468e",
+  "current_sha256": "eb127f62f96b107c7f893849eb4afdb36d830db7f6c10316f961b57824436f37",
+  "raw_files": 42,
+  "raw": [
+    {
+      "archive": "212p06_20140810.tar.bz2",
+      "date": "2014-08-10",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "75p76_20180701.tar.bz2",
+      "date": "2018-08-01",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "cepa_20220208.tar.bz2",
+      "date": "2022-02-08",
+      "token": "6668.519",
+      "declared_mhz": 6668.519,
+      "bounded_mhz": 6668.518,
+      "correction_hz": -1000.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          7,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          8,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 20,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 1000.0
+    },
+    {
+      "archive": "g111p25_20220225.tar.bz2",
+      "date": "2022-02-25",
+      "token": "6668.519",
+      "declared_mhz": 6668.519,
+      "bounded_mhz": 6668.518,
+      "correction_hz": -1000.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          7,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          8,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 20,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 1000.0
+    },
+    {
+      "archive": "g12p89_20160517.tar.bz2",
+      "date": "2016-05-17",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g21p023_20200313.tar.bz2",
+      "date": "2020-03-13",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 20,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g22p356_20131204.tar.bz2",
+      "date": "2013-12-04",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 60,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g23p207_20180120.tar.bz2",
+      "date": "2018-01-20",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g24p148_20170102.tar.bz2",
+      "date": "2017-01-02",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g25p411_20140920.tar.bz2",
+      "date": "2014-09-20",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g28p817_20180803.tar.bz2",
+      "date": "2018-08-03",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g30p398_20160517.tar.bz2",
+      "date": "2016-05-17",
+      "token": "6668.518",
+      "declared_mhz": 6668.518,
+      "bounded_mhz": 6668.518,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 30,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g32p74_20260225.tar.bz2",
+      "date": "2026-02-25",
+      "token": "6668.519",
+      "declared_mhz": 6668.519,
+      "bounded_mhz": 6668.518,
+      "correction_hz": -1000.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 20,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 1000.0
+    },
+    {
+      "archive": "g32p74_20260226.tar.bz2",
+      "date": "2026-02-26",
+      "token": "6668.519",
+      "declared_mhz": 6668.519,
+      "bounded_mhz": 6668.518,
+      "correction_hz": -1000.0,
+      "bandwidth_mhz": 4.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 20,
+      "previous": "ch3oh_6668",
+      "current": "ch3oh_6668",
+      "offset_hz": 1000.0
+    },
+    {
+      "archive": "g111p25_20160913.tar.bz2",
+      "date": "2016-09-13",
+      "token": "22235.080",
+      "declared_mhz": 22235.08,
+      "bounded_mhz": 22235.08,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 8.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 40,
+      "previous": "h2o_22235",
+      "current": "h2o_22235",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g111p25_20161026.tar.bz2",
+      "date": "2016-10-25",
+      "token": "22235.080",
+      "declared_mhz": 22235.08,
+      "bounded_mhz": 22235.08,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 8.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 40,
+      "previous": "h2o_22235",
+      "current": "h2o_22235",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g111p25_20170205.tar.bz2",
+      "date": "2017-02-05",
+      "token": "22235.080",
+      "declared_mhz": 22235.08,
+      "bounded_mhz": 22235.08,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 8.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 40,
+      "previous": "h2o_22235",
+      "current": "h2o_22235",
+      "offset_hz": 0.0
+    },
+    {
+      "archive": "g111p25_20170318.tar.bz2",
+      "date": "2017-03-18",
+      "token": "22235.080",
+      "declared_mhz": 22235.08,
+      "bounded_mhz": 22235.08,
+      "correction_hz": 0.0,
+      "bandwidth_mhz": 8.0,
+      "slot_bbc_pol": [
+        [
+          1,
+          1,
+          "A"
+        ],
+        [
+          2,
+          2,
+          "C"
+        ],
+        [
+          3,
+          3,
+          "A"
+        ],
+        [
+          4,
+          4,
+          "C"
+        ]
+      ],
+      "scans_per_slot": 40,
+      "previous": "h2o_22235",
+      "current": "h2o_22235",
+      "offset_hz": 0.0
+    }
+  ],
+  "products": [
+    {
+      "collection": "archive",
+      "files": 59692,
+      "byte_duplicates_by_folder": {
+        "m_band": 4
+      },
+      "repeated_object_date_freq_by_hz": {
+        "6668518000.0": 3,
+        "6668518070.0": 22
+      },
+      "groups": [
+        {
+          "folder": "m_band",
+          "software": "MYLOVE",
+          "version": "1.0",
+          "header": {
+            "FREQ": 6668518000.0,
+            "RESTFRQ": 6668518000.0,
+            "MOLECULE": "CH3OH 6668"
+          },
+          "first": "2022-01-02T19:35:38",
+          "last": "2026-10-30T07:46:13",
+          "by_year": {
+            "2022": 3970,
+            "2023": 7267,
+            "2024": 4431,
+            "2025": 551,
+            "2026": 235
+          },
+          "count": 16454,
+          "previous": "ch3oh_6668",
+          "current": "ch3oh_6668",
+          "offset_hz": 0.0
+        },
+        {
+          "folder": "m_band",
+          "software": "MYLOVE",
+          "version": "-----",
+          "header": {
+            "FREQ": 6668518070.0,
+            "RESTFRQ": 6668518070.0,
+            "MOLECULE": "CH3OH 6668"
+          },
+          "first": "2009-06-22T15:38:42",
+          "last": "2022-03-03T10:16:24",
+          "by_year": {
+            "2009": 2307,
+            "2010": 4286,
+            "2011": 4480,
+            "2012": 4144,
+            "2013": 1852,
+            "2014": 2500,
+            "2015": 3769,
+            "2016": 2947,
+            "2017": 2942,
+            "2018": 3044,
+            "2019": 3771,
+            "2020": 2262,
+            "2021": 3425,
+            "2022": 677
+          },
+          "count": 42406,
+          "previous": "ch3oh_6668",
+          "current": "ch3oh_6668",
+          "offset_hz": 70.0
+        },
+        {
+          "folder": "x_band",
+          "software": "MYLOVE",
+          "version": "-----",
+          "header": {
+            "FREQ": 12178594730.0,
+            "RESTFRQ": 12178594730.0,
+            "MOLECULE": "CH3OH 6668"
+          },
+          "first": "2019-08-01T11:36:00",
+          "last": "2022-01-05T17:56:46",
+          "by_year": {
+            "2019": 127,
+            "2020": 99,
+            "2021": 247,
+            "2022": 8
+          },
+          "count": 481,
+          "previous": "ch3oh_12178",
+          "current": "ch3oh_12178",
+          "offset_hz": -270.0
+        },
+        {
+          "folder": "x_band",
+          "software": "MYLOVE",
+          "version": "1.0",
+          "header": {
+            "FREQ": 12178595000.0,
+            "RESTFRQ": 12178595000.0,
+            "MOLECULE": "CH3OH 12178"
+          },
+          "first": "2021-12-06T07:27:01",
+          "last": "2022-06-17T17:28:48",
+          "by_year": {
+            "2021": 20,
+            "2022": 285
+          },
+          "count": 305,
+          "previous": "ch3oh_12178",
+          "current": "ch3oh_12178",
+          "offset_hz": 0.0
+        },
+        {
+          "folder": "k_band",
+          "software": "simpleSingleDishDataReductor",
+          "version": "Online 0.5.0",
+          "header": {
+            "FREQ": 22235080000.0,
+            "RESTFRQ": 22235080000.0,
+            "FREQ1": 22235080000.0,
+            "FREQ2": 22235080000.0,
+            "MOLECULE": "H2O 22235",
+            "RESTPOL": "legacy_bounded",
+            "RDECL1": 22235080000.0,
+            "RDECL2": 22235080000.0,
+            "RCHANG1": false,
+            "RCHANG2": false,
+            "RDECIS1": "correction_not_configured",
+            "RDECIS2": "correction_not_configured",
+            "RCORR1": 0.0,
+            "RCORR2": 0.0,
+            "TRNID1": "h2o_22235",
+            "TRNID2": "h2o_22235",
+            "TRNMAT1": "exact",
+            "TRNMAT2": "exact",
+            "TRNVER": "2.0",
+            "TRNSHA": "5a541eab82dc74e6bd6f41eb9180f887a15b0fb2b53a02d4056eea34cfc3468e",
+            "TRNCONF": false,
+            "GRIDMATCH": true
+          },
+          "first": "2016-08-19T22:48:47",
+          "last": "2017-07-09T14:16:31",
+          "by_year": {
+            "2016": 17,
+            "2017": 21
+          },
+          "count": 38,
+          "previous": "h2o_22235",
+          "current": "h2o_22235",
+          "offset_hz": 0.0
+        },
+        {
+          "folder": "k_band",
+          "software": "simpleSingleDishDataReductor",
+          "version": "Online 0.2.0",
+          "header": {
+            "FREQ": 22235080000.0,
+            "RESTFRQ": 22235080000.0,
+            "FREQ1": 22235080000.0,
+            "FREQ2": 22235080000.0,
+            "MOLECULE": "H2O 22235",
+            "GRIDMATCH": true
+          },
+          "first": "2016-09-13T02:36:49",
+          "last": "2017-03-18T22:28:13",
+          "by_year": {
+            "2016": 2,
+            "2017": 2
+          },
+          "count": 4,
+          "previous": "h2o_22235",
+          "current": "h2o_22235",
+          "offset_hz": 0.0
+        }
+      ]
+    },
+    {
+      "collection": "SALSA",
+      "files": 18,
+      "byte_duplicates_by_folder": {
+        "fits_files": 13
+      },
+      "repeated_object_date_freq_by_hz": {
+        "6668518000.0": 1
+      },
+      "groups": [
+        {
+          "folder": "fits_files",
+          "software": "MYLOVE",
+          "version": "1.0",
+          "header": {
+            "FREQ": 6668518000.0,
+            "RESTFRQ": 6668518000.0,
+            "MOLECULE": "CH3OH 6668"
+          },
+          "first": "2016-05-17T23:32:57",
+          "last": "2026-02-26T05:42:39",
+          "by_year": {
+            "2016": 1,
+            "2017": 1,
+            "2022": 2,
+            "2026": 1
+          },
+          "count": 5,
+          "previous": "ch3oh_6668",
+          "current": "ch3oh_6668",
+          "offset_hz": 0.0
+        }
+      ]
+    },
+    {
+      "collection": "viewer",
+      "files": 5,
+      "byte_duplicates_by_folder": {
+        "sample_data": 5
+      },
+      "repeated_object_date_freq_by_hz": {},
+      "groups": []
+    },
+    {
+      "collection": "rt4svpp",
+      "files": 992,
+      "byte_duplicates_by_folder": {
+        "sample_data": 990
+      },
+      "repeated_object_date_freq_by_hz": {
+        "6668518070.0": 2
+      },
+      "groups": [
+        {
+          "folder": "sample_data",
+          "software": "MYLOVE",
+          "version": "-----",
+          "header": {
+            "FREQ": 6668518070.0,
+            "RESTFRQ": 6668518070.0,
+            "MOLECULE": "CH3OH 6668"
+          },
+          "first": "2015-04-15T14:53:23",
+          "last": "2021-03-28T00:01:46",
+          "by_year": {
+            "2015": 1,
+            "2021": 1
+          },
+          "count": 2,
+          "previous": "ch3oh_6668",
+          "current": "ch3oh_6668",
+          "offset_hz": 70.0
+        }
+      ]
+    }
+  ],
+  "reference": [
+    {
+      "collection": "frozen_ssddr",
+      "files": 5,
+      "byte_duplicates_by_folder": {},
+      "repeated_object_date_freq_by_hz": {
+        "6668518000.0": 1
+      },
+      "groups": [
+        {
+          "folder": "products",
+          "software": "simpleSingleDishDataReductor",
+          "version": "1.30",
+          "header": {
+            "FREQ": 6668518000.0,
+            "RESTFRQ": 6668518000.0,
+            "FREQ1": 6668518000.0,
+            "FREQ2": 6668518000.0,
+            "MOLECULE": "CH3OH 6668",
+            "GRIDMATCH": true
+          },
+          "first": "2016-05-17T23:32:57",
+          "last": "2022-02-08T01:29:49",
+          "by_year": {
+            "2016": 2,
+            "2022": 1
+          },
+          "count": 3,
+          "previous": "ch3oh_6668",
+          "current": "ch3oh_6668",
+          "offset_hz": 0.0
+        },
+        {
+          "folder": "products",
+          "software": "simpleSingleDishDataReductor",
+          "version": "1.30",
+          "header": {
+            "FREQ": 22235080000.0,
+            "RESTFRQ": 22235080000.0,
+            "FREQ1": 22235080000.0,
+            "FREQ2": 22235080000.0,
+            "MOLECULE": "H2O 22235",
+            "GRIDMATCH": true
+          },
+          "first": "2017-03-18T22:28:13",
+          "last": "2017-03-18T22:28:13",
+          "by_year": {
+            "2017": 1
+          },
+          "count": 1,
+          "previous": "h2o_22235",
+          "current": "h2o_22235",
+          "offset_hz": 0.0
+        },
+        {
+          "folder": "products",
+          "software": "simpleSingleDishDataReductor",
+          "version": "1.30",
+          "header": {
+            "FREQ": 6668518000.0,
+            "RESTFRQ": 6668518000.0,
+            "FREQ1": 6668518000.0,
+            "FREQ2": 6668518000.0,
+            "MOLECULE": "CH3OH 6668",
+            "GRIDMATCH": false
+          },
+          "first": "2023-02-25T00:00:00",
+          "last": "2023-02-25T00:00:00",
+          "by_year": {
+            "2023": 1
+          },
+          "count": 1,
+          "previous": "ch3oh_6668",
+          "current": "ch3oh_6668",
+          "offset_hz": 0.0
+        }
+      ]
+    }
+  ]
+}

@@ -1,20 +1,24 @@
 """Scientific policy tests with synthetic headers and the genuine G32 observation."""
 
 from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal
 from io import BytesIO
 from math import inf, nextafter
 import tarfile
 
 import numpy as np
 import pytest
+from astropy.io import fits
 
 from ncu_salsa_rt4 import (
-    RestFrequencyPolicy, SALSA_RAW, SALSA_RAW_NATIVE, ScanSet, programmatic as api,
+    FitsSpectrum, RestFrequencyPolicy, SALSA_RAW, SALSA_RAW_NATIVE, ScanSet,
+    load_transition_registry, programmatic as api,
 )
-from ncu_salsa_rt4.calibration import no_calibration
-from ncu_salsa_rt4.reduced_fits import build_reduced_fits
-from ncu_salsa_rt4.reduced_product import ReducedProduct
+from ncu_salsa_rt4.calibration import ImportedCalibration, no_calibration, parse_calibration_snapshot
+from ncu_salsa_rt4.reduced_fits import FitsSerializationProfile, build_reduced_fits, write_reduced_fits
+from ncu_salsa_rt4.reduced_product import ReducedProduct, SuppliedPolarization, SuppliedSpectralProduct
 from ncu_salsa_rt4.scan import Scan
+from .reference.ssddr.test_calibration_products import supplied_snapshot
 from .regression.environment import FIXTURES, load_manifest, reference_astronomy
 
 
@@ -282,7 +286,6 @@ def test_exact_alias_and_non_authorized_template_buckets(tune):
 
 
 def test_v1_and_independent_v2_fields(tmp_path, tune):
-    from ncu_salsa_rt4 import load_transition_registry
     from .test_transitions import CONFIG, V2
 
     def snapshot(text):
@@ -307,7 +310,7 @@ def test_v1_and_independent_v2_fields(tmp_path, tune):
 
 def test_bound_snapshots_and_parallel_loads(tmp_path, records):
     from concurrent.futures import ThreadPoolExecutor
-    from ncu_salsa_rt4 import SALSA_RAW_BOUNDED, load_transition_registry
+    from ncu_salsa_rt4 import SALSA_RAW_BOUNDED
     from .test_transitions import V2
 
     path = tmp_path / "rules.yaml"
@@ -406,3 +409,212 @@ def test_genuine_default_matches_exact_and_preserves_declarations():
         assert result[1].data.tobytes() == historical[1].data.tobytes()
         for key, value in historical[1].header.items():
             assert header[key] == value
+
+
+@pytest.mark.parametrize("token,identifier,bounded", [
+    ("6035.100", "exoh_6035", 6035.100),
+    ("6030.800", "exoh_6031", 6030.800),
+    ("1665.450", "oh_1665", 1665.450),
+    ("4593.100", "h213co_4593", 4593.100),
+    ("6668.519", "ch3oh_6668", 6668.518),
+    ("6668.600", "ch3oh_6668", 6668.600),
+    ("12178.594730", "ch3oh_12178", 12178.594730),
+    ("2178.595", None, 2178.595),
+])
+def test_identification_does_not_authorize_correction(tune, token, identifier, bounded):
+    for policy, expected in (("native", float(token)), ("legacy_bounded", bounded)):
+        record = tune(token, rest_policy=policy)
+        assert record.token == token and record.declared_mhz == float(token)
+        assert record.transition_id == identifier and record.effective_mhz == expected
+        assert record.correction_hz == (-1000 if expected != float(token) else 0)
+
+
+def test_decimal_raw_tokens_straddle_every_closed_boundary(tune):
+    for line in load_transition_registry().transitions:
+        for edge, sign in zip(line.bounds_hz, (-1, 1), strict=True):
+            delta = sign * Decimal("1e-12")
+            inside = tune(str((edge - delta).scaleb(-6)))
+            outside = tune(str((edge + delta).scaleb(-6)))
+            assert inside.declared_mhz == outside.declared_mhz
+            assert inside.identify().transition is line and inside.identify().kind == "range"
+            assert outside.identify().kind == "unknown"
+            assert inside.correction_hz == outside.correction_hz == 0
+
+
+@pytest.fixture(scope="module")
+def registry_20():
+    # Reverse only the identification changes and require the complete archived digest.
+    current = load_transition_registry()
+    unchanged = {"ch3oh_6668", "ch3oh_12178", "h2o_22235"}
+    lines = tuple(line if line.id in unchanged else replace(line, frequency_range_hz=None)
+                  for line in current.transitions if line.id in unchanged or line.reduction_frequency_hz)
+    previous = replace(current, registry_version="2.0", transitions=lines)
+    assert previous.digest == "5a541eab82dc74e6bd6f41eb9180f887a15b0fb2b53a02d4056eea34cfc3468e"
+    return previous
+
+
+def as_supplied(product):
+    def project(row):
+        grid, spectrum = row.grid, row.spectrum
+        cal = spectrum.calibration
+        return SuppliedPolarization(
+            spectrum.samples, grid.frequency_mhz, grid.velocity_kms, rest_mhz=grid.rest_mhz,
+            bbc_slot=row.bbc_slot, hardware_id=row.hardware_id, systemic_kms=row.systemic_kms,
+            first_tsys_mk=row.first_tsys_mk, amplitude_unit=spectrum.amplitude_unit,
+            calibration=ImportedCalibration(cal.factor, cal.method),
+        )
+
+    return SuppliedSpectralProduct(product.observation, project(product.lhc), project(product.rhc))
+
+
+def assert_same_science(before, after):
+    for old, new in zip(before.scans, after.scans, strict=True):
+        assert old.rest_tokens == new.rest_tokens and old.declared_rest_mhz == new.declared_rest_mhz
+        for field in ("rest", "Vdop", "lsrvel", "baryvel", "fsky", "fvideo", "kanalf", "kanalv",
+                      "fc", "fr", "auto_prepared_to_fft", "spectr_bbc", "tsys", "spectr_bbc_final"):
+            assert np.asarray(getattr(old, field)).tobytes() == np.asarray(getattr(new, field)).tobytes()
+    for old, new in zip(before.mergedScans, after.mergedScans, strict=True):
+        assert old.mjd == new.mjd and old.pols.tobytes() == new.pols.tobytes()
+
+
+def export_and_read(path, product, profile, labels):
+    write_reduced_fits(product, path, producer_release="audit", profile=profile, label_policy=labels)
+    with fits.open(path) as hdus:
+        table = hdus[1]
+        for n, row in enumerate((product.lhc, product.rhc), 1):
+            values = row.spectrum.samples if isinstance(product, ReducedProduct) else row.samples
+            assert table.data[f"Pol {n}"].tobytes() == values[::-1].astype(">f4").tobytes()
+        return table.header, table.data.tobytes(), FitsSpectrum(str(path))
+
+
+def assert_identification(h, profile, labels, left, right, id1, id2, label):
+    same_grid = float(left) == float(right)
+    assert h["FREQ"] == h["RESTFRQ"] == h["FREQ1"] == float(left) * 1e6
+    assert h["FREQ2"] == float(right) * 1e6 and h["GRIDMATCH"] is same_grid
+    assert h["RESTPOL"] == "legacy_bounded" and h["RHDIFF"] == (0 if same_grid else 4)
+    assert h["TRNVER"] == "2.1" and h["TRNSHA"] == load_transition_registry().digest
+    assert h["MOLECULE"] == (label if labels == "registry" else "UNKNOWN")
+    if labels == "registry":
+        assert h["TRNCONF"] is (id1 != id2)
+    else:
+        assert "TRNCONF" not in h
+    for n, identifier in enumerate((id1, id2), 1):
+        assert h[f"RDECL{n}"] == h[f"FREQ{n}"]
+        assert not h[f"RCHANG{n}"] and h[f"RCORR{n}"] == 0
+        assert h[f"RDECIS{n}"] == ("unidentified" if identifier == "UNKNOWN" else "correction_not_configured")
+        if labels == "registry":
+            assert h[f"TRNID{n}"] == identifier
+            assert h[f"TRNMAT{n}"] == ("unknown" if identifier == "UNKNOWN" else "range")
+        if profile is FitsSerializationProfile.STRICT:
+            assert h[f"TUNGRID{n}"] and h[f"TUNDIFF{n}"] == 0
+
+
+def assert_same_scientific_cards(control, h):
+    if "TRNCONF" in h:
+        assert control["TRNID1"] == control["TRNID2"] == "UNKNOWN"
+        if h["TRNCONF"]:
+            assert "transition identifications differ" in h["HISTORY"][-1]
+            del h["HISTORY", len(h["HISTORY"]) - 1]
+    # Keep even the numerical card formatting and non-transition history identical.
+    for header in (control, h):
+        for key in ("MOLECULE", "TRNVER", "TRNSHA", "TRNCONF", "TRNID1", "TRNID2",
+                    "TRNMAT1", "TRNMAT2", "RDECIS1", "RDECIS2"):
+            header.remove(key, ignore_missing=True)
+    assert h.tostring() == control.tostring()
+
+
+@pytest.mark.parametrize("left,right,id1,id2,label", [
+    ("6035.100", "6035.100", "exoh_6035", "exoh_6035", "exOH 6035"),
+    ("6030.800", "6030.801", "exoh_6031", "exoh_6031", "exOH 6031"),
+    ("4592.977", "4593.100", "h213co_4592", "h213co_4593", "UNKNOWN"),
+    ("4829.665", "4828.600", "h2co_4829", "UNKNOWN", "H2CO 4829.664"),
+    ("1665.950", "1665.450", "UNKNOWN", "oh_1665", "UNKNOWN"),
+    ("2178.595", "2178.595", "UNKNOWN", "UNKNOWN", "UNKNOWN"),
+    ("1420.406", "1612.230", "hi_1420", "oh_1612", "UNKNOWN"),
+    ("1667.360", "1720.530", "oh_1667", "oh_1720", "UNKNOWN"),
+    ("4765.563", "6016.745", "exoh_4765", "exoh_6017", "UNKNOWN"),
+    ("6049.085", "6049.085", "exoh_6049", "exoh_6049", "exOH 6049"),
+    ("4593.026000000000000001", "4593.026", "UNKNOWN", "h213co_4592", "UNKNOWN"),
+])
+def test_synthetic_identification_only_replay(tmp_path, records, registry_20, left, right, id1, id2, label):
+    # Perturbed G32 ACFs exercise the parser and arithmetic, without implying a physical tuning.
+    changes = {i: {8: f"REST {left} {right} {left} {right}"} for i in range(4)}
+    path = synthetic_archive(tmp_path / "synthetic.tar.bz2", records, changes)
+    with reference_astronomy(load_manifest()):
+        before = ScanSet(path, registry=registry_20, use_optimized_methods=False)
+        after = ScanSet(path, use_optimized_methods=False)
+    assert_same_science(before, after)
+    same_grid = float(left) == float(right)
+    settings = plan(2)
+    if not same_grid:
+        with pytest.raises(ValueError, match="grids differ"):
+            api.reduce_observation(after, settings)
+        settings = replace(settings, allow_grid_mismatch=True)
+    if left == "6035.100":
+        cal = api.TableCalibration(parse_calibration_snapshot(supplied_snapshot()), use_nearest=True)
+        settings = replace(settings, lhc=replace(settings.lhc, calibration=cal),
+                           rhc=replace(settings.rhc, calibration=cal))
+    old, new = (api.reduce_observation(raw, settings, retain_intermediates=True) for raw in (before, after))
+    for a, b in zip(old.traces, new.traces, strict=True):
+        assert a.stack.mean.tobytes() == b.stack.mean.tobytes()
+        for x, y in zip(a.scans, b.scans, strict=True):
+            assert x.contribution.samples.tobytes() == y.contribution.samples.tobytes()
+    for hand in ("lhc", "rhc"):
+        a, b = getattr(old.product, hand), getattr(new.product, hand)
+        assert a.spectrum.samples.tobytes() == b.spectrum.samples.tobytes()
+        assert a.spectrum.calibration == b.spectrum.calibration
+        assert a.grid.velocity_kms.tobytes() == b.grid.velocity_kms.tobytes()
+        assert a.grid.frequency_mhz.tobytes() == b.grid.frequency_mhz.tobytes()
+
+    for profile in FitsSerializationProfile:
+        products = (old.product, new.product)
+        if profile is FitsSerializationProfile.SSDDR_SUPPLIED:
+            products = tuple(map(as_supplied, products))
+        for labels in ("registry", "legacy"):
+            (control, data, a), (h, payload, b) = (
+                export_and_read(tmp_path / f"{profile.value}-{labels}-{i}.fits", product, profile, labels)
+                for i, product in enumerate(products)
+            )
+            assert data == payload
+            for field in ("velocity_table", "lhc_tab", "rhc_tab", "i_tab", "v_tab"):
+                assert getattr(a, field).tobytes() == getattr(b, field).tobytes()
+            assert h["MOLECULE"] == b.to_record().metadata.molecule
+            assert_identification(h, profile, labels, left, right, id1, id2, label)
+            assert_same_scientific_cards(control, h)
+
+
+def test_replay_preserves_integer_buckets_even_across_identities(tmp_path, records, registry_20):
+    # The first isotope interval crosses integer MHz. Exact replay can change identity.
+    changes = {i: {8: "REST 6030.800 4593.010 2178.596 2178.595"} for i in range(4)}
+    path = synthetic_archive(tmp_path / "replay.tar.bz2", records, changes)
+    with reference_astronomy(load_manifest()):
+        before = ScanSet(path, rest_policy="legacy", registry=registry_20, use_optimized_methods=False)
+        after = ScanSet(path, rest_policy="legacy_exact", use_optimized_methods=False)
+    assert_same_science(before, after)
+    first, isotope, bucket, exact = after.scans[0].rest_frequencies
+    assert first.effective_mhz == 6030.747
+    assert isotope.transition_id == "h213co_4592" and isotope.effective_mhz == 4593.098
+    assert isotope.identify().transition.id == "h213co_4593"
+    for record in (bucket, exact):
+        assert record.transition_id is None and record.effective_mhz == 2178.595
+        assert record.identify().kind == "unknown"
+    assert bucket.correction_hz == -1000 and not exact.replaced
+    settings = plan(2, allow_grid_mismatch=True)
+    for profile in FitsSerializationProfile:
+        paths = []
+        for raw in (before, after):
+            product = api.reduce_observation(raw, settings).product
+            if profile is FitsSerializationProfile.SSDDR_SUPPLIED:
+                product = as_supplied(product)
+            target = tmp_path / f"{profile.value}-{raw.rest_policy}.fits"
+            header, _, spectrum = export_and_read(target, product, profile, "legacy")
+            assert "RESTPOL" not in header and "TRNVER" not in header
+            assert header["FREQ"] == 2178595000 and header["FREQ2"] == 4593098000
+            assert header["MOLECULE"] == spectrum.to_record().metadata.molecule == "UNKNOWN"
+            paths.append(target)
+        assert paths[0].read_bytes() == paths[1].read_bytes()
+        with build_reduced_fits(product, profile=profile, producer_release="audit") as hdus:
+            h = hdus[1].header
+            assert h["TRNID1"] == "UNKNOWN" and h["TRNID2"] == "h213co_4593"
+            assert h["TRNCONF"] and h["TRNMAT2"] == "exact"
+            assert h["RDECL2"] == 4593010000 and h["RCORR2"] == 88000

@@ -13,6 +13,14 @@ through 6668.520 MHz inclusive to 6668.518 MHz. All other declarations
 survive unchanged, including 6668.999 MHz, which is still identified as
 `CH3OH 6668`.
 
+The packaged [registry 2.1](ncu_salsa_rt4/configs/transitions.yaml) identifies
+16 settings by closed integer-Hz intervals. For example, 6030.800 MHz
+identifies as `exOH 6031` and remains 6030.800 MHz under both the default
+and `native`. The two H₂¹³CO settings have distinct IDs. 2178.595 MHz
+remains unknown. Check the actual velocity grids before combining spectra.
+See [RT4-042](docs/spectral-transitions-rt4-042.md) for all bounds,
+FITS labels, observational coverage and replay checks.
+
 ### Known scientific limitation: Historical 6.7 GHz methanol rest frequency
 
 The Principal Investigator retains 6668.518 MHz for continuity with long-term

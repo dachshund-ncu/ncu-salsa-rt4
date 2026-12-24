@@ -1,6 +1,6 @@
 # Integer Hz for tuning and identification. Only correction_range_hz permits replacement.
 schema_version: 2
-registry_version: "2.0"
+registry_version: "2.1"
 transitions:
   ch3oh_6668:
     molecule: CH3OH
@@ -32,11 +32,12 @@ transitions:
     identification_frequency_hz: 22235080000
     identification_range_hz: [22219080000, 22251080000]
     notes: "Operational 6(16) to 5(23) setting with multiple hyperfine components."
-  # Exact historical settings only, including OH lines separated by less than 16 MHz.
+  # RT4-042 identification only. Historical reduction settings grant no correction.
   hi_1420:
     molecule: HI
     fits_label: HI 1420
     reduction_frequency_hz: 1420405751
+    identification_range_hz: [1419405751, 1421405751]
     laboratory_frequency_hz: 1420405751.768
     laboratory_uncertainty_hz: 0.002
     references: ["Hellwig et al., IEEE Trans. Instrum. Meas., p. 207"]
@@ -44,6 +45,7 @@ transitions:
     molecule: OH
     fits_label: OH 1612
     reduction_frequency_hz: 1612231010
+    identification_range_hz: [1611231010, 1613231010]
     laboratory_frequency_hz: 1612230825
     laboratory_uncertainty_hz: 15
     references: ["Lev et al., compiled in New J. Phys. 17, 045014"]
@@ -51,6 +53,7 @@ transitions:
     molecule: OH
     fits_label: OH 1665
     reduction_frequency_hz: 1665401840
+    identification_range_hz: [1664901840, 1665901840]
     laboratory_frequency_hz: 1665401803
     laboratory_uncertainty_hz: 12
     references: ["Hudson et al., compiled in New J. Phys. 17, 045014"]
@@ -58,6 +61,7 @@ transitions:
     molecule: OH
     fits_label: OH 1667
     reduction_frequency_hz: 1667359030
+    identification_range_hz: [1666859030, 1667859030]
     laboratory_frequency_hz: 1667358996
     laboratory_uncertainty_hz: 4
     references: ["Hudson et al., compiled in New J. Phys. 17, 045014"]
@@ -65,6 +69,7 @@ transitions:
     molecule: OH
     fits_label: OH 1720
     reduction_frequency_hz: 1720529980
+    identification_range_hz: [1719529980, 1721529980]
     laboratory_frequency_hz: 1720529887
     laboratory_uncertainty_hz: 10
     references: ["Lev et al., compiled in New J. Phys. 17, 045014"]
@@ -72,6 +77,7 @@ transitions:
     molecule: OH
     fits_label: exOH 4765
     reduction_frequency_hz: 4765562000
+    identification_range_hz: [4764562000, 4766562000]
     laboratory_frequency_hz: 4765562000
     laboratory_uncertainty_hz: 3000
     references: ["Lovas 2004, Rad68"]
@@ -79,6 +85,7 @@ transitions:
     molecule: OH
     fits_label: exOH 6017
     reduction_frequency_hz: 6016746000
+    identification_range_hz: [6015746000, 6017746000]
     laboratory_frequency_hz: 6016746000
     laboratory_uncertainty_hz: 8000
     references: ["Lovas 2004, Rad68"]
@@ -86,6 +93,7 @@ transitions:
     molecule: OH
     fits_label: exOH 6031
     reduction_frequency_hz: 6030747000
+    identification_range_hz: [6029747000, 6031747000]
     laboratory_frequency_hz: 6030747000
     laboratory_uncertainty_hz: 5000
     references: ["Lovas 2004, Mee75"]
@@ -93,6 +101,7 @@ transitions:
     molecule: OH
     fits_label: exOH 6035
     reduction_frequency_hz: 6035092000
+    identification_range_hz: [6034092000, 6036092000]
     laboratory_frequency_hz: 6035092000
     laboratory_uncertainty_hz: 5000
     references: ["Lovas 2004, Mee75"]
@@ -100,6 +109,26 @@ transitions:
     molecule: OH
     fits_label: exOH 6049
     reduction_frequency_hz: 6049084000
+    identification_range_hz: [6048084000, 6050084000]
     laboratory_frequency_hz: 6049084000
     laboratory_uncertainty_hz: 8000
     references: ["Lovas 2004, Bea78"]
+  # Distinct operational settings, without an assumed hyperfine component.
+  h213co_4592:
+    molecule: H213CO
+    fits_label: H213CO 4592.976
+    identification_frequency_hz: 4592976000
+    identification_range_hz: [4592926000, 4593026000]
+    references: ["Lovas 2004, Table 4, Tuc71"]
+  h213co_4593:
+    molecule: H213CO
+    fits_label: H213CO 4593.098
+    identification_frequency_hz: 4593098000
+    identification_range_hz: [4593048000, 4593148000]
+    references: ["Lovas 2004, Table 4, Tuc71"]
+  h2co_4829:
+    molecule: H2CO
+    fits_label: H2CO 4829.664
+    identification_frequency_hz: 4829664000
+    identification_range_hz: [4828664000, 4830664000]
+    references: ["Lovas 2004, Table 4, Kuk75"]

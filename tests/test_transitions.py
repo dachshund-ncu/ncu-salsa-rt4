@@ -1,6 +1,7 @@
 """Registry validation and numerical independence of FITS identification."""
 
 from dataclasses import FrozenInstanceError, replace
+from decimal import Decimal
 from math import inf, nextafter
 
 import pytest
@@ -15,30 +16,44 @@ from ncu_salsa_rt4.reduction import reduction_grid
 from .reference.ssddr.test_calibration_products import sample_product
 
 
-@pytest.mark.parametrize("identifier, nominal, radius", [
-    ("ch3oh_6668", 6668518000, 16000000),
-    ("ch3oh_12178", 12178595000, 16000000),
-    ("h2o_22235", 22235080000, 16000000),
-    ("exoh_6031", 6030747000, 0),
-    ("exoh_6035", 6035092000, 0),
+# Independent PI acceptance values, in Hz. Keep the two rounded exOH labels.
+@pytest.mark.parametrize("identifier,label,nominal,lower,upper", [
+    ("hi_1420", "HI 1420", 1420405751, 1419405751, 1421405751),
+    ("oh_1612", "OH 1612", 1612231010, 1611231010, 1613231010),
+    ("oh_1665", "OH 1665", 1665401840, 1664901840, 1665901840),
+    ("oh_1667", "OH 1667", 1667359030, 1666859030, 1667859030),
+    ("oh_1720", "OH 1720", 1720529980, 1719529980, 1721529980),
+    ("h213co_4592", "H213CO 4592.976", 4592976000, 4592926000, 4593026000),
+    ("h213co_4593", "H213CO 4593.098", 4593098000, 4593048000, 4593148000),
+    ("exoh_4765", "exOH 4765", 4765562000, 4764562000, 4766562000),
+    ("h2co_4829", "H2CO 4829.664", 4829664000, 4828664000, 4830664000),
+    ("exoh_6017", "exOH 6017", 6016746000, 6015746000, 6017746000),
+    ("exoh_6031", "exOH 6031", 6030747000, 6029747000, 6031747000),
+    ("exoh_6035", "exOH 6035", 6035092000, 6034092000, 6036092000),
+    ("exoh_6049", "exOH 6049", 6049084000, 6048084000, 6050084000),
+    ("ch3oh_6668", "CH3OH 6668", 6668518000, 6652518000, 6684518000),
+    ("ch3oh_12178", "CH3OH 12178", 12178595000, 12162595000, 12194595000),
+    ("h2o_22235", "H2O 22235", 22235080000, 22219080000, 22251080000),
 ])
-def test_identification_boundaries(identifier, nominal, radius):
+def test_identification_boundaries(identifier, label, nominal, lower, upper):
     registry = load_transition_registry()
-    assert registry is load_transition_registry()
-    assert len(registry.transitions) == 13
+    line = registry[identifier]
+    assert registry.by_label(label) is line and line.bounds_hz == (lower, upper)
     match = registry.identify(nominal)
-    assert match.kind is MatchKind.EXACT and match.transition is registry[identifier]
-    assert match.nominal_hz == nominal and match.offset_hz == 0
-    for direction in (-1, 1):
-        endpoint = nominal + direction * radius
-        edge = registry.identify(endpoint)
-        assert edge.transition is match.transition and edge.offset_hz == direction * radius
-        assert edge.kind is (MatchKind.RANGE if radius else MatchKind.EXACT)
-        for outside in (endpoint + direction, nextafter(endpoint, direction * inf)):
-            missing = registry.identify(outside)
+    assert match.kind is MatchKind.EXACT and match.transition is line
+    assert match.nominal_hz == nominal and match.offset_hz == 0 and match.fits_label == label
+    for endpoint, direction in ((lower, -1), (upper, 1)):
+        # This sub-Hz difference disappears if converted to binary64 first.
+        delta = Decimal("1e-12") * direction
+        for hz in (endpoint, (nominal + endpoint) / 2, endpoint - delta):
+            inside = registry.identify(hz)
+            assert inside.transition is line and inside.kind is MatchKind.RANGE
+            assert inside.offset_hz == float(hz) - nominal and inside.fits_label == label
+        for hz in (endpoint + direction, nextafter(endpoint, direction * inf), endpoint + delta):
+            missing = registry.identify(hz)
             assert missing.kind is MatchKind.UNKNOWN and missing.fits_label == "UNKNOWN"
-            assert missing.offset_hz is missing.nominal_hz is None
-            assert missing.frequency_hz == outside
+            assert missing.offset_hz is missing.nominal_hz is missing.transition is None
+            assert missing.frequency_hz == float(hz)
 
 
 CONFIG = """schema_version: 1
@@ -143,7 +158,11 @@ def test_explicit_snapshot_is_immutable_and_does_not_change_default(tmp_path):
     (22235.080, "H2O 22235", "H2O 22235"),
     (6030.747, "exOH 6031", "exOH 6031"),
     (6035.092, "exOH 6035", "exOH 6035"),
-    (nextafter(6035.092, inf), "UNKNOWN", "UNKNOWN"),
+    (nextafter(6035.092, inf), "exOH 6035", "UNKNOWN"),
+    (6030.800, "exOH 6031", "UNKNOWN"),
+    (4592.976, "H213CO 4592.976", "UNKNOWN"),
+    (4593.100, "H213CO 4593.098", "UNKNOWN"),
+    (4829.664, "H2CO 4829.664", "UNKNOWN"),
     (nextafter(6668.518, inf), "CH3OH 6668", "UNKNOWN"),
     (2178.595, "UNKNOWN", "UNKNOWN"),
     (8888.125, "UNKNOWN", "UNKNOWN"),
@@ -157,7 +176,9 @@ def test_both_writer_profiles(tmp_path, supplied, rest, label, legacy):
         new.verify("exception")
         h = new[1].header
         assert h["MOLECULE"] == label and old[1].header["MOLECULE"] == legacy
-        assert h["RESTPOL"] == "unknown" and "RDECL1" not in h
+        assert h["RESTPOL"] == "unknown"
+        assert not any(key.startswith(("RDECL", "RDECIS", "RCORR", "RCHANG", "RHDIFF")) for key in h)
+        assert "RESTPOL" not in old[1].header and "TRNVER" not in old[1].header
         assert h["FREQ"] == h["FREQ1"] == h["FREQ2"] == h["RESTFRQ"] == rest * 1e6
         assert h["TRNCONF"] is False
         for key, value in old[1].header.items():
@@ -165,7 +186,8 @@ def test_both_writer_profiles(tmp_path, supplied, rest, label, legacy):
                 assert h[key] == value
         assert new[1].data.tobytes() == old[1].data.tobytes()
     a, b = [FitsSpectrum(str(path)) for path in paths]
-    assert a.velocity_table.tobytes() == b.velocity_table.tobytes()
+    for field in ("velocity_table", "lhc_tab", "rhc_tab", "i_tab", "v_tab"):
+        assert getattr(a, field).tobytes() == getattr(b, field).tobytes()
 
 
 @pytest.mark.parametrize("supplied", [False, True])
@@ -263,14 +285,42 @@ def test_malformed_v2(tmp_path, old, new):
         load_transition_registry(path)
 
 
-def test_all_shipped_identification_endpoints():
+def test_packaged_snapshot_permissions_order_and_gaps():
     registry = load_transition_registry()
-    assert [t.id for t in registry.transitions if t.correction_range_hz] == ["ch3oh_6668"]
-    for line in registry.transitions:
-        for edge, sign in zip(line.bounds_hz, (-1, 1), strict=True):
-            assert registry.identify(edge).transition is line
-            for hz in (edge + sign, nextafter(edge, sign * inf)):
-                assert registry.identify(hz).transition is None
+    assert registry is load_transition_registry()
+    assert (registry.schema_version, registry.registry_version) == (2, "2.1")
+    lines = registry.transitions
+    assert len(lines) == 16
+    assert [(t.id, t.correction_range_hz, t.reduction_frequency_hz)
+            for t in lines if t.correction_range_hz] == [("ch3oh_6668", (6668516000, 6668520000), 6668518000)]
+    reordered = replace(registry, transitions=tuple(reversed(lines)))
+    assert reordered.digest == registry.digest
+    for left, right in zip(lines, lines[1:]):
+        low, high = left.bounds_hz[1], right.bounds_hz[0]
+        assert low < high
+        for hz in (low, low + 1, (low + high) / 2, high - 1, high):
+            assert reordered.identify(hz) == registry.identify(hz)
+            if low < hz < high:
+                assert registry.identify(hz).kind is MatchKind.UNKNOWN
+
+
+@pytest.mark.parametrize("lower,upper", [
+    (6668518100, 6668518200),  # shared inclusive endpoint
+    (6668518099, 6668518300),  # overlapping intervals
+    (6668518050, None),        # exact-only entry inside an interval
+])
+def test_v2_identification_collisions(tmp_path, lower, upper):
+    path = tmp_path / "overlap.yaml"
+    extra = f"""  other:
+    molecule: X
+    fits_label: OTHER
+    identification_frequency_hz: {lower}
+"""
+    if upper is not None:
+        extra += f"    identification_range_hz: [{lower}, {upper}]\n"
+    path.write_text(V2 + extra)
+    with pytest.raises(ValueError, match="overlap for demo and other"):
+        load_transition_registry(path)
 
 
 def test_v1_cannot_grant_correction_permission(tmp_path):
