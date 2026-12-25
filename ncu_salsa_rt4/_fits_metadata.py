@@ -12,7 +12,7 @@ from threading import Lock
 
 import numpy as np
 
-from .observation import HeaderCard, ObservationMetadata, UnitDeclaration, _header_scalar
+from .observation import HeaderCard, ObservationMetadata, _header_scalar
 
 
 def _exact_key(value):
@@ -148,6 +148,21 @@ _CACHEABLE_ISOT = re.compile(
 )
 
 
+def _ordinary_utc(match):
+    """Probe calendar validity and warning status only. Astropy computes MJD."""
+    import erfa
+
+    y, m, d, h, minute, sec = match.groups()
+    _, _, status = erfa.ufunc.dtf2d("UTC", int(y), int(m), int(d),
+                                   int(h), int(minute), float(sec))
+    return status == 0
+
+
+def can_batch_utc(text):
+    match = _CACHEABLE_ISOT.fullmatch(text)
+    return match is not None and _ordinary_utc(match)
+
+
 class _TimestampCache:
     """Exact successful Astropy MJD reuse with a bounded, leap-table key."""
 
@@ -181,10 +196,7 @@ class _TimestampCache:
         result = parse()
         # Only status-zero canonical UTC timestamps are eligible. In
         # particular preserve ERFA dubious-year and end-of-day warnings.
-        y, m, d, h, minute, sec = match.groups()
-        _, _, status = erfa.ufunc.dtf2d("UTC", int(y), int(m), int(d),
-                                       int(h), int(minute), float(sec))
-        if status == 0 and erfa.leap_seconds.get().tobytes() == leaps:
+        if _ordinary_utc(match) and erfa.leap_seconds.get().tobytes() == leaps:
             with self._lock:
                 if self._leaps == leaps and len(self._values) < self._limit:
                     self._values.setdefault(text, result)
@@ -197,7 +209,7 @@ class _NativeDecode:
     def __init__(self):
         self.metadata = _MetadataPool()
         self.timestamps = _TimestampCache()
-
+        self.batch_utc = False
 
     def close(self):
         # A retained failure traceback may keep this context alive; it

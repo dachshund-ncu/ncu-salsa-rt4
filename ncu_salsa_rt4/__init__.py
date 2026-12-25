@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from .scan import ScanLoadError as ScanLoadError
     from .scan_set import ScanSet as ScanSet
     from .fits_spectrum import FitsLoadError as FitsLoadError, FitsSpectrum as FitsSpectrum
+    from .fits_spectrum import FitsSpectrumBatch as FitsSpectrumBatch
     from .fits_cube import (
         FitsCube as FitsCube,
         AmplitudeUnitWarning as AmplitudeUnitWarning,
@@ -101,6 +102,7 @@ _EXPORTS = {
     "ScanSet": "scan_set",
     "FitsLoadError": "fits_spectrum",
     "FitsSpectrum": "fits_spectrum",
+    "FitsSpectrumBatch": "fits_spectrum",
     "FitsCube": "fits_cube",
     "SpectralGridError": "fits_cube",
     "SpectralGridWarning": "fits_cube",

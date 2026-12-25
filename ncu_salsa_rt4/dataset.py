@@ -73,7 +73,7 @@ class SpectralDataset:
         Path contents and caller scientific configuration must remain stable
         for the transaction.
         """
-        from .fits_spectrum import FitsSpectrum
+        from .fits_spectrum import FitsSpectrum, _complete_utc, _UTC_BLOCK
         from ._fits_metadata import _NativeDecode
 
         validate_workers(max_workers)
@@ -118,22 +118,48 @@ class SpectralDataset:
         pool = _AxisPool()
         records = []
         context = _NativeDecode()
+        # Leave streams, short loads and worker-specific caching alone.
+        allow_batch = workers == 1 and len(admitted) >= _UTC_BLOCK and all(
+            isinstance(path, str) for path in admitted
+        )
+        pending = []
+        pending_bytes = 0
+
+        def publish_block():
+            if context.batch_utc:
+                _complete_utc(pending)
+            for spectrum in pending:
+                records.append(spectrum._to_record(
+                    identity=identities[len(records)], metadata_pool=context.metadata,
+                    axis_pool=pool, verified_axis=spectrum._native_axis,
+                ))
+            pending.clear()
 
         def load(source):
             return FitsSpectrum._for_native(source, context, noise_estimator)
 
         try:
             with closing(ordered_decode(admitted, load, workers)) as decoded:
-                for identity, spectrum in zip(identities, decoded, strict=True):
-                    records.append(spectrum._to_record(
-                        identity=identity, metadata_pool=context.metadata,
-                        axis_pool=pool, verified_axis=spectrum._native_axis,
-                    ))
+                for spectrum in decoded:
+                    pending.append(spectrum)
+                    if context.batch_utc:
+                        # Bound transient native adapters even for wide tables.
+                        pending_bytes += spectrum._decode_bytes
+                    if not context.batch_utc or len(pending) == _UTC_BLOCK or pending_bytes >= 4 * 1024**2:
+                        publish_block()
+                        pending_bytes = 0
+                        # The scalar cache already handles repeated observations
+                        # cheaply. Start batching only once the epoch varies.
+                        if allow_batch and not context.batch_utc and spectrum.isotime != records[0].metadata.iso_time:
+                            context.batch_utc = True
+                if pending:
+                    publish_block()
             return cls(tuple(records), tuple(excluded), frozenset(flags), workers)
         finally:
             # Publication owns only the immutable record objects, never
             # the temporary sharing tables. Drop partial records even if
             # a caller retains the transaction's failure traceback.
+            pending.clear()
             records.clear()
             pool.clear()
             context.close()

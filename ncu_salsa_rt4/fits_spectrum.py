@@ -17,6 +17,7 @@ import os
 from contextlib import nullcontext
 
 from ._fits_loading import parallel_fits_supported, _backend_lock
+from ._fits_metadata import can_batch_utc
 from .noise import LEGACY_SALSA_FITS_RMS, SALSA_FITS_POLICY, fits_noise, validate_fits_estimator
 from .observation import (
     AmplitudeUnitDiagnostics, HeaderCard, NativeSpectrum, NativeVelocityAxis,
@@ -29,6 +30,7 @@ REST_TOLERANCE_HZ = 1e-5
 VELOCITY_TOLERANCE_KMS = 1e-6
 EDGE_CHANNELS = 25
 _MISSING = object()
+_UTC_BLOCK = 64
 
 
 class FitsLoadError(ValueError):
@@ -45,7 +47,7 @@ class FitsSpectrum:
         validate_fits_estimator(noise_estimator)
         self.noise_estimator = noise_estimator
         self.noise_region_policy = SALSA_FITS_POLICY
-        self.fits_original_fname = self._get_original_filename(fits_input)
+        self.fits_original_fname = getattr(self, "_input_name", None) or self._get_original_filename(fits_input)
         self._identity = None
         self._source_path = os.path.abspath(fits_input) if isinstance(fits_input, str) else None
         if isinstance(fits_input, str):
@@ -90,19 +92,39 @@ class FitsSpectrum:
         return fits_file_name
 
     def _load_error(self, field, reason):
-        return FitsLoadError(f"FITS {self.fits_original_fname!r}, {field}: {reason}")
+        error = FitsLoadError(f"FITS {self.fits_original_fname!r}, {field}: {reason}")
+        error.filename = self.fits_original_fname
+        error.field = field
+        return error
 
     def _read_fits_file(self, filename: str) -> None:
         with (nullcontext() if parallel_fits_supported() else _backend_lock), ExitStack() as stack:
             try:
-                hdu = stack.enter_context(fits.FITS(filename))[1]
+                handle = stack.enter_context(fits.FITS(filename))
+                hdu = handle[1]
             except (OSError, IndexError, ValueError) as exc:
                 raise self._load_error("HDU 1", f"could not open the spectrum extension ({exc})") from exc
             context = getattr(self, "_native_load", None)
             guard = getattr(context, "admit_hdu", None)
             if guard is not None:
                 guard(hdu)
-            self.read_data_from_header(hdu)
+            batch = getattr(self, "_batch", None)
+            if batch is not None and batch.admit is not None:
+                try:
+                    rows = hdu.get_nrows() if hdu.get_exttype() == "BINARY_TBL" else 0
+                    width = hdu.get_rec_dtype()[0].itemsize if rows else 0
+                except (OSError, ValueError, TypeError, IndexError) as exc:
+                    raise self._load_error("HDU 1", "could not inspect the binary table") from exc
+                batch.admit(rows, width)
+            if batch is None or batch.headers is None:
+                self.read_data_from_header(hdu)
+            else:
+                header = self._decode_table(hdu)
+                try:
+                    primary = handle[0].read_header()
+                except (OSError, ValueError, IndexError) as exc:
+                    raise self._load_error("HDU 0", "could not read primary header") from exc
+                batch.headers(primary, header)
 
     def _header_value(self, header, key, kinds):
         value = header.get(key, _MISSING)
@@ -168,7 +190,9 @@ class FitsSpectrum:
 
     def read_data_from_header(self, data_section_of_fits_file: Any):
         """Read and validate the RT4 spectral table and its metadata."""
-        hdu = data_section_of_fits_file
+        self._decode_table(data_section_of_fits_file)
+
+    def _decode_table(self, hdu):
         if hdu.get_exttype() != "BINARY_TBL":
             raise self._load_error("HDU 1", "expected a binary table")
         try:
@@ -215,8 +239,15 @@ class FitsSpectrum:
 
         self.isotime = self._header_value(header, "DATE-OBS", str)
         context = getattr(self, "_native_load", None)
-        self.mjd = (self._read_mjd() if context is None else
-                    context.timestamps.mjd(self.isotime, self._read_mjd))
+        batch = getattr(self, "_batch", None)
+        batch_utc = (batch is not None and batch.batch_utc) or (context is not None and context.batch_utc)
+        if batch_utc and can_batch_utc(self.isotime):
+            # Private until _complete_utc. Invalid, noncanonical and warning
+            # dates still use the original scalar call here, before table I/O.
+            self.mjd = None
+        else:
+            self.mjd = (self._read_mjd() if context is None else
+                        context.timestamps.mjd(self.isotime, self._read_mjd))
 
         try:
             table = hdu.read()
@@ -243,6 +274,9 @@ class FitsSpectrum:
             # the private native path captures it without a second pass.
             self._native_axis = NativeVelocityAxis(_ArrayStorage.capture(self.velocity_table))
             self._header_cards = context.metadata.cards(header.records())
+            if context.batch_utc:
+                self._decode_bytes = table.nbytes + self.i_tab.nbytes + self.v_tab.nbytes + self.velocity_table.nbytes
+        return header
 
     def _read_mjd(self):
         try:
@@ -426,3 +460,75 @@ class FitsSpectrum:
     def __str__(self):
         return repr(self.mjd)
 
+
+def _complete_utc(spectra):
+    pending = [s for s in spectra if s.mjd is None]
+    if not pending:
+        return
+    texts = list(dict.fromkeys(s.isotime for s in pending))
+    try:
+        values = Time(texts, format="isot", scale="utc").mjd
+        if not np.isfinite(values).all():
+            raise ValueError("nonfinite UTC result")
+    except ValueError:
+        # Preserve scalar diagnostics and the failing input's identity.
+        for spectrum in pending:
+            spectrum.mjd = spectrum._read_mjd()
+    else:
+        lookup = dict(zip(texts, values, strict=True))
+        for spectrum in pending:
+            spectrum.mjd = lookup[spectrum.isotime]
+
+
+class FitsSpectrumBatch:
+    """One caller's ordered, serial transaction over staged FITS paths.
+
+    add() closes each file before returning its channel count. Optional
+    synchronous callbacks admit(rows, decoded_record_bytes) before table
+    allocation and headers(primary, extension) after decoding. Treat the
+    fitsio headers as borrowed, read-only values. Neither callback gets
+    a handle. finish() returns complete FitsSpectrum objects in input order.
+    A failure invalidates the batch. Keep ERFA configuration stable during
+    the transaction. Use batch_utc=False for immediate scalar time checks.
+    """
+
+    def __init__(self, *, noise_estimator=LEGACY_SALSA_FITS_RMS, batch_utc=True):
+        validate_fits_estimator(noise_estimator)
+        self.noise_estimator = noise_estimator
+        self.batch_utc = batch_utc
+        self._spectra = []
+        self._closed = False
+
+    def add(self, path, *, admit=None, headers=None, filename=None):
+        if self._closed:
+            raise RuntimeError("FITS batch already closed")
+        self._closed = True
+        self.admit, self.headers = admit, headers
+        spectrum = FitsSpectrum.__new__(FitsSpectrum)
+        spectrum._batch = self
+        spectrum._input_name = filename
+        try:
+            spectrum.__init__(os.fspath(path), noise_estimator=self.noise_estimator)
+            self._spectra.append(spectrum)
+            if len(self._spectra) % _UTC_BLOCK == 0:
+                _complete_utc(self._spectra[-_UTC_BLOCK:])
+        except BaseException:
+            self._spectra.clear()
+            raise
+        finally:
+            del spectrum._batch, spectrum._input_name
+            self.admit = self.headers = None
+        self._closed = False
+        return len(spectrum.velocity_table)
+
+    def finish(self) -> list[FitsSpectrum]:
+        if self._closed:
+            raise RuntimeError("FITS batch already closed")
+        self._closed = True
+        spectra, self._spectra = self._spectra, []
+        try:
+            _complete_utc(spectra[-_UTC_BLOCK:])
+            return spectra
+        except BaseException:
+            spectra.clear()
+            raise
