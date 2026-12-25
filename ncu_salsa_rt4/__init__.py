@@ -39,7 +39,7 @@ if TYPE_CHECKING:
     )
     from .spectral_axis import SpectralAxis as SpectralAxis
     from .scientific_contracts import (
-        RT4_FULL_BAND as RT4_FULL_BAND, RT4_ROW_CENTRES as RT4_ROW_CENTRES,
+        RT4_FULL_BAND as RT4_FULL_BAND, RT4_EXPLICIT as RT4_EXPLICIT, RT4_ROW_CENTRES as RT4_ROW_CENTRES,
         RestDecision as RestDecision,
         SALSA_RAW_BOUNDED as SALSA_RAW_BOUNDED,
         RestFrequencyPolicy as RestFrequencyPolicy,
@@ -92,6 +92,7 @@ _EXPORTS = {
     "SCIENTIFIC_PROFILES": "scientific_contracts",
     "SALSA_RAW": "scientific_contracts",
     "SpectralAxis": "spectral_axis",
+    "RT4_EXPLICIT": "scientific_contracts",
     "RT4_FULL_BAND": "scientific_contracts",
     "RT4_ROW_CENTRES": "scientific_contracts",
     "SALSA_FITS": "scientific_contracts",

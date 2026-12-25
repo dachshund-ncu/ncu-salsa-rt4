@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from datetime import date
 from operator import index
 import re
-from typing import ClassVar
 
 import numpy as np
 
@@ -21,7 +20,7 @@ from .reduction import (
     grid_differences,
     stokes_from_circular,
 )
-from .scientific_contracts import SSDDR, RawReductionProvenance, RestFrequencyPolicy
+from .scientific_contracts import ProfileId, RawReductionProvenance, RestFrequencyPolicy
 from .transitions import TransitionRegistry, _bind_registry
 
 Sexagesimal = tuple[str | int | float, str | int | float, str | int | float]
@@ -119,6 +118,7 @@ class ProductPolarization:
     hardware_id: int | None
     first_tsys_mk: float | None
     _rest_mhz: float
+    nominal_bandwidth_mhz: float | None
     _frequencies: _ArrayStorage = field(repr=False)
     _velocities: _ArrayStorage = field(repr=False)
     rms: float
@@ -155,6 +155,7 @@ class ProductPolarization:
         object.__setattr__(self, "hardware_id", None if hardware_id is None else index(hardware_id))
         object.__setattr__(self, "first_tsys_mk", None if first_tsys_mk is None else float(first_tsys_mk))
         object.__setattr__(self, "_rest_mhz", float(grid.rest_mhz))
+        object.__setattr__(self, "nominal_bandwidth_mhz", grid.nominal_bandwidth_mhz)
         object.__setattr__(self, "_frequencies", _ArrayStorage.capture(frequencies))
         object.__setattr__(self, "_velocities", _ArrayStorage.capture(velocities))
         object.__setattr__(self, "rms", rms)
@@ -178,20 +179,26 @@ class ProductPolarization:
 
     @property
     def grid(self) -> ReductionGrid:
-        return ReductionGrid(self._rest_mhz, self._frequencies.values, self._velocities.values)
+        return ReductionGrid(self._rest_mhz, self._frequencies.values, self._velocities.values, self.nominal_bandwidth_mhz)
 
 
 @dataclass(frozen=True, slots=True, eq=False, init=False)
 class ReducedProduct:
     """An SSDDR working pair and derived Stokes values before FITS conversion."""
 
-    fits_profile: ClassVar = SSDDR.id
     observation: ProductObservation
     lhc: ProductPolarization
     rhc: ProductPolarization
     grid_differences: tuple[float, float] | None
     _i: _ArrayStorage = field(repr=False)
     _v: _ArrayStorage = field(repr=False)
+
+    @property
+    def fits_profile(self) -> ProfileId:
+        """Coordinate provenance of the default serialized product."""
+        if self.lhc.nominal_bandwidth_mhz is None or self.rhc.nominal_bandwidth_mhz is None:
+            return ProfileId.RT4_EXPLICIT
+        return ProfileId.RT4_FULL_BAND
 
     def __init__(self, observation: ProductObservation, lhc: ProductPolarization,
                  rhc: ProductPolarization, *, allow_grid_mismatch: bool = False):
@@ -247,6 +254,7 @@ class SuppliedPolarization:
     rest_mhz: float
     amplitude_unit: str | None
     calibration: ImportedCalibration | None
+    nominal_bandwidth_mhz: float | None
     _samples: _ArrayStorage = field(repr=False)
     _frequencies: _ArrayStorage = field(repr=False)
     _velocities: _ArrayStorage = field(repr=False)
@@ -254,7 +262,7 @@ class SuppliedPolarization:
     def __init__(self, samples: np.ndarray, frequency_mhz: np.ndarray, velocity_kms: np.ndarray, *,
                  rest_mhz: float, bbc_slot: int, systemic_kms: float, amplitude_unit: str | None,
                  hardware_id: int | None = None, first_tsys_mk: float | None = None,
-                 calibration: ImportedCalibration | None = None):
+                 calibration: ImportedCalibration | None = None, nominal_bandwidth_mhz: float | None = None):
         slot = index(bbc_slot)
         if not 1 <= slot <= 4:
             raise ValueError("A BBC slot is a one-based index from 1 to 4.")
@@ -280,6 +288,7 @@ class SuppliedPolarization:
         object.__setattr__(self, "rest_mhz", float(rest_mhz))
         object.__setattr__(self, "amplitude_unit", amplitude_unit)
         object.__setattr__(self, "calibration", calibration)
+        object.__setattr__(self, "nominal_bandwidth_mhz", nominal_bandwidth_mhz)
         for name, array in zip(("_samples", "_frequencies", "_velocities"), storage, strict=True):
             object.__setattr__(self, name, array)
 
@@ -304,6 +313,13 @@ class SuppliedSpectralProduct:
     lhc: SuppliedPolarization
     rhc: SuppliedPolarization
     grid_differences: tuple[float, float] | None
+
+    @property
+    def fits_profile(self) -> ProfileId:
+        """Coordinate provenance of the default serialized product."""
+        if self.lhc.nominal_bandwidth_mhz is None or self.rhc.nominal_bandwidth_mhz is None:
+            return ProfileId.RT4_EXPLICIT
+        return ProfileId.RT4_FULL_BAND
 
     def __init__(self, observation: ProductObservation, lhc: SuppliedPolarization,
                  rhc: SuppliedPolarization):

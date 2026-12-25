@@ -16,7 +16,7 @@ import tempfile
 import os
 from contextlib import nullcontext
 
-from .spectral_axis import SpectralAxis, fits_axis
+from .spectral_axis import TabulatedAxis, calibration_warning, fits_axis
 from ._fits_loading import parallel_fits_supported, _backend_lock
 from ._fits_metadata import can_batch_utc
 from .noise import LEGACY_SALSA_FITS_RMS, SALSA_FITS_POLICY, fits_noise, validate_fits_estimator
@@ -266,12 +266,17 @@ class FitsSpectrum:
             self.input_axis = fits_axis(header, nrows, self._rest_frequency_hz, self.__freqRang,
                                         self.v_lsr + self.__dopp_vto)
         except ValueError as exc:
-            # Supplied products may carry non-radio working coordinates.
-            # Preserve admission, expose the ambiguity and use the RT4 default.
-            self.axis_warning = str(exc)
-            self.input_axis = SpectralAxis.full_band(nrows, self._rest_frequency_hz, self.__freqRang,
-                                                     self.v_lsr + self.__dopp_vto)
-        self.velocity_table = self.input_axis.centres()
+            raise self._load_error("RT4AXIS", str(exc)) from exc
+        self.axis_warning = calibration_warning(header, self.input_axis, self.__freqRang)
+        if isinstance(self.input_axis, TabulatedAxis):
+            if columns.count("RT4VEL1") != 1 or table["RT4VEL1"].shape != (nrows,):
+                raise self._load_error("RT4VEL1", "expected one velocity per FITS row")
+            unit = header.get(f"TUNIT{columns.index('RT4VEL1') + 1}")
+            if unit != "km/s" or table["RT4VEL1"].dtype.type != np.float64:
+                raise self._load_error("RT4VEL1", "expected float64 in km/s")
+            self.velocity_table = np.array(table["RT4VEL1"][::-1], dtype=np.float64)
+        else:
+            self.velocity_table = self.input_axis.centres()
         if not np.isfinite(self.velocity_table).all() or not (np.diff(self.velocity_table) > 0).all():
             raise self._load_error("velocity grid", "header must define finite, strictly increasing channel velocities")
         if context is None:

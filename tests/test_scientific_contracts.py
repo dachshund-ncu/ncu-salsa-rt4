@@ -18,7 +18,7 @@ from .regression.environment import load_manifest, reference_astronomy
 
 def test_profiles_are_versioned_frozen_and_serializable():
     profiles = json.loads(json.dumps([asdict(profile) for profile in SCIENTIFIC_PROFILES]))
-    assert len({row["id"] for row in profiles}) == 8
+    assert len({row["id"] for row in profiles}) == 9
     assert "declared REST" in SALSA_RAW_NATIVE.coordinates.reconstruction
     assert "matched rest templates" in SALSA_RAW.coordinates.reconstruction
     assert SALSA_FITS.coordinates.spacing is SpacingRule.DECLARED_RANGE_OVER_N_MINUS_ONE
@@ -76,7 +76,7 @@ def test_descriptions_preserve_native_and_adapter_values(tmp_path):
         assert record.scientific_profile is RT4_FULL_BAND
         assert record.metadata.upstream_provenance.acquisition_mode_evidence is Evidence.UNKNOWN
         assert record.metadata.upstream_provenance.astronomy_resource_evidence is Evidence.UNKNOWN
-        assert record.metadata.coordinate_policy == "rt4-full-band-v1"
+        assert record.metadata.coordinate_policy == "rt4-full-band-v2"
         assert record.metadata.taper_provenance == "unknown"
         assert record.metadata.declared_range_mhz == record.metadata.header_value("FRQ_RANG")
         assert record.axis.geometry.channel_count == record.channel_count

@@ -334,7 +334,7 @@ def finish_stack(
 ) -> FinalReduction:
     """Reprocess final edits from the authoritative ordered stack mean."""
     result = reduction.finalize_spectrum(
-        stack.bbc.grid.velocity_kms, stack.mean, rfi_ranges=decision.rfi_ranges,
+        stack.bbc.fit_velocity_kms, stack.mean, rfi_ranges=decision.rfi_ranges,
         baseline=decision.baseline, retain_interpolation=retain_trace,
     )
     unscaled = UnscaledSpectrum(result.spectrum, amplitude_unit="K")

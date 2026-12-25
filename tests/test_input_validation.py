@@ -514,7 +514,8 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
     lhc = np.linspace(-1, 1, 2048)
     rhc = np.linspace(-2, 2, 2048)
     grids = np.tile(np.linspace(scan.rest[0] - 1, scan.rest[0] + 1, len(lhc)), (4, 1))
-    velocities = 299792.458 * (1 - grids / scan.rest[:, None])
+    # Supplied samples and velocities are in reader order, frequencies in FITS order.
+    velocities = 299792.458 * (1 - grids[:, ::-1] / scan.rest[:, None])
     if not has_tsys:
         scan.tsys[0] = np.nan
         missing = tmp_path / "ssddr-missing-tsys.fits"
@@ -538,6 +539,7 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
             assert hdus[1].header["TUNIT1"] == ("K" if coeff is None else "Jy")
             assert hdus[1].header["GRIDMATCH"]
         spectrum = FitsSpectrum(str(destination))
+        np.testing.assert_array_equal(spectrum.velocity_table, velocities[0])
         assert spectrum.tsys == pytest.approx((18.9 + 23.6) / 2)
         np.testing.assert_array_equal(spectrum.lhc_tab[25:-25], lhc.astype(np.float32)[25:-25])
         np.testing.assert_array_equal(spectrum.rhc_tab[25:-25], rhc.astype(np.float32)[25:-25])
@@ -545,7 +547,7 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
     assert cube.get2_ddata_array().shape == (2048, 2)
 
     grids[1] += 0.01
-    velocities[1] = 299792.458 * (1 - grids[1] / scan.rest[1])
+    velocities[1] = 299792.458 * (1 - grids[1, ::-1] / scan.rest[1])
     different = tmp_path / "ssddr-mixed-polarizations.fits"
     module.write_fits(observation, [lhc, rhc], (1, 2), grids, velocities,
                       {"LHC": None, "RHC": None}, False, destination=different)

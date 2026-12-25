@@ -219,7 +219,7 @@ def compare_fits_and_readers(case, bands, output, replay=None):
     product, release = frozen_product(case, bands, replay)
     reference = (HERE / "products" if replay is None else replay) / f"{case}.fits"
     generated = output / reference.name
-    write_reduced_fits(product, generated, producer_release=release, label_policy="legacy")
+    write_reduced_fits(product, generated, producer_release=release, label_policy="legacy", historical_layout=True)
     with fits.open(reference, memmap=False) as expected, fits.open(generated, memmap=False) as actual:
         assert len(actual) == len(expected) == 2
         actual.verify("exception")
@@ -247,7 +247,10 @@ def compare_fits_and_readers(case, bands, output, replay=None):
         expected = row.spectrum.samples.astype(">f4")
         expected[:25] = expected[-25:] = 0
         exact(dataset[0].samples(pol), expected)
-    np.testing.assert_allclose(dataset[0].velocity, product.lhc.grid.velocity_kms, rtol=0, atol=1e-9)
+    old = product.lhc.grid.velocity_kms
+    n = len(old)
+    expected = (old[0] + old[-1]) / 2 + (np.arange(n) - n // 2) * (old[-1] - old[0]) / n
+    np.testing.assert_allclose(dataset[0].velocity, expected, rtol=0, atol=2e-10)
 
 
 @pytest.mark.parametrize("case", CASES)

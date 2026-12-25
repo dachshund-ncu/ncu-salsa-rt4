@@ -11,6 +11,7 @@ from astropy.io import fits
 from .calibration import Calibration, ImportedCalibration
 from .reduced_product import ProductPolarization, ReducedProduct, SuppliedSpectralProduct
 from .scientific_contracts import RestFrequencyPolicy, SALSA_FITS
+from .spectral_axis import EXPLICIT, FULL_BAND, SpectralAxis
 from .transitions import TransitionLabelPolicy, TransitionRegistry, _bind_registry
 
 # Byte-replay contract at f4bac30. Keys must stay in binary64 MHz, even for custom registries.
@@ -150,9 +151,19 @@ def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpec
         header.add_history("Stokes I and V use index-wise pairing on these grids.")
     header["FREQ"] = (rest * 1e6, "Rest frequency in Hz")
     header["FRQ_BEG"] = (frequencies[0], "Frequency of first FITS row [MHz]")
-    header["FRQ_MID"] = ((frequencies[0] + frequencies[-1]) / 2, "Center frequency [MHz]")
+    width = lhc_grid.nominal_bandwidth_mhz
+    if width is None:
+        header["FRQ_MID"] = ((frequencies[0] + frequencies[-1]) / 2, "Center frequency [MHz]")
+    else:
+        tuning_row = len(frequencies) - len(frequencies) // 2
+        header["FRQ_MID"] = (frequencies[tuning_row - 1], "Frequency at RT4REF [MHz]")
     header["FRQ_END"] = (frequencies[-1], "Frequency of last FITS row [MHz]")
-    header["FRQ_RANG"] = (frequencies[-1] - frequencies[0], "Bandwidth [MHz]")
+    if width is None:
+        header["FRQ_RANG"] = (frequencies[-1] - frequencies[0], "Bandwidth [MHz]")
+    else:
+        header["FRQ_RANG"] = (width, "Nominal full bandwidth [MHz]")
+        header["RT4AXIS"] = (FULL_BAND, "Nominal bandwidth divided by channel count")
+        header["RT4REF"] = (tuning_row, "One-based tuning row in increasing frequency")
     header["VEL_BEG"] = (velocities[-1], "Radio LSR velocity of first FITS row [km/s]")
     header["VEL_END"] = (velocities[0], "Radio LSR velocity of last FITS row [km/s]")
     header["VSYS"] = (lhc.systemic_kms, "System velocity in km/s.")
@@ -203,8 +214,13 @@ def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpec
 def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, producer_release: str | None,
                        profile: FitsSerializationProfile = FitsSerializationProfile.STRICT,
                        label_policy: TransitionLabelPolicy = TransitionLabelPolicy.REGISTRY,
+                       historical_layout: bool = False,
                        registry: TransitionRegistry | None = None) -> fits.HDUList:
-    """Build caller-owned HDUs. Supplied products require the SSDDR_SUPPLIED profile."""
+    """Build caller-owned HDUs. Supplied products require the SSDDR_SUPPLIED profile.
+
+    historical_layout is for byte replay of frozen legacy products only.
+    It drops independent coordinate columns, regardless of transition labels.
+    """
     if producer_release is not None and not isinstance(producer_release, str):
         raise ValueError("Producer release must be text or None.")
     if profile is FitsSerializationProfile.STRICT:
@@ -230,8 +246,29 @@ def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, pro
         if not isinstance(unit, str) or not unit.isascii() or not unit.isprintable():
             unit = None  # The numerical product remains valid when a label cannot be encoded.
         columns.append(fits.Column(name=f"Pol {number}", format="E", unit=unit, array=samples))
+    grids = [row.grid if isinstance(row, ProductPolarization) else row for row in (product.lhc, product.rhc)]
+    tabulated = False
+    for grid, row in zip(grids, (product.lhc, product.rhc), strict=True):
+        if grid.nominal_bandwidth_mhz is not None:
+            model = SpectralAxis.full_band(grid.velocity_kms.size, grid.rest_mhz * 1e6,
+                                           grid.nominal_bandwidth_mhz, row.systemic_kms)
+            if (not np.array_equal(grid.velocity_kms, model.centres())
+                    or not np.array_equal(grid.frequency_mhz, model.fits_frequencies_mhz())):
+                raise ValueError("Supplied coordinates conflict with nominal RT4 bandwidth and tuning")
+        elif not historical_layout:
+            tabulated = True
+    if tabulated:
+        # Keep each hand in FITS row order, including independently supplied irregular axes.
+        for number, grid in enumerate(grids, 1):
+            columns.append(fits.Column(name=f"RT4VEL{number}", format="D", unit="km/s", array=grid.velocity_kms[::-1]))
+            columns.append(fits.Column(name=f"RT4FRQ{number}", format="D", unit="MHz", array=grid.frequency_mhz))
     table = fits.BinTableHDU.from_columns(columns)
     _spectral_header(table.header, product, TransitionLabelPolicy(label_policy), registry)
+    if tabulated:
+        table.header["RT4AXIS"] = (EXPLICIT, "See RT4VELn and RT4FRQn columns in FITS order")
+        table.header.remove("RT4REF", ignore_missing=True)
+        if grids[0].nominal_bandwidth_mhz is None:
+            table.header.comments["FRQ_RANG"] = "Endpoint span [MHz], not nominal bandwidth"
     return fits.HDUList([_primary_hdu(producer_release), table])
 
 
@@ -244,11 +281,12 @@ def write_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, destin
                        producer_release: str | None,
                        profile: FitsSerializationProfile = FitsSerializationProfile.STRICT,
                        label_policy: TransitionLabelPolicy = TransitionLabelPolicy.REGISTRY,
+                       historical_layout: bool = False,
                        registry: TransitionRegistry | None = None) -> None:
     """Write to a new explicit path, removing a partial file if serialization fails."""
     path = Path(destination)
     with build_reduced_fits(product, producer_release=producer_release, profile=profile,
-                            label_policy=label_policy, registry=registry) as hdus:
+                            label_policy=label_policy, historical_layout=historical_layout, registry=registry) as hdus:
         stream = open(path, "wb", opener=_open_exclusive)
         try:
             with stream:

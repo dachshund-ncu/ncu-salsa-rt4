@@ -19,8 +19,8 @@ from ncu_salsa_rt4.calibration import (
 from ncu_salsa_rt4.reduced_fits import write_reduced_fits
 from ncu_salsa_rt4.reduced_product import ReducedProduct
 from tests.reference.ssddr.capture import HERE, read_json, synthetic_observation
-from tests.reference.ssddr.test_calibration_products import compare_records, exact, supplied_snapshot
-from tests.reference.ssddr.verify_observation_reduction import frozen_plan
+from tests.reference.ssddr.test_calibration_products import exact, supplied_snapshot
+from tests.reference.ssddr.verify_observation_reduction import compare_fits, frozen_plan
 
 
 @pytest.fixture
@@ -86,10 +86,13 @@ def test_prepared_view_and_complete_sequential_equivalence(case, tmp_path):
     assert_products(traced.product, direct)
     target = tmp_path / "synthetic.fits"
     write_reduced_fits(traced.product, target, producer_release="1.30", label_policy="legacy")
-    assert target.read_bytes() == (HERE / "products/synthetic-short.fits").read_bytes()
-    compare_records(SpectralDataset.from_fits([target])[0], SpectralDataset.from_fits(
-        [HERE / "products/synthetic-short.fits"],
-    )[0])
+    compare_synthetic(target)
+
+
+def compare_synthetic(path):
+    reference = HERE / "products/synthetic-short.fits"
+    lsr = fits.getval(reference, "DOPP_VSU", ext=1)
+    compare_fits(path, reference, lsr, lsr)
 
 
 def test_refit_one_scan_and_change_membership(case):
@@ -290,7 +293,7 @@ def test_documented_example(case, tmp_path):
     workflow = runpy.run_path(str(example))
     path = tmp_path / "example.fits"
     result = workflow["reduce_and_read"](raw, plan, path, producer_release="1.30", label_policy="legacy")
-    assert path.read_bytes() == (HERE / "products/synthetic-short.fits").read_bytes()
+    compare_synthetic(path)
     assert len(result) == 1
     ordinal = plan.lhc.accepted[0]
     edited = replace(plan.lhc.scans[ordinal], baseline=api.ScanBaseline(1, ((1, 128),), 0.015))

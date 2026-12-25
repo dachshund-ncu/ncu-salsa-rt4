@@ -52,7 +52,12 @@ def test_current_salsa_reads_ssddr_reference_product(case):
         assert table.data.dtype.descr == [("Pol 1", ">f4"), ("Pol 2", ">f4")]
         assert len(table.data) == meta["channel_count"] == record.channel_count
         bbc = CASES[case]["bbcs"][0]
-        np.testing.assert_allclose(record.velocity, arrays["observation.velTab"][bbc-1], atol=1e-9, rtol=0)
+        old = arrays["observation.velTab"][bbc-1]
+        # Historical full-band files sampled both edges. Keep that evidence,
+        # project its span to N steps and use the PI tuning index.
+        n = len(old)
+        expected = (old[0] + old[-1]) / 2 + (np.arange(n) - n // 2) * (old[-1] - old[0]) / n
+        np.testing.assert_allclose(record.velocity, expected, atol=2e-10, rtol=0)
         for column, pol in enumerate(("LHC", "RHC"), start=1):
             values = arrays[f"{pol}.final.calibrated_or_original"]
             fit_column = table.data[f"Pol {column}"]

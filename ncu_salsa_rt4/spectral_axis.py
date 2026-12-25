@@ -7,7 +7,8 @@ from operator import index
 import numpy as np
 
 C_KMS = 299792.458
-FULL_BAND = "rt4-full-band-v1"
+FULL_BAND = "rt4-full-band-v2"
+EXPLICIT = "rt4-explicit-v1"
 ROW_CENTRES = "rt4-row-centres-v1"
 
 
@@ -47,6 +48,11 @@ class SpectralAxis:
             FULL_BAND,
         )
 
+    def fits_frequencies_mhz(self):
+        """Centres in file order. Tuning is at one-based row count-reference_index."""
+        rest = self.rest_hz / 1e6
+        return rest * (1.0 - self.centres()[::-1] / C_KMS)
+
     def centres(self):
         return (
             self.reference_kms + (np.arange(self.count, dtype=np.float64) - self.reference_index) * self.step_kms
@@ -56,9 +62,27 @@ class SpectralAxis:
         return replace(self, reference_index=self.count - 1 - self.reference_index, step_kms=-self.step_kms)
 
 
+@dataclass(frozen=True, slots=True)
+class TabulatedAxis:
+    """The actual coordinates live in the native array, not this descriptor."""
+    count: int
+    rest_hz: float
+    convention: str = EXPLICIT
+
+
 def fits_axis(header, count, rest_hz, span_mhz, tracking_kms):
-    """Recognize the redundant SALSA/SSDDR LHC row calibration, never just endpoints."""
-    if header.get("GRIDMATCH") is not None and header.get("VEL_BEG") is not None:
+    """RT4 nominal bandwidth is authoritative unless calibration is explicit."""
+    policy = header.get("RT4AXIS", FULL_BAND)
+    ref = header.get("RT4REF")
+    if "RT4REF" in header and type(ref) not in (int, float):
+        raise ValueError("Invalid RT4REF FITS tuning row")
+    if policy == EXPLICIT:
+        if ref is not None:
+            raise ValueError("Tabulated coordinates cannot declare RT4REF")
+        return TabulatedAxis(count, rest_hz)
+    if policy == ROW_CENTRES:
+        if ref is not None:
+            raise ValueError("Row centres cannot declare a full-band RT4REF")
 
         def number(key):
             value = header.get(key)
@@ -87,4 +111,30 @@ def fits_axis(header, count, rest_hz, span_mhz, tracking_kms):
         return SpectralAxis(
             count, rest_hz, (count - 1) / 2, (low + high) / 2, (high - low) / (count - 1), ROW_CENTRES
         )
+    if policy != FULL_BAND:
+        raise ValueError(f"Unknown RT4AXIS {policy!r}")
+    if ref is not None and ref != count - count // 2:
+        raise ValueError("RT4REF conflicts with one-based FITS tuning row")
     return SpectralAxis.full_band(count, rest_hz, span_mhz, tracking_kms)
+
+
+def calibration_warning(header, model, bandwidth_mhz):
+    """Check optional diagnostics without using them to select a grid."""
+    if model.convention != FULL_BAND:
+        return None
+    rest = model.rest_hz / 1e6
+    tune = rest * (1 - model.reference_kms / C_KMS)
+    for key, expected, tolerance in (("RESTFRQ", model.rest_hz, 1e-5), ("FREQ1", model.rest_hz, 1e-5),
+                                     ("FRQ_MID", tune, 1e-8)):
+        value = header.get(key)
+        if value is not None and (type(value) not in (int, float) or not abs(value - expected) <= tolerance):
+            return f"{key} inconsistent with full-band tuning"
+    first, last = header.get("FRQ_BEG"), header.get("FRQ_END")
+    if first is not None and last is not None:
+        if type(first) not in (int, float) or type(last) not in (int, float):
+            return "Invalid frequency endpoints"
+        span = last - first
+        widths = (bandwidth_mhz, bandwidth_mhz * (model.count - 1) / model.count)
+        if not any(abs(span - width) <= 1e-8 for width in widths):
+            return "Frequency endpoints inconsistent with FRQ_RANG"
+    return None

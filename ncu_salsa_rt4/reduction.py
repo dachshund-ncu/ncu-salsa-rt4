@@ -13,6 +13,7 @@ from typing import ClassVar, Protocol
 
 import numpy as np
 
+from .spectral_axis import SpectralAxis
 from .noise import LEGACY_REDUCTION_EDGE_RMS, POOLED_NOISE, reduction_noise
 
 
@@ -76,6 +77,7 @@ class ReductionGrid:
     rest_mhz: float
     frequency_mhz: np.ndarray
     velocity_kms: np.ndarray
+    nominal_bandwidth_mhz: float | None = None
 
 
 class _SpectralCoordinates(Protocol):
@@ -165,9 +167,15 @@ def reduction_grid(
         raise ValueError("System velocity must be finite and below the speed of light in magnitude.")
     divisor = 1 if on_off else 2
     bandwidth = bandwidth_mhz / divisor
+    model = SpectralAxis.full_band(channels // divisor, rest_mhz * 1e6, bandwidth, systemic_kms)
+    return ReductionGrid(rest_mhz, _readonly(model.fits_frequencies_mhz()), _readonly(model.centres()), bandwidth)
+
+
+def baseline_grid(rest_mhz: float, bandwidth: float, systemic_kms: float, count: int) -> ReductionGrid:
+    """Frozen polynomial abscissa only. Inputs already describe the final channel count and band."""
     beta = systemic_kms / _C_KMS
     center = rest_mhz * ((1.0 / np.sqrt(1.0 - beta**2)) * (1.0 - beta))
-    frequency = np.linspace(center - bandwidth / 2, center + bandwidth / 2, channels // divisor)
+    frequency = np.linspace(center - bandwidth / 2, center + bandwidth / 2, count)
     velocity = -_C_KMS * (frequency[::-1] / rest_mhz - 1.0)
     return ReductionGrid(rest_mhz, _readonly(frequency), _readonly(velocity))
 

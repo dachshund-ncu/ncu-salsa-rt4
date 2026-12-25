@@ -13,7 +13,7 @@ import numpy as np
 
 from .observation import ObservationIdentity, _ArrayStorage
 from .reduced_product import ProductObservation, TuningDifference
-from .reduction import ReductionGrid, grid_differences, reduction_grid
+from .reduction import ReductionGrid, baseline_grid, grid_differences, reduction_grid
 from .scientific_contracts import RawReductionProvenance, RestFrequencyPolicy, RestFrequencyRecord
 from .transitions import TransitionRegistry, load_transition_registry
 
@@ -78,10 +78,17 @@ class PreparedBBC:
     hardware_id: int | None
     _frequency: _ArrayStorage = field(repr=False)
     _velocity: _ArrayStorage = field(repr=False)
+    nominal_bandwidth_mhz: float
 
     @property
     def grid(self) -> ReductionGrid:
-        return ReductionGrid(self.rest_mhz, self._frequency.values, self._velocity.values)
+        return ReductionGrid(self.rest_mhz, self._frequency.values, self._velocity.values, self.nominal_bandwidth_mhz)
+
+    @property
+    def fit_velocity_kms(self) -> np.ndarray:
+        """Historical polynomial coordinates, never for interval selection or display."""
+        return baseline_grid(self.rest_mhz, self.nominal_bandwidth_mhz, self.systemic_kms,
+                             self._velocity.size).velocity_kms
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -247,7 +254,8 @@ def prepare_observation(raw: ScanSet, *, integration_seconds: float | None = Non
         hardware = scans[0].hardware_ids
         bbcs.append(PreparedBBC(i + 1, rest, velocity, scans[0].tsys_mk[i],
                                 hardware[i] if i < len(hardware) else None,
-                                _ArrayStorage.capture(grid.frequency_mhz), _ArrayStorage.capture(grid.velocity_kms)))
+                                _ArrayStorage.capture(grid.frequency_mhz), _ArrayStorage.capture(grid.velocity_kms),
+                                grid.nominal_bandwidth_mhz))
     pairs = []
     for i, pair in enumerate(raw.mergedScans):
         rows = np.asarray(pair.pols)

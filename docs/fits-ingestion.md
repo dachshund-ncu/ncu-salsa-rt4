@@ -53,18 +53,39 @@ Input provenance survives slicing. The exact-byte axis pool can share identical
 values while each observation retains its own declarations. Worker transport
 includes coordinate_policy. Curve and spectrum exports include it in input provenance.
 
-* `rt4-full-band-v1` uses nominal FRQ_RANG in MHz. Legacy FRQ_BEG/MID/END alone
-  carry no independent sample calibration.
-* `rt4-row-centres-v1` uses a producer's redundant linear LHC calibration. With
-  GRIDMATCH and VEL_BEG present, verify FREQ1 against FREQ, FRQ_BEG/MID/END
-  against FRQ_RANG and LHC extrema, VEL_END/BEG against LHC extrema and radio
-  frequencies. Here FRQ_RANG spans n−1 steps. Inconsistent supplied rows fall
-  back to full-band reconstruction with `axis_warning`. Check this diagnostic
-  before physical interpretation. GRIDMATCH false still triggers existing
-  polarization diagnostics and strict checks. No registration is applied.
-* The historical SALSA_FITS and DESKTOP profiles remain available for provenance.
-  The active FITS profiles are RT4_FULL_BAND and RT4_ROW_CENTRES. RAW processing
-  and `reduction_grid` retain their existing contract.
+* `rt4-full-band-v2` applies to every full-band product, including old SSDDR
+  files with GRIDMATCH and coherent endpoint cards. FREQ in Hz, FRQ_RANG
+  in MHz and the actual row count determine the step. The existing tuning
+  uses VSYS + DOPP_VTO only. Optional RT4REF is the one-based tuning row
+  in increasing frequency, n−n//2. Unknown RT4AXIS or a conflicting RT4REF
+  fails admission. Inspect `axis_warning` for conflicting ancillary cards.
+* Explicit `RT4AXIS=rt4-row-centres-v1` selects independent linear LHC
+  calibration. Require a consistent radio pair of frequency and velocity
+  endpoints, FREQ1 and LHC extrema. Here FRQ_RANG spans n−1 steps and
+  FRQ_MID is the mean of the two ends. A conflict fails admission.
+* `RT4AXIS=rt4-explicit-v1` preserves externally supplied coordinates,
+  including irregular grids. The writer stores RT4VEL1/2 (km/s) and
+  RT4FRQ1/2 (MHz) in double precision in table order. RT4VEL1 reversed
+  gives the increasing shared velocity axis. There is no linear step.
+  GRIDMATCH false retains the mismatch and existing strict checks.
+  No resampling takes place. Keep the original file for both grids.
+
+`reduction_grid` folds the raw bandwidth and row count once for FS,
+and keeps both for ON/OFF. New full-band products retain the nominal
+width in `nominal_bandwidth_mhz` and FRQ_RANG. FRQ_MID gives the tuning
+frequency. FRQ_BEG/END and VEL_BEG/END describe the first and last row
+centres. Hand extrema describe each hand separately. The polynomial fit
+retains its legacy abscissa in `PreparedBBC.fit_velocity_kms` to preserve
+the numerical residuals. Use `grid.velocity_kms` for decisions and plots.
+For supplied arrays, pass nominal bandwidth only for a matching full
+grid. Otherwise the writer stores explicit coordinates and reports
+the frequency span. Reserve `historical_layout=True` for byte replay
+of reference files, as it omits the independent arrays. Transition
+labelling alone never selects a coordinate convention.
+
+The historical SALSA_FITS, DESKTOP and SSDDR profiles are provenance.
+Use the product's `fits_profile` and reader's `coordinate_policy`
+for the actual coordinate convention.
 
 Run `python -m pytest -q tests/test_rt4_axis.py`. The table in
 `tests/data/rt4_014.txt` comes from the independent Decimal generator in

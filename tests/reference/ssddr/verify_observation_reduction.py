@@ -20,7 +20,7 @@ from ncu_salsa_rt4.programmatic import (
     observation_diagnostics, prepare_observation, reduce_observation,
 )
 from ncu_salsa_rt4.reduced_fits import write_reduced_fits
-from ncu_salsa_rt4.reduction import FinalBaseline
+from ncu_salsa_rt4.reduction import FinalBaseline, baseline_grid
 from tests.reference.ssddr.capture import HERE, read_json, setup_astronomy, synthetic_observation
 from tests.reference.ssddr.test_calibration_products import CASES, POLS, compare_records, exact, supplied_snapshot
 
@@ -55,43 +55,36 @@ def compare_fits(actual, expected, raw_lsr, reference_lsr):
     def cards(header):
         return [(card.keyword, type(card.value), card.value, card.comment) for card in header.cards]
 
-    payload = actual.read_bytes()
-    target = expected.read_bytes()
-    lsr_difference = None
+    axis_cards = {"RT4AXIS", "RT4REF", "FRQ_BEG", "FRQ_MID", "FRQ_END", "FRQ_RANG",
+                  "VEL_BEG", "VEL_END", *(f"{name}{i}" for name in
+                  ("FRQ_MIN", "FRQ_MAX", "VEL_MIN", "VEL_MAX") for i in (1, 2))}
+    ignored = axis_cards | {"DOPP_VSU"}
     with fits.open(actual) as candidate, fits.open(expected) as legacy:
         candidate.verify("exception")
         assert len(candidate) == len(legacy) == 2
         assert cards(candidate[0].header) == cards(legacy[0].header)
-        found, wanted = cards(candidate[1].header), cards(legacy[1].header)
-        assert candidate[1].header["DOPP_VSU"] == raw_lsr
-        assert legacy[1].header["DOPP_VSU"] == reference_lsr
-        assert len(found) == len(wanted)
-        for a, b in zip(found, wanted, strict=True):
-            if a != b:
-                assert a[0] == b[0] == "DOPP_VSU", (a, b)
-                assert a[:2] == b[:2] and a[3] == b[3]
-                np.testing.assert_allclose(a[2], b[2], atol=1e-9, rtol=0)
-                lsr_difference = [a[2], b[2]]
+        found, wanted = candidate[1].header, legacy[1].header
+        assert [c for c in cards(found) if c[0] not in ignored] == [c for c in cards(wanted) if c[0] not in ignored]
+        assert found["DOPP_VSU"] == raw_lsr and wanted["DOPP_VSU"] == reference_lsr
+        if raw_lsr != reference_lsr:
+            np.testing.assert_allclose(raw_lsr, reference_lsr, atol=1e-9, rtol=0)
+        n = found["NAXIS2"]
+        assert found["RT4AXIS"] == "rt4-full-band-v2" and found["RT4REF"] == n - n // 2
+        np.testing.assert_allclose(found["FRQ_RANG"], wanted["FRQ_RANG"], atol=1e-9, rtol=0)
+        for start, end in (("FRQ_BEG", "FRQ_END"), ("VEL_END", "VEL_BEG"),
+                           ("FRQ_MIN1","FRQ_MAX1"), ("VEL_MIN1","VEL_MAX1"),
+                           ("FRQ_MIN2","FRQ_MAX2"), ("VEL_MIN2","VEL_MAX2")):
+            np.testing.assert_allclose(found[end] - found[start], (wanted[end]-wanted[start])*(n-1)/n,
+                                       rtol=0, atol=1e-9)
         exact(candidate[1].data, legacy[1].data)
-    if lsr_difference is None:
-        assert payload == target
-    else:
-        offsets = [i for i in range(0, len(target), 80)
-                   if target[i:i + 8] == b"DOPP_VSU"]
-        assert len(offsets) == 1
-        i = offsets[0]
-        assert payload[:i] == target[:i] and payload[i + 80:] == target[i + 80:]
-
     new = SpectralDataset.from_fits([actual])[0]
     old = NativeSpectrum.from_fits(expected)
-    if lsr_difference is not None:
-        clean = [tuple(card for card in record.metadata.header_cards if card.keyword != "DOPP_VSU")
-                 for record in (new, old)]
-        new = replace(new, metadata=replace(new.metadata, header_cards=clean[0]))
-        old = replace(old, metadata=replace(old.metadata, header_cards=clean[1]))
-    compare_records(new, old)
-    return dict(byte_identical=lsr_difference is None, lsr_card_current_then_historical_kms=lsr_difference,
-                changed_bytes=sum(a != b for a, b in zip(payload, target, strict=True)))
+    def clean(record):
+        kept = tuple(card for card in record.metadata.header_cards if card.keyword not in ignored)
+        return replace(record, metadata=replace(record.metadata, header_cards=kept))
+    compare_records(clean(new), clean(old))
+    return dict(byte_identical=actual.read_bytes() == expected.read_bytes(), axis=found["RT4AXIS"],
+                lsr_card_current_then_historical_kms=[raw_lsr, reference_lsr])
 
 
 def verify_case(case, raw, replay, output, bands, warning_events):
@@ -148,12 +141,14 @@ def verify_case(case, raw, replay, output, bands, warning_events):
             else:
                 np.testing.assert_allclose(current, arrays[key], atol=1e-9, rtol=0)
                 deviations[key] = float(np.max(np.abs(current - arrays[key])))
+        historical = [baseline_grid(bbc.rest_mhz, bbc.nominal_bandwidth_mhz, bbc.systemic_kms,
+                                    bbc.grid.velocity_kms.size) for bbc in observation.bbcs]
         for key, actual in (
             ("zTab", diagnostics.zenith_deg), ("tsysTab", diagnostics.system_temperature_k),
             ("totalFluxTab", diagnostics.total_amplitude), ("timeTab", diagnostics.scan_hours),
             ("mergedTimeTab", diagnostics.pair_hours),
-            ("freqTab", np.stack([bbc.grid.frequency_mhz for bbc in observation.bbcs])),
-            ("velTab", np.stack([bbc.grid.velocity_kms for bbc in observation.bbcs])),
+            ("freqTab", np.stack([g.frequency_mhz for g in historical])),
+            ("velTab", np.stack([g.velocity_kms for g in historical])),
         ):
             compare(f"observation.{key}", actual)
 
@@ -182,7 +177,7 @@ def verify_case(case, raw, replay, output, bands, warning_events):
             compare(f"{prefix}.edit_mask", final.edit_mask)
             compare(f"{prefix}.after_interpolation", final.interpolated)
             if final.baseline_fit is not None:
-                compare_fit(prefix, final.bbc.grid.velocity_kms, final.interpolated, final.baseline_fit)
+                compare_fit(prefix, final.bbc.fit_velocity_kms, final.interpolated, final.baseline_fit)
             compare(f"{prefix}.unscaled", final.unscaled.samples)
             compare(f"{prefix}.calibrated_or_original", row.spectrum.samples)
             compare(f"{prefix}.rms", row.legacy_rms)

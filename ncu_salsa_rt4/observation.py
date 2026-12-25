@@ -14,9 +14,9 @@ import numpy as np
 
 from .noise import POOLED_NOISE
 
-from .spectral_axis import SpectralAxis, FULL_BAND, ROW_CENTRES
+from .spectral_axis import SpectralAxis, TabulatedAxis, EXPLICIT, FULL_BAND, ROW_CENTRES
 from .scientific_contracts import (
-    RT4_FULL_BAND, RT4_ROW_CENTRES,
+    RT4_FULL_BAND, RT4_ROW_CENTRES, RT4_EXPLICIT,
     FitsUpstreamProvenance, NativeGridGeometry, SALSA_FITS, ScientificProfile,
     UNKNOWN_FITS_UPSTREAM,
 )
@@ -186,7 +186,7 @@ class ObservationMetadata:
     coordinate_policy: str = "legacy_salsa"
     time_scale: str = "UTC"
     taper_provenance: str = "unknown"
-    input_axis: SpectralAxis | None = None
+    input_axis: SpectralAxis | TabulatedAxis | None = None
     axis_warning: str | None = None
 
     def __post_init__(self):
@@ -202,6 +202,8 @@ class ObservationMetadata:
         """Reader convention only; not a claim about the upstream producer."""
         if self.coordinate_policy == FULL_BAND:
             return RT4_FULL_BAND
+        if self.coordinate_policy == EXPLICIT:
+            return RT4_EXPLICIT
         if self.coordinate_policy == ROW_CENTRES:
             return RT4_ROW_CENTRES
         return SALSA_FITS

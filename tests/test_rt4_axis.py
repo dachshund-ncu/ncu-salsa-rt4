@@ -57,6 +57,7 @@ def test_calibrated_rows_and_pool(tmp_path):
         # A supplied subband displaced from the full-band tuning.
         low, high = 299792.458 * (1 - np.array([f + 3, f + 1]) / f)
         h.update(
+            RT4AXIS="rt4-row-centres-v1",
             FRQ_BEG=f + 1,
             FRQ_END=f + 3,
             FRQ_MID=f + 2,
@@ -87,4 +88,62 @@ def test_calibrated_rows_and_pool(tmp_path):
             np.testing.assert_array_equal(record.velocity, s.velocity_table)
     with fits.open(p, mode="update") as hdus:
         hdus[1].header["VEL_END"] += 1
-    assert FitsSpectrum(str(p)).axis_warning
+    with pytest.raises(ValueError, match="Conflicting LHC"):
+        FitsSpectrum(str(p))
+
+
+@pytest.mark.parametrize("match", [True, False])
+def test_derived_cards_do_not_calibrate_a_full_band(tmp_path, match):
+    path = fixture(tmp_path / "old.fits", 1024)
+    reference = FitsSpectrum(str(path)).velocity_table.copy()
+    with fits.open(path, mode="update") as hdus:
+        h = hdus[1].header
+        rest = h["FREQ"] / 1e6
+        span = h["FRQ_RANG"]
+        mid = rest * (1 - reference[512] / 299792.458)
+        first, last = mid - span / 2, mid + span / 2
+        high, low = 299792.458 * (1 - np.array([first, last]) / rest)
+        h.update(FRQ_BEG=first, FRQ_END=last, FRQ_MID=mid, VEL_BEG=high, VEL_END=low,
+                 FREQ1=h["FREQ"], FRQ_MIN1=first, FRQ_MAX1=last, VEL_MIN1=low, VEL_MAX1=high)
+        h["HIERARCH GRIDMATCH"] = match
+    for declaration in (False, True):
+        if declaration:
+            with fits.open(path, mode="update") as hdus:
+                hdus[1].header.update(RT4AXIS="rt4-full-band-v2", RT4REF=512)
+        current = FitsSpectrum(str(path))
+        assert current.input_axis.convention == "rt4-full-band-v2"
+        np.testing.assert_array_equal(current.velocity_table, reference)
+    with fits.open(path, mode="update") as hdus:
+        hdus[1].header["RT4REF"] = 513
+    with pytest.raises(ValueError, match="RT4REF"):
+        FitsSpectrum(str(path))
+
+
+def test_supplied_axis_is_not_recentred(tmp_path):
+    from ncu_salsa_rt4.reduced_product import SuppliedPolarization, SuppliedSpectralProduct
+    from ncu_salsa_rt4.reduced_fits import write_reduced_fits
+    from .test_transitions import product_at
+
+    product, profile = product_at(6668.518, 6668.518, True)
+    row = product.lhc
+    velocity = row.velocity_kms.copy()
+    velocity[30] += 0.1
+    frequency = row.rest_mhz * (1 - velocity[::-1] / 299792.458)
+    changed = SuppliedPolarization(row.samples, frequency, velocity, rest_mhz=row.rest_mhz,
+                                    bbc_slot=1, systemic_kms=0., amplitude_unit="K")
+    product = SuppliedSpectralProduct(product.observation, changed, product.rhc)
+    assert product.fits_profile == "rt4-explicit-v1"
+    path = tmp_path / "independent.fits"
+    write_reduced_fits(product, path, producer_release=None, profile=profile)
+    with fits.open(path, mode="update") as hdus:
+        h = hdus[1].header
+        assert h["RT4AXIS"] == "rt4-explicit-v1" and not h["GRIDMATCH"]
+        np.testing.assert_array_equal(hdus[1].data["RT4VEL2"][::-1], product.rhc.velocity_kms)
+        np.testing.assert_array_equal(hdus[1].data["RT4FRQ1"], frequency)
+    loaded = FitsSpectrum(str(path))
+    np.testing.assert_array_equal(loaded.velocity_table, velocity)
+    np.testing.assert_array_equal(loaded.make_slice(slice(27, 35)).velocity_table, velocity[27:35])
+    with fits.open(path, mode="update") as hdus:
+        hdus[1].header["TUNIT3"] = "m/s"
+    with pytest.raises(ValueError, match="RT4VEL1"):
+        FitsSpectrum(str(path))

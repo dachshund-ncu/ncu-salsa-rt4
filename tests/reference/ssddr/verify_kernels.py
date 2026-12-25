@@ -49,8 +49,9 @@ def compare_case(name, replay=None, *, same_environment_only=False):
         pairs = arrays["input.pairs"] if "input.pairs" in arrays else arrays["input.example_pairs"]
         indices = range(len(pairs)) if "input.pairs" in arrays else arrays["input.example_pairs_indices"]
         by_index = dict(zip(indices, pairs, strict=True))
+        divisor = 1 if spec["on_off"] else 2
         grids = [
-            kernels.reduction_grid(rest, bandwidth, velocity, pairs.shape[-1], on_off=spec["on_off"])
+            kernels.baseline_grid(rest, bandwidth / divisor, velocity, pairs.shape[-1] // divisor)
             for rest, bandwidth, velocity in zip(arrays["input.raw_rest_mhz"][0],
                                                  arrays["input.raw_bandwidth_mhz"][0],
                                                  arrays["input.raw_systemic_kms"][0], strict=True)

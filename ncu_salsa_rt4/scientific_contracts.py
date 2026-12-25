@@ -11,7 +11,7 @@ from enum import StrEnum
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
-from .spectral_axis import FULL_BAND, ROW_CENTRES
+from .spectral_axis import FULL_BAND, ROW_CENTRES, EXPLICIT
 from .transitions import TransitionMatch, TransitionRegistry
 
 if TYPE_CHECKING:
@@ -32,6 +32,7 @@ class ProfileId(StrEnum):
     SALSA_RAW_NATIVE = "salsa_raw_native_v1"
     SALSA_RAW_BOUNDED = "salsa_raw_legacy_bounded_v1"
     RT4_FULL_BAND = FULL_BAND
+    RT4_EXPLICIT = EXPLICIT
     RT4_ROW_CENTRES = ROW_CENTRES
     SALSA_FITS = "legacy_salsa_fits_v1"
     DESKTOP = "rt4svpp_desktop_2.10"
@@ -39,6 +40,7 @@ class ProfileId(StrEnum):
 
 
 class SpacingRule(StrEnum):
+    TABULATED = "tabulated"
     NOMINAL_OVER_N = "nominal_bandwidth_over_n"
     DECLARED_RANGE_OVER_N = "declared_range_over_n"
     DECLARED_RANGE_OVER_N_MINUS_ONE = "declared_range_over_n_minus_one"
@@ -245,7 +247,15 @@ RT4_ROW_CENTRES = replace(
         Evidence.VERIFIED_IMPLEMENTATION,
     ),
 )
-SCIENTIFIC_PROFILES = (RT4_FULL_BAND, RT4_ROW_CENTRES, SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR, SALSA_RAW_NATIVE, SALSA_RAW_BOUNDED)
+RT4_EXPLICIT = replace(
+    RT4_ROW_CENTRES, id=ProfileId.RT4_EXPLICIT,
+    coordinates=replace(RT4_ROW_CENTRES.coordinates, reconstruction="RT4VEL1 table [km/s]",
+                        spacing=SpacingRule.TABULATED, reference_channel="tabulated per row"),
+)
+SCIENTIFIC_PROFILES = (
+    RT4_FULL_BAND, RT4_ROW_CENTRES, SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR, SALSA_RAW_NATIVE,
+    SALSA_RAW_BOUNDED, RT4_EXPLICIT,
+)
 
 
 @dataclass(frozen=True, slots=True)
