@@ -195,11 +195,13 @@ def checksum(fields):
 
 def verify_golden(case, fields):
     import numpy as np
-    from tests.regression.checks import EXACT_FLOAT_FIELDS, tolerance
+    from tests.regression.checks import EXACT_FLOAT_FIELDS, rt4_reference, tolerance
     from tests.regression.environment import REFERENCES
 
     name = "fits" if case == "fits" else f"{case}_optimized"
     with np.load(REFERENCES / f"{name}.npz", allow_pickle=False) as expected:
+        if case == "fits":
+            expected = rt4_reference(expected)
         for key, value in fields.items():
             reference = expected[key]
             assert value.shape == reference.shape and value.dtype == reference.dtype, key

@@ -16,6 +16,7 @@ import tempfile
 import os
 from contextlib import nullcontext
 
+from .spectral_axis import SpectralAxis, fits_axis
 from ._fits_loading import parallel_fits_supported, _backend_lock
 from ._fits_metadata import can_batch_utc
 from .noise import LEGACY_SALSA_FITS_RMS, SALSA_FITS_POLICY, fits_noise, validate_fits_estimator
@@ -260,7 +261,17 @@ class FitsSpectrum:
             fits_noise(row, estimator=self.noise_estimator)
             for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)
         )
-        self.velocity_table = self.__generate_velocity_tab(self.v_lsr, self.__dopp_vto, self.__restFreq, self.__freqRang)
+        self.axis_warning = None
+        try:
+            self.input_axis = fits_axis(header, nrows, self._rest_frequency_hz, self.__freqRang,
+                                        self.v_lsr + self.__dopp_vto)
+        except ValueError as exc:
+            # Supplied products may carry non-radio working coordinates.
+            # Preserve admission, expose the ambiguity and use the RT4 default.
+            self.axis_warning = str(exc)
+            self.input_axis = SpectralAxis.full_band(nrows, self._rest_frequency_hz, self.__freqRang,
+                                                     self.v_lsr + self.__dopp_vto)
+        self.velocity_table = self.input_axis.centres()
         if not np.isfinite(self.velocity_table).all() or not (np.diff(self.velocity_table) > 0).all():
             raise self._load_error("velocity grid", "header must define finite, strictly increasing channel velocities")
         if context is None:
@@ -308,7 +319,8 @@ class FitsSpectrum:
             lhc_unit=self._unit_declarations[0], rhc_unit=self._unit_declarations[1],
             has_polarization_rest=self._has_polarization_rest,
             polarization_grid_mismatches=self._polarization_grid_mismatches,
-            header_cards=self._header_cards,
+            header_cards=self._header_cards, input_axis=self.input_axis, axis_warning=self.axis_warning,
+            coordinate_policy=self.input_axis.convention if self.input_axis else "explicit",
         )
         axis = NativeVelocityAxis.from_values(self.velocity_table) if verified_axis is None else verified_axis
         if axis_pool is not None:
@@ -345,6 +357,8 @@ class FitsSpectrum:
         def adapt(values):
             return values.copy() if writable else values
 
+        self.input_axis = m.input_axis
+        self.axis_warning = m.axis_warning
         self.velocity_table = adapt(record.velocity)
         self.i_tab, self.v_tab = adapt(record.stokes_i), adapt(record.stokes_v)
         self.lhc_tab, self.rhc_tab = adapt(record.lhc), adapt(record.rhc)
@@ -379,28 +393,6 @@ class FitsSpectrum:
             "RMS RHC": str(round(self.rmsRhc, 3))
         }
 
-
-    def __generate_velocity_tab(
-            self,
-            v_lsr: float,
-            dopp_vto: float,
-            rest_freq: float,
-            freq_rang: float) -> np.ndarray:
-        """
-        generates doppler-tracked velocity table
-        """
-        full_velocity = v_lsr + dopp_vto
-        c = 299792.458  # km/s
-        beta = full_velocity / c
-        gamma = 1.0 / np.sqrt(1.0 - beta * beta)
-        f_centr = rest_freq * (gamma * (1.0 - beta))
-        f_beg = f_centr - (freq_rang / 2.0)
-        # --
-        freqs: np.ndarray = np.linspace(f_beg, f_beg + freq_rang, len(self.lhc_tab))
-        vels = -c * ((freqs / rest_freq) - 1.0)
-        # --
-        vels: np.ndarray = vels[::-1]
-        return vels
 
     def __read_pol_data(self, table, nrows):
         polarizations = []

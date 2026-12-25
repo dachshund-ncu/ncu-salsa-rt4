@@ -11,6 +11,7 @@ from enum import StrEnum
 from fractions import Fraction
 from typing import TYPE_CHECKING
 
+from .spectral_axis import FULL_BAND, ROW_CENTRES
 from .transitions import TransitionMatch, TransitionRegistry
 
 if TYPE_CHECKING:
@@ -30,6 +31,8 @@ class ProfileId(StrEnum):
     SALSA_RAW = "legacy_salsa_raw_v1"
     SALSA_RAW_NATIVE = "salsa_raw_native_v1"
     SALSA_RAW_BOUNDED = "salsa_raw_legacy_bounded_v1"
+    RT4_FULL_BAND = FULL_BAND
+    RT4_ROW_CENTRES = ROW_CENTRES
     SALSA_FITS = "legacy_salsa_fits_v1"
     DESKTOP = "rt4svpp_desktop_2.10"
     SSDDR = "ssddr_reduction_export_v1"
@@ -222,7 +225,27 @@ SALSA_RAW_BOUNDED = replace(
                        "no authoritative physical axis",
     ),
 )
-SCIENTIFIC_PROFILES = (SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR, SALSA_RAW_NATIVE, SALSA_RAW_BOUNDED)
+RT4_FULL_BAND = replace(
+    SALSA_FITS, id=ProfileId.RT4_FULL_BAND, source_revision="RT4-014",
+    coordinates=CoordinateConvention(
+        "relativistic tuning from VSYS+DOPP_VTO", SpacingRule.DECLARED_RANGE_OVER_N,
+        BandwidthMeaning.RECONSTRUCTED_NOMINAL_WIDTH, "FRQ_RANG nominal MHz",
+        "LSR interpretation", Evidence.ASSUMED, "radio c*(1-f/rest)",
+        "reverse FITS rows; increasing radio velocity", "floor(N/2) zero based",
+        Evidence.VERIFIED_IMPLEMENTATION,
+    ),
+)
+RT4_ROW_CENTRES = replace(
+    SALSA_FITS, id=ProfileId.RT4_ROW_CENTRES, source_revision="RT4-014",
+    coordinates=CoordinateConvention(
+        "validated LHC first and last row centres", SpacingRule.DECLARED_RANGE_OVER_N_MINUS_ONE,
+        BandwidthMeaning.EXPORTED_CENTER_SPAN, "FRQ_RANG centre span MHz",
+        "LSR interpretation", Evidence.ASSUMED, "radio c*(1-f/rest)",
+        "reverse FITS rows; increasing radio velocity", "(N-1)/2 zero based",
+        Evidence.VERIFIED_IMPLEMENTATION,
+    ),
+)
+SCIENTIFIC_PROFILES = (RT4_FULL_BAND, RT4_ROW_CENTRES, SALSA_RAW, SALSA_FITS, DESKTOP, SSDDR, SALSA_RAW_NATIVE, SALSA_RAW_BOUNDED)
 
 
 @dataclass(frozen=True, slots=True)

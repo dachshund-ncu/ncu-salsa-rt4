@@ -80,6 +80,8 @@ def _metadata(info: ObservationInfo, diagnostics):
         "observation_number": info.ordinal, "identity": _identity_fields(info.identity),
         "mjd": m.mjd, "iso_time": m.iso_time,
         "coordinate_policy": m.coordinate_policy, "time_scale": m.time_scale,
+        **({"input_axis": asdict(m.input_axis)} if m.input_axis else {}),
+        **({"axis_warning": m.axis_warning} if m.axis_warning else {}),
         "grid_diagnostics": m.polarization_grid_mismatches,
         "lhc_unit": _declaration_fields(m.lhc_unit), "rhc_unit": _declaration_fields(m.rhc_unit),
         "unit_diagnostics": _diagnostic_fields(diagnostics),

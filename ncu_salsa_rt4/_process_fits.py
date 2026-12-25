@@ -27,7 +27,7 @@ from .observation import (
 
 _MIB = 1024**2
 _METADATA_FIELDS = tuple(f.name for f in fields(ObservationMetadata)
-                         if f.name not in ("coordinate_policy", "time_scale", "taper_provenance"))
+                         if f.name not in ("time_scale", "taper_provenance"))
 # CFITSIO's ordinary fixed-length real scalar table types. The decoder,
 # not this transport admission check, validates their scientific meaning.
 _REAL_TYPES = frozenset((11, 12, 20, 21, 30, 31, 40, 41, 42, 80, 81, 82))

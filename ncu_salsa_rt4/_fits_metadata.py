@@ -12,6 +12,7 @@ from threading import Lock
 
 import numpy as np
 
+from .spectral_axis import SpectralAxis
 from .observation import HeaderCard, ObservationMetadata, _header_scalar
 
 
@@ -20,6 +21,9 @@ def _exact_key(value):
     kind = type(value)
     if kind in (str, int, bool, type(None)):
         return kind, value
+    if kind is SpectralAxis:
+        return kind, value.convention, value.count, pack("=4d", value.rest_hz, value.reference_index,
+                                                        value.reference_kms, value.step_kms)
     if kind is float:
         return kind, pack("=d", value)
     if kind is complex:

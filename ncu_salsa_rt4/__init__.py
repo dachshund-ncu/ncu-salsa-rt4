@@ -37,7 +37,9 @@ if TYPE_CHECKING:
         TransitionRegistry as TransitionRegistry,
         load_transition_registry as load_transition_registry,
     )
+    from .spectral_axis import SpectralAxis as SpectralAxis
     from .scientific_contracts import (
+        RT4_FULL_BAND as RT4_FULL_BAND, RT4_ROW_CENTRES as RT4_ROW_CENTRES,
         RestDecision as RestDecision,
         SALSA_RAW_BOUNDED as SALSA_RAW_BOUNDED,
         RestFrequencyPolicy as RestFrequencyPolicy,
@@ -89,6 +91,9 @@ _EXPORTS = {
     "RawReductionProvenance": "scientific_contracts",
     "SCIENTIFIC_PROFILES": "scientific_contracts",
     "SALSA_RAW": "scientific_contracts",
+    "SpectralAxis": "spectral_axis",
+    "RT4_FULL_BAND": "scientific_contracts",
+    "RT4_ROW_CENTRES": "scientific_contracts",
     "SALSA_FITS": "scientific_contracts",
     "DESKTOP": "scientific_contracts",
     "SSDDR": "scientific_contracts",

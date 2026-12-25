@@ -42,9 +42,40 @@ def tolerance(name):
     return 3e-13, 2e-14
 
 
+def rt4_reference(snapshot):
+    """Project the immutable historical fixture onto the PI calibration.
+
+    All 15 frozen inputs have DOPP_VTO=0 and the cube uses the first 13.
+    Reuse the original samples, RMS and exact channel membership in the cube.
+    """
+    from .environment import load_manifest
+
+    ref = dict(snapshot)
+    c = 299792.458
+    rest = ref["fits_header_frequency_MHz"][:, None]
+    beta = ref["fits_header_velocity_km_s"][:, None] / c
+    n = ref["fits_velocity_table"].shape[1]
+    step = ref["fits_header_bandwidth_MHz"][:, None] / n
+    freq = rest * np.sqrt((1 - beta) / (1 + beta)) + (n // 2 - np.arange(n)) * step
+    axis = c * (1 - freq / rest)
+    ref["fits_frequency_MHz"] = freq
+    ref["fits_velocity_table"] = axis
+    ref["cube_velocity_km_s"] = ref["cube_mean_velocity_km_s"] = axis[0]
+    settings = load_manifest()["fits"]
+    channel = np.argmin(abs(axis[0] - settings["light_curve_velocity_km_s"]))
+    for col, pol in enumerate(("I", "V", "LHC", "RHC")):
+        ref["cube_light_curve"][:, 2*col] = ref["cube_matrix_" + pol][channel]
+    # The same trapezoids on an affine grid scale exactly with the step.
+    for field in ("fits_integrated", "cube_integrated"):
+        ref[field] *= (n - 1) / n
+    return ref
+
+
 def assert_snapshot(name, actual):
     with np.load(REFERENCES / f"{name}.npz", allow_pickle=False) as expected:
         assert actual.keys() == set(expected.files)
+        if name == "fits":
+            expected = rt4_reference(expected)
         for field, a in actual.items():
             e = expected[field]
             label = f"{name}/{field}"

@@ -36,3 +36,40 @@ The example checks channels only. A server remains responsible for bounding inco
 - Threads still require verified reentrant CFITSIO. Spawned native loading still requires an explicitly entered `FitsIngestionPool` owned by the caller, with one active transaction, bounded shards and serial fallback. Keep a pool within its creating process and close it before shutdown. Replace it after worker failure. The batch API never creates workers.
 
 Run `python -m pytest -q tests/test_fits_batch.py tests/test_fits_metadata_sharing.py tests/test_fits_process_ingestion.py`. The companion RT4 Online tree contains the joint benchmark driver in `benchmarks/run-local.sh` and the measurements in `docs/rt4-017.md`. The benchmark uses local data and source overrides only.
+
+## RT4-014 · Native velocities of finished spectra
+
+The additive public value type `SpectralAxis` describes input count, REST in Hz, zero-based
+reference (possibly fractional), reference velocity and signed step in km/s. The sign
+defines direction. `SpectralAxis.full_band(n, rest_hz, bandwidth_mhz, tracking_kms)`
+takes the sum VSYS + DOPP_VTO. It uses relativistic tuning and a radio velocity
+at index n//2, with positive step c × (bandwidth_mhz/n)/(rest_hz/1e6).
+`reversed()` maps the reference to n−1−index and negates the step.
+
+The common decoder exposes `s.input_axis` and stores it on
+`record.metadata.input_axis`. Use `s.velocity_table` or `record.velocity`
+for actual samples, especially after selection, mutation or a nonuniform slice.
+Input provenance survives slicing. The exact-byte axis pool can share identical
+values while each observation retains its own declarations. Worker transport
+includes coordinate_policy. Curve and spectrum exports include it in input provenance.
+
+* `rt4-full-band-v1` uses nominal FRQ_RANG in MHz. Legacy FRQ_BEG/MID/END alone
+  carry no independent sample calibration.
+* `rt4-row-centres-v1` uses a producer's redundant linear LHC calibration. With
+  GRIDMATCH and VEL_BEG present, verify FREQ1 against FREQ, FRQ_BEG/MID/END
+  against FRQ_RANG and LHC extrema, VEL_END/BEG against LHC extrema and radio
+  frequencies. Here FRQ_RANG spans n−1 steps. Inconsistent supplied rows fall
+  back to full-band reconstruction with `axis_warning`. Check this diagnostic
+  before physical interpretation. GRIDMATCH false still triggers existing
+  polarization diagnostics and strict checks. No registration is applied.
+* The historical SALSA_FITS and DESKTOP profiles remain available for provenance.
+  The active FITS profiles are RT4_FULL_BAND and RT4_ROW_CENTRES. RAW processing
+  and `reduction_grid` retain their existing contract.
+
+Run `python -m pytest -q tests/test_rt4_axis.py`. The table in
+`tests/data/rt4_014.txt` comes from the independent Decimal generator in
+`rt4-docs/docs/rt4-014/scripts/vectors.py`. The original FITS snapshots remain
+on disk. The regression harness projects only affected fields from the frozen
+15 full-band observations. It uses an independent tuning formula, the frozen
+cube at the newly selected channel and the analytical step ratio for fixed
+trapezoids. No RAW reference is transformed.
