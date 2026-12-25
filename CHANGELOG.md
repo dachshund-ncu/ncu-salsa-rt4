@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.2
+
+- [RT4-014](docs/fits-ingestion.md) unifies full-band RT4 spectra under `rt4-full-band-v2`. The step is nominal bandwidth divided by the final channel count. Tuning is at index `N // 2` in increasing radio velocity. Historical SSDDR endpoint cards and GRIDMATCH no longer select a different step.
+- New full-band FITS retain nominal FRQ_RANG, actual row centres and the tuning frequency in FRQ_MID. RT4REF is the one-based tuning row in increasing frequency. Explicit linear and tabulated calibrations preserve independently supplied coordinates. Slices retain their native centres.
+- FS and ON/OFF use the same final coordinates as the reader. Baseline fits retain their original numerical abscissa to preserve amplitudes for identical channel decisions. Transition identification, REST correction and Doppler handling are unchanged.
+- Recompute velocity-dependent measurements from the original FITS when upgrading from a reader that used the endpoint span. Record the axis convention with exported results. For byte replay of historical independent grids, see the [writer notes](docs/fits-ingestion.md).
+
 ## 0.3.0 — Unreleased
 
 - [RT4-042](docs/spectral-transitions-rt4-042.md) updates the packaged schema-2 registry to 2.1. Ten H I and OH settings now accept the approved identification intervals. Three new IDs distinguish two H₂¹³CO settings and one H₂CO setting. Modern FITS identification, decision and registry cards can change. REST correction permissions and historical replay are unchanged.
