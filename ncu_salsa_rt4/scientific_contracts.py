@@ -401,6 +401,27 @@ class RawMode(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
+class MixerSetting:
+    """One realized scan/slot, before any selection. All frequencies in MHz."""
+
+    hardware_id: int
+    lo1_raw: float
+    lo1_effective: float
+    bbcfr: float
+    sky: float
+    video: float
+    rest: float
+    bandwidth: float
+    rotation_bins: float
+
+    @property
+    def side(self) -> str:
+        if self.video == 0:
+            return "ZERO"
+        return "USB" if self.video > 0 else "LSB"
+
+
+@dataclass(frozen=True, slots=True)
 class RawReductionProvenance:
     """Constructor choices, not proof of physical acquisition phase or mode."""
     requested_mode: RawMode
@@ -416,6 +437,8 @@ class RawReductionProvenance:
     rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.LEGACY_BOUNDED
     rest_frequencies: tuple[tuple[RestFrequencyRecord, ...], ...] = ()
     registry: TransitionRegistry | None = field(default=None, repr=False)
+    mixer_settings: tuple[tuple[MixerSetting, ...], ...] = field(default=(), repr=False)
+    rotation_convention: str | None = None
 
     @property
     def registry_digest(self) -> str | None:
@@ -427,6 +450,7 @@ class RawReductionProvenance:
 
     @property
     def profile(self) -> ScientificProfile:
+        """Historical REST profile. See rotation_convention for the actual ACF modulation."""
         if self.rest_policy is RestFrequencyPolicy.LEGACY_BOUNDED:
             return SALSA_RAW_BOUNDED
         return SALSA_RAW_NATIVE if self.rest_policy is RestFrequencyPolicy.NATIVE else SALSA_RAW

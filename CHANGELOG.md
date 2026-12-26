@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- RT4-015 corrects the extra FFT bin of ACF modulation for negative effective video frequency. USB retains its previous phase. At exact DC the first half is used with no physical sideband assignment. Full-band coordinates and REST policy are unchanged. Verify affected historical reductions against their RAW before reuse. Instrumental LSB validation is still pending.
+- Strict products with recorded RAW selection include the optional [RT4TUNE table](docs/ssddr-migration/fits-products.md#rt4-015--tuning-provenance).
+
 ## 0.4.2
 
 - [RT4-014](docs/fits-ingestion.md) unifies full-band RT4 spectra under `rt4-full-band-v2`. The step is nominal bandwidth divided by the final channel count. Tuning is at index `N // 2` in increasing radio velocity. Historical SSDDR endpoint cards and GRIDMATCH no longer select a different step.

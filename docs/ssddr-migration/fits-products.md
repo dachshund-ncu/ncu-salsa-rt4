@@ -1,5 +1,27 @@
 # S.6C scientific working products and FITS
 
+## RT4-015 · Tuning provenance
+
+The strict writer appends a fixed-width RT4TUNE v1 binary table when a
+reduced product carries captured mixer settings and accepted pairs.
+The two spectral columns stay in HDU 1. Readers must never apply a
+sideband or Doppler adjustment from this diagnostic information.
+Unrecorded tuning is unknown. Historical replay retains its layout.
+
+For each hand (1 LHC, 2 RHC), TUNREF gives the first accepted raw scan
+in stack order. LO1RAW, LO1EFF, BBCFR and signed FVIDEO at that scan
+are in Hz. TUNBBC identifies the hardware at that reference. TUNVAR
+covers every recorded change, including sky tracking. SIDE summarizes
+the selected scans as USB, LSB, ZERO or MIXED. Missing selection is
+UNKNOWN. The full table records each scan, slot, hardware ID, pair and
+phase ordinal with double-precision frequencies and actual ROTBIN.
+ROTVER records the captured `RawReductionProvenance.rotation_convention`.
+The versioned REST profiles retain their historical descriptions.
+Phase ordinals describe
+pair order and do not establish physical switch states.
+
+## Previous product profiles
+
 `ncu_salsa_rt4.reduced_product` assembles an SSDDR working-spectrum product. `ncu_salsa_rt4.reduced_fits` constructs and writes its historical FITS projection. The product holds scientific inputs and results while the application owns destinations and publication. See the [S.6A FITS acceptance criteria](scientific-contracts.md#fits-writer-acceptance).
 
 ## 0.3.0 metadata selection

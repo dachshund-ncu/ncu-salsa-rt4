@@ -629,7 +629,7 @@ class Scan:
         # kanalv (line in velocity domain)
         self.kanalv = self.NNch - self.kanalf + 1
         # line velocity in frequency domain (???)
-        targetChan = 1024
+        targetChan = self.NNch // 4
         self.v1024f = self.vlsr + (targetChan - self.kanalf) * (-self.c * self.bw) / (self.rest * self.NNch)
         # velocity in 1024 channel in velocity domain
         self.v1024v = self.vlsr + (targetChan - self.kanalv) * (self.c * self.bw) / (self.rest * self.NNch)
@@ -639,7 +639,15 @@ class Scan:
         self.fcBBC = self.fc
 
         # -- fft preparation --
-        self.fr = - (self.fc + 1) * 2.0 * pi / self.NN
+        # rt4-rotation-v2. A2S takes bins K+1..2K (wrapped) for USB
+        # and 0..K-1 for LSB. NumPy starts USB at K, so only that
+        # half needs one extra bin of modulation. Keep fc as the
+        # historical diagnostic. At DC the images coincide at bin 0.
+        rotation = np.where(self.fvideo > 0, self.fc + 1, self.fc)
+        rotation[self.fvideo == 0] = -targetChan
+        self.rotation_convention = "rt4-rotation-v2"
+        self.rotation_bins = rotation
+        self.fr = -rotation * 2.0 * pi / self.NN
 
         # -- FFT table - declare a table to hold data after fourier transform --
         self.auto_prepared_to_fft = zeros((4, self.NN), dtype=complex128)  # docelowa
@@ -658,7 +666,7 @@ class Scan:
             self.auto_prepared_to_fft[w][int(self.NN / 2) + 1:] = tmpwp[::-1][
                 :-1].conjugate()  # odwracamy znakiem część zespoloną
             # last sample
-            self.auto_prepared_to_fft[w][4096] = (0 + 0j)
+            self.auto_prepared_to_fft[w][self.NNch] = (0 + 0j)
         # --------------
 
     def do_statistics(self) -> None:
@@ -692,9 +700,7 @@ class Scan:
         # iterate through BBC
         for i in range(len(self.auto)):
             self.spectr_bbc[i] = fft(self.auto_prepared_to_fft[i]).real
-            # check to take lower or higher spectrium
-            # it depends on the sign of fvideo - if it's positive, we take upper spectrum, if it's negative, we take lower spectrum
-            # most certainly fvideo will be always high, but one can never tell
+            # DC uses the first half, without assigning a physical sideband.
             if self.fvideo[i] > 0:
                 self.spectr_bbc_final[i] = self.spectr_bbc[i][int(self.NN / 2):]
             else:
@@ -719,11 +725,13 @@ class Scan:
                                                                            self.vlsr[0]))
         print('====> Frequency domain: line is in', self.kanalf[0], '=', round(self.v1024f[0], 3), 'km/s')
         print('====> Velocity domain: line is in', self.kanalv[0], '=', round(self.v1024v[0], 3), 'km/s')
-        print('Output spectra were rotated by', round(self.fcBBC[0], 3), 'channels')
+        print('BBC1 ACF modulation in FFT bins:', round(self.rotation_bins[0], 3))
         if self.fvideo[0] > 0:
             date6 = ' (USBeff)'
-        else:
+        elif self.fvideo[0] < 0:
             date6 = ' (LSBeff)'
+        else:
+            date6 = ' (DC)'
         print('ACFs', date6, 'Nmax =', int(self.Nmax[3]), '    BBC1   ', '  BBC2   ', '   BBC3   ', '  BBC4')
         print("r0 =                                %.4f    %.4f    %.4f    %.4f" % (self.ACF0[0], self.ACF0[1],
                                                                                     self.ACF0[2], self.ACF0[3]))

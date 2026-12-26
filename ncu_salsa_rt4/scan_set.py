@@ -21,7 +21,7 @@ from ._solar_lsr import _project_solar_lsr
 from ._barycentric import _observation_barycentric
 from .scan_merged import MergedScan
 from .astronomy import configured_astronomy
-from .scientific_contracts import RawMode, RawReductionProvenance, RestFrequencyPolicy
+from .scientific_contracts import MixerSetting, RawMode, RawReductionProvenance, RestFrequencyPolicy
 from .transitions import TransitionRegistry, _bind_registry
 
 
@@ -71,6 +71,14 @@ class ScanSet:
             bool(use_optimized_methods), astronomy, rest_policy=self.rest_policy,
             rest_frequencies=tuple(scan.rest_frequencies for scan in self.scans),
             registry=self.registry,
+            rotation_convention=self.scans[0].rotation_convention if self.scans else None,
+            mixer_settings=tuple(
+                tuple(MixerSetting(int(scan.bbcnr[i]), scan.declared_lo_mhz[0], float(scan.lo[0]),
+                                   float(scan.bbcfr[i]), float(scan.fsky[i]), float(scan.fvideo[i]),
+                                   float(scan.rest[i]), float(scan.bw[i]), float(scan.rotation_bins[i]))
+                      for i in range(len(scan.fvideo)))
+                for scan in self.scans
+            ),
         )
 
     def __load_data(self, archive_filename: str):

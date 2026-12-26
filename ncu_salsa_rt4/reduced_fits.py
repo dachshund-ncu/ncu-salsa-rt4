@@ -211,6 +211,59 @@ def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpec
         _rest_header(header, product)
 
 
+_TUNING_FIELDS = (
+    ("HAND", "B", None), ("SLOT", "B", None), ("BBCID", "J", None),
+    ("SCAN", "J", None), ("PAIR", "J", None), ("PHASE", "B", None),
+    ("LO1RAW", "D", "Hz"), ("LO1EFF", "D", "Hz"), ("BBCFR", "D", "Hz"),
+    ("FSKY", "D", "Hz"), ("FVIDEO", "D", "Hz"), ("REST", "D", "Hz"),
+    ("BW", "D", "Hz"), ("ROTBIN", "D", None), ("SIDE", "4A", None),
+)
+
+
+def _tuning_hdu(header: fits.Header, product: ReducedProduct) -> fits.BinTableHDU | None:
+    """Project actual accepted pairs only. SCAN and PAIR are archive ordinals."""
+    raw = product.observation.raw_provenance
+    if not raw or not raw.mixer_settings:
+        return None
+    records = []
+    header["RT4TUNE"] = (1, "RT4TUNE table schema")
+    if raw.rotation_convention:
+        header["ROTVER"] = (raw.rotation_convention, "ACF modulation convention")
+    header["TUNMODE"] = (raw.requested_mode.value, "Requested reduction mode")
+    for hand, row in enumerate((product.lhc, product.rhc), 1):
+        accepted = row.selection.accepted if row.selection else ()
+        if not accepted:
+            header[f"SIDE{hand}"] = "UNKNOWN"
+            continue
+        if len(set(accepted)) != len(accepted) or any(
+                p < 0 or 2 * p + 1 >= len(raw.mixer_settings) for p in accepted):
+            raise ValueError("Invalid pair membership for RT4TUNE.")
+        selected = [(2 * p + phase, raw.mixer_settings[2 * p + phase][row.bbc_slot - 1])
+                    for p in accepted for phase in (0, 1)]
+        scan, first = selected[0]
+        sides = {s.side for _, s in selected}
+        header[f"TUNREF{hand}"] = (scan + 1, "First used RAW scan in stack order (1-based)")
+        header[f"TUNVAR{hand}"] = (any(s != first for _, s in selected), "Any mixer field varies")
+        header[f"SIDE{hand}"] = (first.side if len(sides) == 1 else "MIXED", "All used effective sidebands")
+        header[f"TUNBBC{hand}"] = (first.hardware_id, "Hardware BBC at TUNREF")
+        for key, value in (("LO1RAW", first.lo1_raw), ("LO1EFF", first.lo1_effective),
+                           ("BBCFR", first.bbcfr), ("FVIDEO", first.video)):
+            header[f"{key}{hand}"] = (value * 1e6, f"At TUNREF{hand} [Hz]")
+        for i, setting in selected:
+            records.append((
+                hand, row.bbc_slot, setting.hardware_id, i + 1, i // 2 + 1, i % 2 + 1,
+                setting.lo1_raw * 1e6, setting.lo1_effective * 1e6, setting.bbcfr * 1e6,
+                setting.sky * 1e6, setting.video * 1e6, setting.rest * 1e6,
+                setting.bandwidth * 1e6, setting.rotation_bins, setting.side,
+            ))
+    if not records:
+        del header["RT4TUNE"]
+        return None
+    columns = [fits.Column(name=name, format=fmt, unit=unit, array=values)
+               for (name, fmt, unit), values in zip(_TUNING_FIELDS, zip(*records), strict=True)]
+    return fits.BinTableHDU.from_columns(columns, name="RT4TUNE")
+
+
 def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, producer_release: str | None,
                        profile: FitsSerializationProfile = FitsSerializationProfile.STRICT,
                        label_policy: TransitionLabelPolicy = TransitionLabelPolicy.REGISTRY,
@@ -269,7 +322,12 @@ def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, pro
         table.header.remove("RT4REF", ignore_missing=True)
         if grids[0].nominal_bandwidth_mhz is None:
             table.header.comments["FRQ_RANG"] = "Endpoint span [MHz], not nominal bandwidth"
-    return fits.HDUList([_primary_hdu(producer_release), table])
+    hdus = fits.HDUList([_primary_hdu(producer_release), table])
+    if not historical_layout and isinstance(product, ReducedProduct):
+        tuning = _tuning_hdu(table.header, product)
+        if tuning is not None:
+            hdus.append(tuning)
+    return hdus
 
 
 def _open_exclusive(path, flags):
