@@ -7,6 +7,7 @@ import re
 
 import numpy as np
 
+from ._fits_metadata import validate_utc_second
 from .calibration import CalibratedSpectrum, CircularPolarization, ImportedCalibration
 from .observation import _ArrayStorage
 from .reduction import (
@@ -96,6 +97,7 @@ class ProductObservation:
             raise ValueError("First-scan UTC must be an ISO timestamp with a T separator.")
         calendar, hour, minute, second = timestamp.groups()
         date.fromisoformat(calendar)
+        validate_utc_second(self.first_utc)
         if int(hour) > 23 or int(minute) > 59 or int(second) > 60:
             raise ValueError("Invalid first-scan UTC time.")
         if self.integration_seconds is not None and (not np.isfinite(self.integration_seconds)

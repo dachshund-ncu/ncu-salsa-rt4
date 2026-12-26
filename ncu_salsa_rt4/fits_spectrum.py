@@ -18,7 +18,7 @@ from contextlib import nullcontext
 
 from .spectral_axis import TabulatedAxis, calibration_warning, fits_axis
 from ._fits_loading import parallel_fits_supported, _backend_lock
-from ._fits_metadata import can_batch_utc
+from ._fits_metadata import can_batch_utc, validate_utc_second
 from .noise import LEGACY_SALSA_FITS_RMS, SALSA_FITS_POLICY, fits_noise, validate_fits_estimator
 from .observation import (
     AmplitudeUnitDiagnostics, HeaderCard, NativeSpectrum, NativeVelocityAxis,
@@ -296,6 +296,7 @@ class FitsSpectrum:
 
     def _read_mjd(self):
         try:
+            validate_utc_second(self.isotime)
             mjd = Time(self.isotime, format="isot", scale="utc").mjd
         except ValueError as exc:
             raise self._load_error("DATE-OBS", f"invalid UTC timestamp {self.isotime!r}") from exc

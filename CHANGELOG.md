@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.4
+
+- RT4-016 preserves microseconds from the RAW UTST decimal field. DATE now requires a four-digit year and a day of year consistent with the calendar date. RAW still does not support a leap second.
+- FITS timestamps and first-scan product metadata reject spurious leap seconds. The UTC parser retains valid leap seconds.
+- RAW barycentric correction raises ArithmeticError outside UT1 coverage. Within UT1 coverage, a RuntimeWarning identifies scans outside IERS B polar motion coverage where PINT uses endpoint values. Verify such results with updated IERS B data before publication. Resource freshness settings are unchanged.
+
+## 0.4.3
 
 - RT4-015 corrects the extra FFT bin of ACF modulation for negative effective video frequency. USB retains its previous phase. At exact DC the first half is used with no physical sideband assignment. Full-band coordinates and REST policy are unchanged. Verify affected historical reductions against their RAW before reuse. Instrumental LSB validation is still pending.
 - Strict products with recorded RAW selection include the optional [RT4TUNE table](docs/ssddr-migration/fits-products.md#rt4-015--tuning-provenance).

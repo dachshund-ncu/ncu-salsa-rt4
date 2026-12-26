@@ -5,7 +5,7 @@ from hashlib import file_digest
 from os import PathLike, getpid
 from pathlib import Path
 from threading import Lock
-from warnings import catch_warnings, simplefilter
+from warnings import catch_warnings, simplefilter, warn
 
 _DE430_URL = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp"
 _DE430_SHA256 = "6e1b277c5f07135a84950604b83e56b736be696a7f3560bcddb1d4aeb944fca1"
@@ -229,3 +229,28 @@ def close_astronomy_kernel() -> None:
         from ._de430 import close_kernel
 
         close_kernel()
+
+
+def _check_iers_coverage(epochs):
+    """Require UT1 coverage and flag the historical PINT endpoint fallback."""
+    diagnostics = configured_astronomy()
+    if diagnostics is None:
+        from barycorrpy import PINT_erfautils
+        from astropy.utils import iers
+
+        polar = PINT_erfautils.get_iers_tab()["MJD"].value
+        ut1 = iers.earth_orientation_table.get()["MJD"].value
+    else:
+        polar = diagnostics.polar_motion_mjd
+        ut1 = diagnostics.ut1_mjd
+    for mjd in epochs:
+        if not ut1[0] <= mjd <= ut1[-1]:
+            raise ArithmeticError(
+                f"Outside IERS coverage at UTC MJD {mjd:.9f}. "
+                f"UT1 covers {ut1[0]}–{ut1[-1]}, polar motion {polar[0]}–{polar[-1]}. "
+                "Check the observation date and supply IERS tables covering every scan."
+            )
+    if any(not polar[0] <= mjd <= polar[-1] for mjd in epochs):
+        warn(f"Outside IERS B polar motion coverage {polar[0]}–{polar[-1]} MJD. "
+             "PINT uses endpoint values for those scans. Verify the correction with updated IERS B.",
+             RuntimeWarning, stacklevel=2)

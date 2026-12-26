@@ -18,11 +18,16 @@ from astropy.time import Time
 from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_archive
 from .scan import Scan, ScanLoadError
 from ._solar_lsr import _project_solar_lsr
-from ._barycentric import _observation_barycentric
+from . import _barycentric
 from .scan_merged import MergedScan
-from .astronomy import configured_astronomy
+from .astronomy import _check_iers_coverage, configured_astronomy
 from .scientific_contracts import MixerSetting, RawMode, RawReductionProvenance, RestFrequencyPolicy
 from .transitions import TransitionRegistry, _bind_registry
+
+
+def _observation_barycentric(scans, latitude, longitude, height):
+    _check_iers_coverage([scan.mjd for scan in scans])
+    return _barycentric._observation_barycentric(scans, latitude, longitude, height)
 
 
 def _json_scan(spectra):

@@ -16,6 +16,7 @@ from astropy.coordinates import SkyCoord, FK5
 import astropy.units as u
 import numpy as np
 from datetime import datetime
+from decimal import Decimal
 from itertools import islice
 from operator import itemgetter, methodcaller
 from os import fspath
@@ -253,6 +254,8 @@ class Scan:
         second, day_of_year, _, month, day, _, year, *_ = self._header_fields(file_lines, 5, "DATE", 7)
         self.lsec = self._number(second, "DATE Unix seconds")
         self.dayn = self._number(day_of_year, "DATE day of year")
+        if len(year) != 4 or not year.isascii() or not year.isdigit():
+            raise self._input_error("DATE year", "expected a four-digit year")
         self.year = self._number(year, "DATE year")
         self.day = self._number(day, "DATE day")
         self.monthname = month
@@ -268,10 +271,13 @@ class Scan:
                 raise self._input_error(field, f"expected a whole number, got {value}")
 
         try:
-            self.isotime = self._format_time_to_iso_8601_new()
+            stamp = self._utc_datetime(ut_s)
         except ValueError as exc:
             raise self._input_error("DATE calendar date", str(exc)) from exc
 
+        if self.dayn != stamp.timetuple().tm_yday:
+            raise self._input_error("DATE day of year", "inconsistent with calendar date")
+        self.isotime = stamp.isoformat()
         self.time_of_observation = Time(self.isotime, format="isot", scale="utc")
         self.decimalyear = self.time_of_observation.decimalyear
         self.jd = self.time_of_observation.jd
@@ -353,9 +359,11 @@ class Scan:
             isotime = isotime + str(int(self.UTs))
         return isotime
 
-    def _format_time_to_iso_8601_new(self) -> str:
-        microsecond = int((self.UTs % 1) * 1_000_000)
-        dt = datetime(
+    def _utc_datetime(self, seconds: str) -> datetime:
+        # Truncate the original decimal field at datetime precision. Binary
+        # subtraction of whole seconds can lose the final microsecond.
+        microsecond = int(Decimal(seconds) * 1_000_000) % 1_000_000
+        return datetime(
             int(self.year),
             int(self.month),
             int(self.day),
@@ -364,7 +372,6 @@ class Scan:
             int(self.UTs),
             microsecond
         )
-        return dt.isoformat()
 
     def correct_auto(self) -> None:
         """
@@ -551,8 +558,10 @@ class Scan:
             barycentric_velocity: float | None = None) -> None:
         if barycentric_velocity is None:
             # Keep barycorrpy's astronomy setup on the raw reduction path.
+            from .astronomy import _check_iers_coverage, _ephemeris_options
+
+            _check_iers_coverage([self.time_of_observation.utc.mjd])
             import barycorrpy
-            from .astronomy import _ephemeris_options
 
             # -- barycentric velocity of the observatory (variable with time) --
             # NOTE: we use nominal coordinates here, because barycorrpy performs precession on its own

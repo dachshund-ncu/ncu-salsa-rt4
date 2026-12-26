@@ -162,6 +162,20 @@ def _ordinary_utc(match):
     return status == 0
 
 
+def validate_utc_second(text):
+    """Reject spurious leap seconds that Astropy otherwise rolls forward."""
+    import erfa
+
+    if text[17:19].isdigit() and int(text[17:19]) >= 60:
+        _, _, status = erfa.ufunc.dtf2d(
+            "UTC", int(text[:4]), int(text[5:7]), int(text[8:10]),
+            int(text[11:13]), int(text[14:16]), float(text[17:].rstrip("Z")),
+        )
+        # +1 alone means dubious year. +2 includes time beyond end of day.
+        if status not in (0, 1):
+            raise ValueError(f"Invalid UTC second in {text!r}")
+
+
 def can_batch_utc(text):
     match = _CACHEABLE_ISOT.fullmatch(text)
     return match is not None and _ordinary_utc(match)
