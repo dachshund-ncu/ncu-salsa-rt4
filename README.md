@@ -5,6 +5,27 @@ NCU SALSA is a high-performance Python library developed for processing of the s
 
 
 
+## Reduced FITS analysis after 0.4.4
+
+The default FITS noise estimator is now [regional 3σ clipping followed by
+pooled standard deviation](docs/noise-estimation.md). This affects all FITS
+constructors, including batch and native datasets. Reading zeros the outer
+24 samples per side. Widths below 49 have no usable interior. The strict
+writer retains its existing minimum for compatibility with older readers.
+
+**API migration.** `FitsSpectrum.get_integrated_flux_density(a, b)` and
+the corresponding cube method now include both one-based endpoints.
+To request the old interior explicitly, use `a+1, b-1` for a nonempty
+interior. Channels 1205–1252 contribute 48 centers and 47 trapezoids.
+Adjacent velocity widths are positive in either direction and amplitudes
+retain their signs. Fewer than two valid centers give NaN area and error.
+A one-center velocity average still returns the sample with its epoch RMS.
+Physical intervals select each grid separately, including descending
+`NativeVelocityAxis` values. No interpolation or extrapolation occurs.
+For exact historical reproduction, retain the original software version,
+input bytes, flag selection and estimator. Changing only the estimator cannot
+restore the 25-channel edge mask or the old interval semantics.
+
 ## REST handling in 0.3.0
 
 **The default `legacy_bounded` policy normalizes each RAW declaration only

@@ -48,21 +48,21 @@ def assert_legacy_rows(legacy, record):
         assert before.dtype == after.dtype
         assert before.tobytes() == after.tobytes()
     assert legacy.get_header_data() == record.to_fits_spectrum().get_header_data()
-    assert record.rms.i == legacy.rmsIhc
-    assert record.rms.v == legacy.rmsVhc
-    assert record.rms.lhc == legacy.rmsLhc
-    assert record.rms.rhc == legacy.rmsRhc
+    np.testing.assert_equal(record.rms.i, legacy.rmsIhc)
+    np.testing.assert_equal(record.rms.v, legacy.rmsVhc)
+    np.testing.assert_equal(record.rms.lhc, legacy.rmsLhc)
+    np.testing.assert_equal(record.rms.rhc, legacy.rmsRhc)
 
 
 @pytest.mark.parametrize("kind", ["E", "D", "J", "scaled"])
 def test_native_exact_storage_and_adapter_preserve_precision(tmp_path, kind):
     p = fixture(tmp_path / "native.fits", dtype="E" if kind == "scaled" else kind,
                 scale=0.125 if kind == "scaled" else None)
-    old = FitsSpectrum(str(p))
-    from ncu_salsa_rt4.noise import LEGACY_SALSA_FITS_RMS, POOLED_NOISE, fits_noise
+    from ncu_salsa_rt4.noise import LEGACY_SALSA_FITS_RMS, CLIPPED_NOISE, fits_noise
+    old = FitsSpectrum(str(p), noise_estimator=LEGACY_SALSA_FITS_RMS)
     record = NativeSpectrum.from_fits(p, noise_estimator=LEGACY_SALSA_FITS_RMS)
     canonical = NativeSpectrum.from_fits(p)
-    assert canonical.rms.estimator == POOLED_NOISE
+    assert canonical.rms.estimator == CLIPPED_NOISE
     assert canonical.rms.i == fits_noise(record.stokes_i)
     assert canonical.stokes_i.tobytes() == record.stokes_i.tobytes()
     assert_legacy_rows(old, record)

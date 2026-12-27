@@ -63,7 +63,7 @@ def test_current_salsa_reads_ssddr_reference_product(case):
             fit_column = table.data[f"Pol {column}"]
             np.testing.assert_array_equal(fit_column.view(">u4"), values[::-1].astype(">f4").view(">u4"))
             expected = fit_column[::-1].copy()
-            expected[:25] = expected[-25:] = 0
+            expected[:24] = expected[-24:] = 0
             actual = record.samples(pol)
             assert not actual.flags.writeable
             np.testing.assert_array_equal(actual.view(">u4"), expected.view(">u4"))

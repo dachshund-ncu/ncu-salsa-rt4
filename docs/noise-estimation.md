@@ -1,10 +1,32 @@
 # RT4 noise estimation
 
-The canonical estimator is `pooled_within_region_std_v1`. For each of `K`
+## Reduced spectra
+
+The default `CLIPPED_NOISE` is `mad3x5_pooled_within_region_std_v1`.
+For each polarization, resolve the FITS windows on the individual native
+grid. Discard nonfinite samples in each window and make at most five passes.
+On each pass take the median m of survivors and compute
+`s = 1.482602218505602 × median(abs(x − m))`. Keep `abs(x − m) ≤ 3s`.
+Stop at an unchanged mask. A zero MAD keeps values equal to m. Compute the
+pooled standard deviation below on the surviving samples. An empty region,
+invalid selection, nonpositive residual degrees of freedom or unrepresentable
+answer gives NaN. A constant baseline can have zero noise.
+
+`clipped_noise(row, regions, diagnostics=True)` reports zero-based half-open
+bounds, counts including nonfinite rejections, iterations, estimator, threshold,
+degrees of freedom and result. Ingestion retains these summaries in
+`FitsSpectrum.noise_diagnostics` and `NativeSpectrum.rms.diagnostics` in
+I, V, LHC, RHC order. Slices and writable adapters carry the original observation
+noise. After editing samples, explicitly recompute noise for the modified row.
+Masks are transient. RAW and calibration estimators are unchanged.
+
+## Unclipped estimator
+
+The original estimator is `pooled_within_region_std_v1`. For each of `K`
 explicitly selected nonempty, disjoint regions, compute its count `n_j`,
 arithmetic mean `mu_j`, and centered sum of squares `SS_j = sum((x - mu_j)^2)`.
 The standard deviation is `sqrt(sum(SS_j) / (sum(n_j) − K))`. With one region
-this is the sample standard deviation. The Desktop defaults select 301 samples
+this is the sample standard deviation. The historical Desktop defaults select 301 samples
 in each of two regions, leaving 600 residual degrees of freedom.
 
 The variance model assumes a locally constant mean in each region and a common
@@ -37,9 +59,9 @@ noise caused solely by short or overlapping windows.
 
 | Region policy | Selection and mask | Canonical availability |
 | --- | --- | --- |
-| `salsa_fits_edges_25_300_v1` | Python `[25:300]` and `[-300:-25]` after SALSA's existing 25 zeroed samples per edge. Each I, V, LHC and RHC row is estimated independently after historical decoding and Stokes arithmetic. | The FITS reader rejects widths of 50 or less. Admitted widths 51–599 have overlapping canonical windows. The windows are adjacent at 600. |
+| `salsa_fits_edges_25_300_v1` | Python `[25:300]` and `[-300:-25]` independently of the 24 channels zeroed at each edge. Each I, V, LHC and RHC row is estimated independently after historical decoding and Stokes arithmetic. | The FITS reader rejects widths of 48 or less. Widths 49–599 cannot support the full disjoint default windows. The windows are adjacent at 600. |
 | `ssddr_reduction_edges_20_400_min_1024_v1` | Python `[20:400]` and `[-400:-20]` on the supplied reduction row, retaining upstream masks. The selected workflow stage determines whether these regions use historical RMS or pooled noise. | The reduction policy starts at 1,024 samples. Widths below it have unavailable canonical edge noise. |
-| `rt4svpp_native_noise_windows_v1` | Desktop one-based inclusive `100–400` and `1648–1948` or existing mirrored scaled defaults. Desktop allows explicit disjoint windows and uses the shortest loaded width. Online uses native width for diagnostics and selected export routes use dataset common width. Online decodes with SALSA, including its 25-edge mask. | Two singleton windows have no residual variance. Desktop's missing-sample admission rule for selected windows continues to apply. |
+| `rt4svpp_native_noise_windows_v1` | Desktop one-based inclusive `100–400` and `1648–1948` or existing mirrored scaled defaults. Desktop allows explicit disjoint windows and uses the shortest loaded width. Online uses native width for diagnostics and selected export routes use dataset common width. These settings apply to the historical estimator modes. | Two singleton windows have no residual variance. Desktop's missing-sample admission rule for selected windows continues to apply. |
 
 ## Reduction stage selects the default
 
@@ -48,7 +70,7 @@ noise caused solely by short or overlapping windows.
 | Individual scan | `reduction.scan_residual_rms`, `scan_edge_rms`, `scan_peak_snr` | Historical. The preview RMS covers the unfolded residual. Contribution RMS covers the full folded frequency-switch or unfolded on-off contribution. Contribution SNR uses that contribution's established edge RMS. |
 | Running stack during scan review | `reduction.stack_peak_snr`, `StackedSpectrum.rms` and `.snr` | Historical edge RMS and peak SNR on the accepted stack mean. SSDDR's scan review has a fixed stage policy. |
 | Final polarization | `reduction.final_spectrum_noise`, `final_spectrum_snr`, `FinalReduction.noise_std` and `ProductPolarization.noise_std` | Pooled. Final reduction reports its unscaled row. The product reports the row after applying its existing calibration. Both expose the pooled value as `.rms` for field-name compatibility and preserve explicit `.legacy_rms` and `.legacy_snr`. |
-| Reduced FITS analysis | `NativeSpectrum.from_fits`, `SpectralDataset.from_fits`, RT4SV++ Desktop and Online | Pooled under each reader's existing noise-region policy. The original SALSA FITS reader adapters retain their historical compatibility defaults. |
+| Reduced FITS analysis | `NativeSpectrum.from_fits`, `SpectralDataset.from_fits`, RT4SV++ Desktop and Online | Clipped pooled noise on each native FITS grid. |
 
 Callers choose the stage explicitly. Width is used only to apply the established
 edge-region availability rule. The general-purpose pooled kernel and the
@@ -75,11 +97,9 @@ estimator.
 
 - `salsa_fits_about_zero_nominal_n_minus_1_v1` preserves native-dtype sums of
   squares on the two original Python slices. It divides their ordered sum by
-  the nominal 549, including when slices truncate or overlap. The original
-  `FitsSpectrum` and `FitsCube` compatibility constructors default to this
-  estimator. Pass `noise_estimator=POOLED_NOISE` for current analysis through
-  those interfaces. `NativeSpectrum.from_fits` and `SpectralDataset.from_fits`
-  default to pooled noise and accept the explicit historical identifier.
+  the nominal 549, including when slices truncate or overlap. Select this explicitly with
+  `noise_estimator=LEGACY_SALSA_FITS_RMS`. For unclipped pooled noise use
+  `noise_estimator=POOLED_NOISE`. Neither option changes edge masking.
 - `desktop_about_zero_n_minus_1_v1` uses about-zero Float64 squares, combined
   selected actual count minus one, and the historical norm fallback. Desktop
   selects it with `--noise-estimator legacy`. Online's historical upload mode

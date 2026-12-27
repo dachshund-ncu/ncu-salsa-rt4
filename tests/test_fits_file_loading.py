@@ -27,18 +27,18 @@ def test_content_loading() -> None:
         assert len(spec.rhc_tab) == 2048
         assert len(spec.v_tab) == 2048
 
-        for i in range(25):
+        for i in range(24):
             assert spec.i_tab[i] == 0
-            assert spec.i_tab[-i] == 0
+            assert spec.i_tab[-1-i] == 0
 
             assert spec.lhc_tab[i] == 0
-            assert spec.lhc_tab[-i] == 0
+            assert spec.lhc_tab[-1-i] == 0
 
             assert spec.rhc_tab[i] == 0
-            assert spec.rhc_tab[-i] == 0
+            assert spec.rhc_tab[-1-i] == 0
 
             assert spec.v_tab[i] == 0
-            assert spec.v_tab[-i] == 0
+            assert spec.v_tab[-1-i] == 0
 
 
 def test_check_data_sorting() -> None:

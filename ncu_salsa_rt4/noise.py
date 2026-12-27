@@ -6,6 +6,7 @@ from operator import index
 
 import numpy as np
 
+CLIPPED_NOISE = "mad3x5_pooled_within_region_std_v1"
 POOLED_NOISE = "pooled_within_region_std_v1"
 LEGACY_SALSA_FITS_RMS = "salsa_fits_about_zero_nominal_n_minus_1_v1"
 LEGACY_DESKTOP_RMS = "desktop_about_zero_n_minus_1_v1"
@@ -126,6 +127,11 @@ def salsa_fits_regions(count):
     return ((25, min(count, 300)), (max(0, count - 300), count - 25))
 
 
+def reduced_regions(count):
+    """Both ordered FITS slices must fit in full without overlap."""
+    return salsa_fits_regions(count) if count >= 600 else ()
+
+
 def ssddr_edge_regions(count):
     """Reduction uses [20:400] and [-400:-20] from 1,024 channels onward."""
     return ((20, 400), (count - 400, count - 20)) if count >= 1024 else ()
@@ -143,12 +149,14 @@ def desktop_default_regions(count):
 
 
 def validate_fits_estimator(estimator):
-    if estimator not in (POOLED_NOISE, LEGACY_SALSA_FITS_RMS):
+    if estimator not in (CLIPPED_NOISE, POOLED_NOISE, LEGACY_SALSA_FITS_RMS):
         raise ValueError(f"Unknown SALSA FITS noise estimator: {estimator!r}")
 
 
-def fits_noise(samples, *, estimator=POOLED_NOISE):
+def fits_noise(samples, *, estimator=CLIPPED_NOISE):
     """Estimate on the decoded, masked SALSA FITS sample row."""
+    if estimator == CLIPPED_NOISE:
+        return clipped_noise(samples, reduced_regions(len(samples)))
     if estimator == POOLED_NOISE:
         return pooled_noise(samples, salsa_fits_regions(len(samples)))
     validate_fits_estimator(estimator)
@@ -198,3 +206,65 @@ def reduction_noise(samples, *, estimator=POOLED_NOISE, diagnostics=False):
         squared_sum += np.sum(window * window)
         count += stop - start
     return np.sqrt((1.0 / count) * squared_sum)
+
+
+@dataclass(frozen=True, slots=True)
+class ClipRegion:
+    start: int
+    stop: int
+    initial: int
+    nonfinite: int
+    retained: int
+    rejected: int
+    iterations: int
+
+
+@dataclass(frozen=True, slots=True)
+class ClippedEstimate:
+    noise_std: float
+    regions: tuple[ClipRegion, ...]
+    degrees_of_freedom: int
+    estimator: str = CLIPPED_NOISE
+    threshold: float = 3.0
+    max_iterations: int = 5
+
+
+def clipped_noise(samples, regions, *, diagnostics=False):
+    """Clip each disjoint native window independently, then pool residuals.
+
+    Indices are zero-based, stop exclusive. Nonfinite samples count towards
+    rejections. An empty region or no residual degrees of freedom gives NaN.
+    At zero MAD only values equal to the current median survive.
+    """
+    samples = np.asarray(samples)
+    if samples.ndim != 1 or samples.dtype.kind not in "iuf":
+        raise TypeError("Noise estimation requires one row of real scalar samples.")
+    windows = _normalized_regions(regions, len(samples))
+    stats, retained, packed = [], [], []
+    count = 0
+    with np.errstate(under="ignore", over="ignore"):
+        for start, stop in windows:
+            row = np.asarray(samples[start:stop], dtype=np.float64)
+            accepted = row[np.isfinite(row)]
+            missing = row.size - accepted.size
+            iterations = 0
+            while accepted.size and iterations < 5:
+                iterations += 1
+                # A binary scale protects even the median of two near-maxima.
+                exponent = int(np.frexp(np.max(np.abs(accepted)))[1])
+                scaled = np.ldexp(accepted, -exponent)
+                deviations = np.abs(scaled - np.median(scaled))
+                limit = 3.0 * (1.482602218505602 * np.median(deviations))
+                keep = deviations <= limit
+                if keep.all():
+                    break
+                accepted = accepted[keep]
+            stats.append(ClipRegion(start, stop, row.size, missing, accepted.size,
+                                    row.size - accepted.size, iterations))
+            retained.append(accepted)
+            packed.append((count, count + accepted.size))
+            count += accepted.size
+    value = pooled_noise(np.concatenate(retained), packed) if windows else _UNAVAILABLE
+    if diagnostics:
+        return ClippedEstimate(value, tuple(stats), count - len(windows))
+    return value

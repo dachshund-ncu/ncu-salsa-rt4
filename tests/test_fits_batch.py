@@ -8,12 +8,12 @@ import pytest
 from astropy.time import conf
 
 from ncu_salsa_rt4 import FitsLoadError, FitsSpectrum, FitsSpectrumBatch, SpectralDataset
-from ncu_salsa_rt4.noise import LEGACY_SALSA_FITS_RMS, POOLED_NOISE
+from ncu_salsa_rt4.noise import CLIPPED_NOISE, LEGACY_SALSA_FITS_RMS, POOLED_NOISE
 from .test_native_dataset import assert_legacy_rows, fixture
 
 
 @pytest.mark.parametrize("parser", ["True", "False"])
-@pytest.mark.parametrize("estimator", [LEGACY_SALSA_FITS_RMS, POOLED_NOISE])
+@pytest.mark.parametrize("estimator", [CLIPPED_NOISE, LEGACY_SALSA_FITS_RMS, POOLED_NOISE])
 def test_native_and_staged_batch_exact(tmp_path, parser, estimator):
     dates = ["2016-12-31T23:59:60.5", "2016-12-31T23:59:59.999999", "2017-01-01T00:00:00",
              "2024-02-29T11:23:45.1", "2024-02-29T11:23:45.100000", "2024-02-29T11:23:45.123456789"]

@@ -331,6 +331,9 @@ def _nearest(axis: np.ndarray, velocity: float) -> int:
     if n == 1:
         center = float(axis[0])
         return 0 if center - .5 <= velocity <= center + .5 else -1
+    if axis[0] > axis[-1]:
+        reverse = _nearest(axis[::-1], velocity)
+        return n - 1 - reverse if reverse >= 0 else -1
     first, second, last, penultimate = map(float, (axis[0], axis[1], axis[-1], axis[-2]))
     lower = first - (second - first) / 2
     upper = last + (last - penultimate) / 2
@@ -366,15 +369,20 @@ def select_channels(axis: NativeVelocityAxis, selection: _LocalSelection) -> Sel
         channel = _nearest(values, selection.velocity)
         start, stop = (0, 0) if channel < 0 else (channel, channel + 1)
     elif isinstance(selection, VelocityInterval):
-        start = int(np.searchsorted(values, selection.lower, side="left"))
-        stop = int(np.searchsorted(values, selection.upper, side="right"))
-        if n and (selection.lower < values[0] or selection.upper > values[-1]):
+        reverse = n > 1 and values[0] > values[-1]
+        ordered = values[::-1] if reverse else values
+        start = int(np.searchsorted(ordered, selection.lower, side="left"))
+        stop = int(np.searchsorted(ordered, selection.upper, side="right"))
+        if reverse:
+            start, stop = n - stop, n - start
+        if n and (selection.lower < ordered[0] or selection.upper > ordered[-1]):
             coverage = Coverage.PARTIAL
     else:
         raise TypeError("Use a local selection or resolve ReferenceChannels with a dataset")
     if start == stop:
         return SelectedChannels(0, 0, NAN, NAN, NAN, Coverage.UNAVAILABLE)
-    return SelectedChannels(start, stop, float(values[start]), float(values[stop - 1]),
+    low, high = sorted((float(values[start]), float(values[stop - 1])))
+    return SelectedChannels(start, stop, low, high,
                             _mean(values[start:stop]), coverage)
 
 
@@ -420,7 +428,7 @@ def compatible_velocity_grids(reference: NativeVelocityAxis, candidate: NativeVe
     a, b = reference.values, candidate.values
     if np.array_equal(a, b):
         return True
-    spacing = np.diff(a.astype(np.float64, copy=False))
+    spacing = np.abs(np.diff(a.astype(np.float64, copy=False)))
     tolerance = np.minimum(1e-6, .001 * spacing)
     return bool(np.all(np.abs(a.astype(np.float64, copy=False) - b.astype(np.float64, copy=False)) <=
                        np.concatenate((tolerance[:1], tolerance))))
@@ -458,7 +466,7 @@ def _common_grid(dataset: SpectralDataset) -> NativeVelocityAxis:
             else:
                 if tolerance is None:
                     ref64 = ref_values.astype(np.float64, copy=False)
-                    spacing = np.diff(ref64)
+                    spacing = np.abs(np.diff(ref64))
                     local = np.minimum(1e-6, .001 * spacing)
                     tolerance = np.concatenate((local[:1], local))
                 compatible = bool(np.all(np.abs(ref64 - values.astype(np.float64, copy=False)) <= tolerance))
@@ -512,12 +520,24 @@ def _widths(axis: NativeVelocityAxis, selected: SelectedChannels) -> np.ndarray:
 
 def _noise_factor(widths: np.ndarray) -> float:
     if not widths.size:
-        return 0.
+        return np.nan
     half = widths / 2.
     weights = np.empty(half.size + 1)
     weights[0], weights[-1] = half[0], half[-1]
     weights[1:-1] = half[:-1] + half[1:]
     return sqrt(_ordered_sum(weights * weights))
+
+
+def _integral_error(record, selection, flux, factor):
+    # A missing trapezoid does not imply insufficient centers. Check only
+    # nonfinite results, so complete rows never need a second sample pass.
+    errors = []
+    for pol, area, rms in zip(POLARIZATIONS, flux, _rms(record)):
+        if not isfinite(area) and np.isfinite(record.samples(pol)[selection.slice]).sum() < 2:
+            errors.append(NAN)
+        else:
+            errors.append(rms * factor)
+    return PolarValues(*errors)
 
 
 def _scalar_integrated_flux_density(dataset: SpectralDataset,
@@ -536,10 +556,8 @@ def _scalar_integrated_flux_density(dataset: SpectralDataset,
     with np.errstate(over="ignore", invalid="ignore"):
         for record, info in zip(dataset, infos):
             chosen = _selected(record, resolved.local, cache)
-            if not chosen.count:
+            if chosen.count < 2:
                 flux = uncertainty = _MISSING
-            elif chosen.count == 1:
-                flux = uncertainty = PolarValues(0., 0., 0., 0.)
             else:
                 if last_axis is not record.axis:
                     widths = _widths(record.axis, chosen)
@@ -551,7 +569,7 @@ def _scalar_integrated_flux_density(dataset: SpectralDataset,
                     values = record.samples(pol)[chosen.slice].astype(np.float64, copy=False)
                     return _ordered_sum(widths * (values[:-1] + values[1:]) / 2.)
                 flux = PolarValues(*(integral(pol) for pol in POLARIZATIONS))
-                uncertainty = PolarValues(*(rms * noise_factors[key] for rms in _rms(record)))
+                uncertainty = _integral_error(record, chosen, flux, noise_factors[key])
             rows.append(CurveRow(info, chosen, flux, record.rms, uncertainty))
     return CurveResult(CurveKind.INTEGRATED, resolved, tuple(rows), dataset.unit_diagnostics)
 
@@ -956,7 +974,7 @@ def _blocked_curves(dataset, infos, resolved, integrate):
             for j, (record, selected) in enumerate(zip(records, chosen)):
                 if selected.count <= 1:
                     if integrate:
-                        output[j] = _MISSING if not selected.count else PolarValues(0.,0.,0.,0.)
+                        output[j] = _MISSING
                     else:
                         output[j] = _nearest_flux(record, selected)
                 else:
@@ -987,9 +1005,7 @@ def _blocked_curves(dataset, infos, resolved, integrate):
                     if selected.count <= 1:
                         uncertainty = flux
                     else:
-                        rms, factor = record.rms, noise_factors[id(record.axis)]
-                        uncertainty = PolarValues(float(rms.i)*factor, float(rms.v)*factor,
-                                                  float(rms.lhc)*factor, float(rms.rhc)*factor)
+                        uncertainty = _integral_error(record, selected, flux, noise_factors[id(record.axis)])
                     rows.append(CurveRow(info, selected, flux, record.rms, uncertainty))
                 else:
                     rows.append(CurveRow(info, selected, flux, record.rms))

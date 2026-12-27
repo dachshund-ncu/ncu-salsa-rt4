@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, TYPE_CHECKING
 
 from ._fits_loading import effective_workers, ordered_decode, validate_workers
-from .noise import POOLED_NOISE, validate_fits_estimator
+from .noise import CLIPPED_NOISE, validate_fits_estimator
 from .observation import AmplitudeUnitDiagnostics, NativeSpectrum, ObservationIdentity, _AxisPool
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ class SpectralDataset:
     def from_fits(cls, sources: Iterable = (), *, flagged_names: Iterable[str] = (),
                   flag_file: str | PathLike | None = None, max_workers: int = 1,
                   process_pool: FitsIngestionPool | None = None,
-                  noise_estimator: str = POOLED_NOISE) -> SpectralDataset:
+                  noise_estimator: str = CLIPPED_NOISE) -> SpectralDataset:
         """Load paths or seekable streams. Flags explicitly exclude basenames.
 
         No implicit flags file is read. The optional flag file is whitespace

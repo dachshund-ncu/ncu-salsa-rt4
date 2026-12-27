@@ -7,7 +7,7 @@ from numpy import dtype, ndarray
 from werkzeug.datastructures import FileStorage
 
 from functools import partial
-from .noise import LEGACY_SALSA_FITS_RMS, validate_fits_estimator
+from .noise import CLIPPED_NOISE, validate_fits_estimator
 
 from .fits_spectrum import FitsSpectrum, REST_TOLERANCE_HZ, VELOCITY_TOLERANCE_KMS
 from ._fits_loading import ordered_decode, validate_workers
@@ -45,7 +45,7 @@ class FitsCube:
             *,
             strict: bool = False,
             max_workers: int = 1,
-            noise_estimator: str = LEGACY_SALSA_FITS_RMS,
+            noise_estimator: str = CLIPPED_NOISE,
     ) -> None:
         """
         initializes the class
@@ -299,7 +299,7 @@ class FitsCube:
             max_chan: int,
             df= False) -> np.ndarray | pd.DataFrame:
         """
-        Returns the integrated flux density for whole time series
+        Closed one-based native channel interval. A singleton has undefined area.
         """
         array = np.asarray([sp.get_integrated_flux_density(min_chan, max_chan) for sp in self.spectra]).reshape(-1, 5)
         if df:

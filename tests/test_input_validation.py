@@ -526,7 +526,7 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
             assert "TSYS2" in hdus[1].header
         spectrum = FitsSpectrum(str(missing))
         assert np.isnan(spectrum.tsys)
-        np.testing.assert_array_equal(spectrum.rhc_tab[25:-25], rhc.astype(np.float32)[25:-25])
+        np.testing.assert_array_equal(spectrum.rhc_tab[24:-24], rhc.astype(np.float32)[24:-24])
         return
 
     paths = []
@@ -541,8 +541,8 @@ def test_current_ssddr_writer_round_trip(has_tsys, raw_lines, tmp_path):
         spectrum = FitsSpectrum(str(destination))
         np.testing.assert_array_equal(spectrum.velocity_table, velocities[0])
         assert spectrum.tsys == pytest.approx((18.9 + 23.6) / 2)
-        np.testing.assert_array_equal(spectrum.lhc_tab[25:-25], lhc.astype(np.float32)[25:-25])
-        np.testing.assert_array_equal(spectrum.rhc_tab[25:-25], rhc.astype(np.float32)[25:-25])
+        np.testing.assert_array_equal(spectrum.lhc_tab[24:-24], lhc.astype(np.float32)[24:-24])
+        np.testing.assert_array_equal(spectrum.rhc_tab[24:-24], rhc.astype(np.float32)[24:-24])
     cube = FitsCube(str(tmp_path), [paths[0], paths[0]])
     assert cube.get2_ddata_array().shape == (2048, 2)
 
