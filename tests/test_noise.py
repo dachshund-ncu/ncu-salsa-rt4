@@ -105,3 +105,38 @@ def test_native_mask_and_closed_intervals(tmp_path, n):
             assert direct.get_integrated_flux_density(1205, 1252)[1] == 47
             assert np.isnan(direct.get_integrated_flux_density(25, 25)[1:]).all()
             assert direct.get_integrated_flux_density(25, 26)[1] == 0
+
+
+def test_clipped_block_preserves_native_masks_and_diagnostics():
+    from ncu_salsa_rt4.noise import _clip_masks, _clipped_batch, clipped_noise
+
+    rng = np.random.default_rng(65)
+    data = rng.standard_normal((256, 550))
+    data[:2] = 0.
+    data[2, :275] = np.nan
+    data[3] *= 1e250
+    data[4] *= 1e-250
+    data[5, 5:8] = [np.inf, -np.inf, np.nan]
+    data[6:10, 0] = 1e200
+    data[10:, ::47] *= 20
+    saved = data.copy()
+    regions = ((0, 275), (275, 550))
+    mask, _, passes = _clip_masks(data.reshape(-1, 275))
+    for j, row in enumerate(data.reshape(-1, 275)):
+        valid = np.isfinite(row)
+        for k in range(5):
+            if not valid.any():
+                break
+            center = np.median(row[valid])
+            scale = np.median(abs(row[valid] - center)) * 1.482602218505602
+            retained = valid & (abs(row-center) <= 3 * scale)
+            if np.array_equal(valid, retained):
+                assert passes[j] == k+1
+                break
+            valid = retained
+        np.testing.assert_array_equal(mask[j], valid)
+    for row, actual in zip(data, _clipped_batch(data, regions), strict=True):
+        expected = clipped_noise(row, regions, diagnostics=True)
+        assert actual.regions == expected.regions
+        np.testing.assert_allclose(actual.noise_std, expected.noise_std, rtol=3e-15, atol=0)
+    np.testing.assert_array_equal(data, saved)

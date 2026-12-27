@@ -253,8 +253,8 @@ def clipped_noise(samples, regions, *, diagnostics=False):
                 # A binary scale protects even the median of two near-maxima.
                 exponent = int(np.frexp(np.max(np.abs(accepted)))[1])
                 scaled = np.ldexp(accepted, -exponent)
-                deviations = np.abs(scaled - np.median(scaled))
-                limit = 3.0 * (1.482602218505602 * np.median(deviations))
+                deviations = np.abs(scaled - _finite_median(scaled))
+                limit = 3.0 * (1.482602218505602 * _finite_median(deviations))
                 keep = deviations <= limit
                 if keep.all():
                     break
@@ -268,3 +268,81 @@ def clipped_noise(samples, regions, *, diagnostics=False):
     if diagnostics:
         return ClippedEstimate(value, tuple(stats), count - len(windows))
     return value
+
+
+def _finite_median(row):
+    """Finite, nonempty float64 row. Keep the order used for pooling."""
+    mid = row.size // 2
+    if row.size % 2:
+        return np.partition(row, mid)[mid]
+    part = np.partition(row, (mid-1, mid))
+    return (part[mid-1] + part[mid]) * .5
+
+
+def _clip_masks(rows):
+    """Clip a bounded block of equal-width regions, keeping native indices."""
+    keep = np.isfinite(rows)
+    passes = np.zeros(len(rows), dtype=int)
+    missing = rows.shape[1] - keep.sum(axis=1)
+    active = np.flatnonzero(missing < rows.shape[1])
+    for _ in range(5):
+        if not active.size:
+            break
+        passes[active] += 1
+        mask = keep[active]
+        x = rows[active]
+        x[~mask] = 0.
+        exponents = np.frexp(np.abs(x).max(axis=1))[1]
+        np.ldexp(x, -exponents[:, None], out=x)
+        x[~mask] = np.inf
+        # Rejected samples sort to the right. Central ranks depend on the
+        # current count in each window, even within a single FITS batch.
+        count = mask.sum(axis=1)
+        idx = np.arange(len(count))
+        lower, upper = (count-1)//2, count//2
+
+        def median(values):
+            ordered = np.sort(values, axis=1)
+            return ((ordered[idx, lower] + ordered[idx, upper]) * .5)[:, None]
+
+        distance = np.abs(x - median(x))
+        accepted = distance <= 3. * (1.482602218505602 * median(distance))
+        keep[active] = accepted
+        active = active[np.any(mask != accepted, axis=1) & np.any(accepted, axis=1)]
+    return keep, missing, passes
+
+
+def _clipped_batch(samples, windows):
+    """Private FITS block with two validated, equal-length native windows."""
+    n = len(samples)
+    width = windows[0][1] - windows[0][0]
+    rows = np.empty((n * 2, width), dtype=np.float64)
+    for k, (start, stop) in enumerate(windows):
+        rows[k::2] = [row[start:stop] for row in samples]
+    with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+        keep, missing, passes = _clip_masks(rows)
+        counts = keep.sum(axis=1)
+        # Group by retained length for exactly the scalar reduction order.
+        # Compact in input order, never in the order of the medians.
+        squares = np.zeros(n*2)
+        for size in np.unique(counts):
+            if not size:
+                continue
+            indices = np.flatnonzero(counts == size)
+            values = rows[indices][keep[indices]].reshape(len(indices), size)
+            values -= values[:, :1]
+            values -= values.mean(axis=1, keepdims=True)
+            squares[indices] = np.vecdot(values, values)
+        pooled = squares[::2] + squares[1::2]
+    result = []
+    for i, ss in enumerate(pooled):
+        left, right = 2*i, 2*i+1
+        df = int(counts[left] + counts[right]) - 2
+        if not counts[left] or not counts[right] or df <= 0 or ss < _TINY or not isfinite(ss):
+            result.append(clipped_noise(samples[i], windows, diagnostics=True))
+            continue
+        regions = tuple(ClipRegion(a, b, width, int(missing[j]), int(counts[j]),
+                                   width-int(counts[j]), int(passes[j]))
+                        for j, (a, b) in enumerate(windows, left))
+        result.append(ClippedEstimate(sqrt(ss)/sqrt(df), regions, df))
+    return result

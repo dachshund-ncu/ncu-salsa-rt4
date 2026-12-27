@@ -137,3 +137,16 @@ def test_repeated_native_utc_keeps_scalar_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(FitsSpectrum, "_read_mjd", observe)
     assert len(SpectralDataset.from_fits([path] * 128)) == 128
     assert calls == ["2024-01-03T00:00:00"]
+
+
+def test_clipped_block_tail_and_heterogeneous_widths(tmp_path):
+    files = [fixture(tmp_path / f"w{n}.fits", n=n) for n in (1024, 600, 2048)]
+    batch = FitsSpectrumBatch()
+    assert 0 < batch.noise_workspace_bytes(2) < batch.noise_workspace_bytes(64)
+    assert batch.noise_workspace_bytes(64) == batch.noise_workspace_bytes(1024)
+    assert not FitsSpectrumBatch(batch_utc=False).noise_workspace_bytes(2)
+    assert not FitsSpectrumBatch(noise_estimator=POOLED_NOISE).noise_workspace_bytes(2)
+    for path in files*23:
+        batch.add(path)
+    expected = [FitsSpectrum(str(p)).noise_diagnostics for p in files]
+    assert [s.noise_diagnostics for s in batch.finish()] == expected*23

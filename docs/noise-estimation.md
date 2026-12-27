@@ -20,6 +20,14 @@ I, V, LHC, RHC order. Slices and writable adapters carry the original observatio
 noise. After editing samples, explicitly recompute noise for the modified row.
 Masks are transient. RAW and calibration estimators are unchanged.
 
+FITS transactions group compatible native widths inside blocks of at most
+64 observations. Each region retains its own center, scale, mask and stop
+iteration. All four noise values are ready when the reader publishes the
+spectrum. Single loads, immediate scalar time checks and unusual numerical
+ranges retain scalar handling. A caller budgeting staged loads can use
+`FitsSpectrumBatch.noise_workspace_bytes(files)` for the additional peak
+temporary allocation. It is independent of total dataset size above a block.
+
 ## Unclipped estimator
 
 The original estimator is `pooled_within_region_std_v1`. For each of `K`

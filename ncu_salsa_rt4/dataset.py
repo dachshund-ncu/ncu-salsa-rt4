@@ -73,7 +73,7 @@ class SpectralDataset:
         Path contents and caller scientific configuration must remain stable
         for the transaction.
         """
-        from .fits_spectrum import FitsSpectrum, _complete_utc, _UTC_BLOCK
+        from .fits_spectrum import FitsSpectrum, _complete_utc, _complete_noise, _UTC_BLOCK
         from ._fits_metadata import _NativeDecode
 
         validate_workers(max_workers)
@@ -128,6 +128,7 @@ class SpectralDataset:
         def publish_block():
             if context.batch_utc:
                 _complete_utc(pending)
+                _complete_noise(pending)
             for spectrum in pending:
                 records.append(spectrum._to_record(
                     identity=identities[len(records)], metadata_pool=context.metadata,
