@@ -5,7 +5,7 @@ NCU SALSA is a high-performance Python library developed for processing of the s
 
 
 
-## Reduced FITS analysis after 0.4.4
+## Reduced FITS analysis in 0.5.0
 
 The default FITS noise estimator is now [regional 3σ clipping followed by
 pooled standard deviation](docs/noise-estimation.md). This affects all FITS

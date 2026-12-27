@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.5.0
+
+### Unified native spectral measurements
+
+- Reduced FITS ingestion now zeros exactly 24 channels at each edge in memory, preserving channels 25 through N−24. Existing FITS files are unchanged. Spectra shorter than 49 channels have no usable interior.
+- **Public API change.** In earlier versions, `get_integrated_flux_density(a, b)` on a spectrum or cube excluded both one-based endpoints. Version 0.5.0 includes both. For the historical interior use `get_integrated_flux_density(a + 1, b - 1)` when that interval is nonempty. For instance, 1205–1252 now contributes 48 centers and 47 trapezoids.
+- Physical intervals include native centers on both boundaries on each grid. No interpolation is added. With fewer than two valid centers the integral and its propagated uncertainty are undefined (NaN). A single sample can still define a velocity average.
+
+### Reduced FITS noise and diagnostics
+
+- The default estimator is `mad3x5_pooled_within_region_std_v1`. Each polarization and observation uses its own native FITS regions. Each region independently rejects nonfinite values and clips symmetrically at 3σ about its median using scaled MAD for at most five passes. The surviving samples determine a pooled within-region standard deviation.
+- Inspect `FitsSpectrum.noise_diagnostics` or `NativeSpectrum.rms.diagnostics` for the estimator, regions, counts, rejections and iterations. Compatible batch reads process up to 64 observations at a time with independent masks and stopping times.
+- For earlier FITS behavior, explicitly select `POOLED_NOISE` (unclipped) or `LEGACY_SALSA_FITS_RMS` (about zero) from `ncu_salsa_rt4.noise`. Record the reader version, estimator, bounds, original input bytes and flag selection. Use the original release for exact replay of earlier masking and interval behavior.
+
+### Compatibility
+
+- RAW processing, calibration and scan selection are unchanged. Downstream RT4 viewers apply their own positive native emission peak criterion of at least 5σ in I, LHC and RHC. Signed Stokes V retains its own semantics. This viewer policy is separate from the library's 3σ RMS clipping.
+
 ## 0.4.4
 
 - RT4-016 preserves microseconds from the RAW UTST decimal field. DATE now requires a four-digit year and a day of year consistent with the calendar date. RAW still does not support a leap second.
