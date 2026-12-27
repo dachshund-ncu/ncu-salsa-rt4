@@ -111,7 +111,7 @@ def test_independent_serialization(case, tmp_path):
 
 
 @pytest.mark.parametrize("case,problem", [
-    ("one", "NAXIS2"), ("edge-limit", "NAXIS2"), ("non-increasing", "FRQ_RANG"),
+    ("one", "NAXIS2"), ("edge-limit", None), ("non-increasing", "FRQ_RANG"),
     ("above-edge-limit", None), ("axis-input-dtype", None),
 ])
 def test_reader_admission_is_separate(case, problem, tmp_path):
@@ -124,7 +124,7 @@ def test_reader_admission_is_separate(case, problem, tmp_path):
     else:
         loaded = FitsSpectrum(str(target))
         expected = product.lhc.samples.astype(np.float32)
-        expected[:25] = expected[-25:] = 0.
+        expected[:24] = expected[-24:] = 0.
         np.testing.assert_array_equal(loaded.lhc_tab, expected)
         if case == "axis-input-dtype":
             assert not np.array_equal(loaded.velocity_table, product.lhc.velocity_kms)
@@ -213,8 +213,7 @@ def test_profiles_and_strict_validation(tmp_path):
         ProductPolarization(apply_calibration(UnscaledSpectrum(np.ones(1), amplitude_unit="K"),
                                              manual_calibration(1.0)),
                             short.lhc.grid, bbc_slot=1, systemic_kms=0.)
-    with pytest.raises(ValueError, match="increasing"):
-        NativeVelocityAxis.from_values(np.array([1., 0.]))
+    assert NativeVelocityAxis.from_values(np.array([1., 0.])).geometry.center_span_kms == 1.
     invalid_axis = short.lhc.grid.velocity_kms[::-1]
     with pytest.raises(ValueError, match="increasing"):
         ProductPolarization(short.lhc.spectrum, ReductionGrid(short.lhc.grid.rest_mhz, invalid_axis, invalid_axis),

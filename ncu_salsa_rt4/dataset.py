@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, TYPE_CHECKING
 
 from ._fits_loading import effective_workers, ordered_decode, validate_workers
-from .noise import POOLED_NOISE, validate_fits_estimator
+from .noise import CLIPPED_NOISE, validate_fits_estimator
 from .observation import AmplitudeUnitDiagnostics, NativeSpectrum, ObservationIdentity, _AxisPool
 
 if TYPE_CHECKING:
@@ -59,7 +59,7 @@ class SpectralDataset:
     def from_fits(cls, sources: Iterable = (), *, flagged_names: Iterable[str] = (),
                   flag_file: str | PathLike | None = None, max_workers: int = 1,
                   process_pool: FitsIngestionPool | None = None,
-                  noise_estimator: str = POOLED_NOISE) -> SpectralDataset:
+                  noise_estimator: str = CLIPPED_NOISE) -> SpectralDataset:
         """Load paths or seekable streams. Flags explicitly exclude basenames.
 
         No implicit flags file is read. The optional flag file is whitespace
@@ -73,7 +73,7 @@ class SpectralDataset:
         Path contents and caller scientific configuration must remain stable
         for the transaction.
         """
-        from .fits_spectrum import FitsSpectrum, _complete_utc, _UTC_BLOCK
+        from .fits_spectrum import FitsSpectrum, _complete_utc, _complete_noise, _UTC_BLOCK
         from ._fits_metadata import _NativeDecode
 
         validate_workers(max_workers)
@@ -128,6 +128,7 @@ class SpectralDataset:
         def publish_block():
             if context.batch_utc:
                 _complete_utc(pending)
+                _complete_noise(pending)
             for spectrum in pending:
                 records.append(spectrum._to_record(
                     identity=identities[len(records)], metadata_pool=context.metadata,

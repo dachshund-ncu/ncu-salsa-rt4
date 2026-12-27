@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from .noise import POOLED_NOISE
+from .noise import CLIPPED_NOISE, ClippedEstimate
 
 from .spectral_axis import SpectralAxis, TabulatedAxis, EXPLICIT, FULL_BAND, ROW_CENTRES
 from .scientific_contracts import (
@@ -256,8 +256,8 @@ class NativeVelocityAxis:
     def from_values(cls, values: np.ndarray) -> NativeVelocityAxis:
         storage = _ArrayStorage.capture(values)
         array = storage.values
-        if not np.isfinite(array).all() or not (np.diff(array) > 0).all():
-            raise ValueError("Native velocity centers must be finite and strictly increasing")
+        if not np.isfinite(array).all() or not (np.all(array[1:] > array[:-1]) or np.all(array[1:] < array[:-1])):
+            raise ValueError("Native velocity centers must be finite and strictly monotone")
         return cls(storage)
 
     @property
@@ -279,8 +279,8 @@ class NativeVelocityAxis:
         if not self.size:
             return NativeGridGeometry(0, None, None, None, None, None)
         first, last = float(values[0]), float(values[-1])
-        spacing = np.diff(values)
-        return NativeGridGeometry(self.size, first, last, last - first,
+        spacing = np.abs(np.diff(values.astype(float, copy=False)))
+        return NativeGridGeometry(self.size, first, last, abs(last - first),
                                   float(spacing.min()) if spacing.size else None,
                                   float(spacing.max()) if spacing.size else None)
 
@@ -315,6 +315,7 @@ class PolarizationRms:
     rhc: float
     estimator: str | None = None
     region_policy: str | None = None
+    diagnostics: tuple[ClippedEstimate, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, eq=False, weakref_slot=True)
@@ -342,7 +343,7 @@ class NativeSpectrum:
             raise ValueError("Observation MJD must be finite")
 
     @classmethod
-    def from_fits(cls, source, *, noise_estimator=POOLED_NOISE) -> NativeSpectrum:
+    def from_fits(cls, source, *, noise_estimator=CLIPPED_NOISE) -> NativeSpectrum:
         from .fits_spectrum import FitsSpectrum
         from os import PathLike, fspath
         return FitsSpectrum(fspath(source) if isinstance(source, PathLike) else source,

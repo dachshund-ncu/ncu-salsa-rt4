@@ -245,7 +245,7 @@ def compare_fits_and_readers(case, bands, output, replay=None):
     compare_records(dataset.to_fits_cube().spectra[0].to_record(), expected_native)
     for row, pol in zip((product.lhc, product.rhc), POLS, strict=True):
         expected = row.spectrum.samples.astype(">f4")
-        expected[:25] = expected[-25:] = 0
+        expected[:24] = expected[-24:] = 0
         exact(dataset[0].samples(pol), expected)
     old = product.lhc.grid.velocity_kms
     n = len(old)
@@ -390,7 +390,7 @@ def test_analytical_write_read_polarization(tmp_path, left, right, unit):
     write_reduced_fits(product, path, producer_release=None)
     record = NativeSpectrum.from_fits(path)
     expected = np.zeros(64, dtype=np.float32)
-    expected[25:-25] = expected_v
+    expected[24:-24] = expected_v
     exact(record.stokes_v, expected)
     assert record.metadata.lhc_unit.effective == (unit if unit == "relative" else None)
 

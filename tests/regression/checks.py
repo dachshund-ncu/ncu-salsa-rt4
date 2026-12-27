@@ -46,7 +46,7 @@ def rt4_reference(snapshot):
     """Project the immutable historical fixture onto the PI calibration.
 
     All 15 frozen inputs have DOPP_VTO=0 and the cube uses the first 13.
-    Reuse the original samples, RMS and exact channel membership in the cube.
+    Restore the two historically masked bins from the verified original inputs.
     """
     from .environment import load_manifest
 
@@ -63,11 +63,42 @@ def rt4_reference(snapshot):
     ref["cube_velocity_km_s"] = ref["cube_mean_velocity_km_s"] = axis[0]
     settings = load_manifest()["fits"]
     channel = np.argmin(abs(axis[0] - settings["light_curve_velocity_km_s"]))
+    from .environment import input_path
+    import fitsio
+    from statistics import median
+
+    def reference_noise(row):
+        ss = df = 0
+        for region in (row[25:300], row[-300:-25]):
+            values = list(map(float, region))
+            for _ in range(5):
+                center = median(values)
+                limit = 3 * (1.482602218505602 * median(abs(x-center) for x in values))
+                values = [x for x in values if abs(x-center) <= limit]
+            mean = sum(values) / len(values)
+            ss += sum((x-mean)**2 for x in values)
+            df += len(values)-1
+        return (ss/df)**.5
+
+    edges = [24, n-25]
+    for i, path in enumerate(settings["paths"]):
+        table = fitsio.read(str(input_path(path)), ext=1)
+        l, r = (table[name][::-1][edges] for name in ("Pol 1", "Pol 2"))
+        for pol, values in zip(("i", "v", "lhc", "rhc"), ((l+r)/2, (r-l)/2, l, r)):
+            ref["fits_"+pol+"_tab"][i, edges] = values
+    lo, hi = settings["channel_bounds_exclusive"]  # frozen key, now closed
+    sl = slice(lo-1, hi)
+    ref["fits_rms"] = ref["fits_rms"].astype(float)
     for col, pol in enumerate(("I", "V", "LHC", "RHC")):
-        ref["cube_light_curve"][:, 2*col] = ref["cube_matrix_" + pol][channel]
-    # The same trapezoids on an affine grid scale exactly with the step.
-    for field in ("fits_integrated", "cube_integrated"):
-        ref[field] *= (n - 1) / n
+        rows = ref["fits_"+pol.lower()+"_tab"]
+        ref["fits_rms"][:, col] = [reference_noise(row) for row in rows]
+        ref["cube_matrix_"+pol][edges] = rows[:13, edges].T
+        ref["cube_mean"][edges, col] = rows[:13].mean(axis=0)[edges]
+        ref["cube_light_curve"][:, 2*col] = rows[:13, channel]
+        ref["cube_light_curve"][:, 2*col+1] = ref["fits_rms"][:13, col]
+        areas = np.trapezoid(rows[:, sl].astype(float), axis[:, sl])
+        ref["fits_integrated"][:, col] = areas
+        ref["cube_integrated"][:, col] = areas[:13]
     return ref
 
 

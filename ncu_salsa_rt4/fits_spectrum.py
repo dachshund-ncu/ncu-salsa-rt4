@@ -19,7 +19,8 @@ from contextlib import nullcontext
 from .spectral_axis import TabulatedAxis, calibration_warning, fits_axis
 from ._fits_loading import parallel_fits_supported, _backend_lock
 from ._fits_metadata import can_batch_utc, validate_utc_second
-from .noise import LEGACY_SALSA_FITS_RMS, SALSA_FITS_POLICY, fits_noise, validate_fits_estimator
+from .noise import (CLIPPED_NOISE, SALSA_FITS_POLICY, clipped_noise, fits_noise,
+                    reduced_regions, validate_fits_estimator, _clipped_batch)
 from .observation import (
     AmplitudeUnitDiagnostics, HeaderCard, NativeSpectrum, NativeVelocityAxis,
     ObservationIdentity, ObservationMetadata, PolarizationRms, UnitDeclaration,
@@ -29,7 +30,7 @@ from .observation import (
 # Absolute tolerances for matching modern rest settings and radio velocity grids.
 REST_TOLERANCE_HZ = 1e-5
 VELOCITY_TOLERANCE_KMS = 1e-6
-EDGE_CHANNELS = 25
+EDGE_CHANNELS = 24
 _MISSING = object()
 _UTC_BLOCK = 64
 
@@ -41,7 +42,7 @@ class FitsLoadError(ValueError):
 class FitsSpectrum:
     def __init__(
             self,
-            fits_input: str | BinaryIO | FileStorage, *, noise_estimator=LEGACY_SALSA_FITS_RMS):
+            fits_input: str | BinaryIO | FileStorage, *, noise_estimator=CLIPPED_NOISE):
         """
         initializes the class instance
         """
@@ -257,10 +258,10 @@ class FitsSpectrum:
         self.lhc_tab, self.rhc_tab = self.__read_pol_data(table, nrows)
 
         self.i_tab, self.v_tab = self.__make_iv_tabs(self.lhc_tab, self.rhc_tab)
-        self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc = (
-            fits_noise(row, estimator=self.noise_estimator)
-            for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)
-        )
+        # Only private, transactional batches may defer publication. Nothing
+        # observable escapes until all four native estimates are available.
+        if self.noise_estimator != CLIPPED_NOISE or not batch_utc or nrows < 600:
+            self._set_noise()
         self.axis_warning = None
         try:
             self.input_axis = fits_axis(header, nrows, self._rest_frequency_hz, self.__freqRang,
@@ -293,6 +294,17 @@ class FitsSpectrum:
             if context.batch_utc:
                 self._decode_bytes = table.nbytes + self.i_tab.nbytes + self.v_tab.nbytes + self.velocity_table.nbytes
         return header
+
+    def _set_noise(self, diagnostics=None):
+        rows = (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)
+        self.noise_diagnostics = ()
+        if self.noise_estimator == CLIPPED_NOISE:
+            windows = reduced_regions(len(self.i_tab))
+            self.noise_diagnostics = diagnostics or tuple(clipped_noise(row, windows, diagnostics=True) for row in rows)
+            errors = (estimate.noise_std for estimate in self.noise_diagnostics)
+        else:
+            errors = (fits_noise(row, estimator=self.noise_estimator) for row in rows)
+        self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc = errors
 
     def _read_mjd(self):
         try:
@@ -334,7 +346,7 @@ class FitsSpectrum:
         return NativeSpectrum(
             identity, metadata, axis,
             PolarizationRms(self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc,
-                            self.noise_estimator, self.noise_region_policy),
+                            self.noise_estimator, self.noise_region_policy, self.noise_diagnostics),
             *(_ArrayStorage.capture(row) for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)),
         )
 
@@ -368,6 +380,7 @@ class FitsSpectrum:
         self.velocity_table = adapt(record.velocity)
         self.i_tab, self.v_tab = adapt(record.stokes_i), adapt(record.stokes_v)
         self.lhc_tab, self.rhc_tab = adapt(record.lhc), adapt(record.rhc)
+        self.noise_diagnostics = record.rms.diagnostics
         self.noise_estimator = record.rms.estimator
         self.noise_region_policy = record.rms.region_policy
         self.rmsIhc, self.rmsVhc = record.rms.i, record.rms.v
@@ -433,17 +446,17 @@ class FitsSpectrum:
                             columns=["Velocity", "I", "LHC", "RHC", "V"])
 
     def get_integrated_flux_density(self, min_chan: int, max_chan: int) -> np.ndarray:
-        """
-        Returns the integrated flux density of the obs, based on min and max channels
-        """
-        channels = np.asarray(range(1, len(self.i_tab) + 1))
-        indices = np.logical_and(channels > min_chan, channels < max_chan)
-        velocity = self.velocity_table[indices]
-        i_integrated = np.trapezoid(self.i_tab[indices], velocity)
-        v_integrated = np.trapezoid(self.v_tab[indices], velocity)
-        lhc_integrated = np.trapezoid(self.lhc_tab[indices], velocity)
-        rhc_integrated = np.trapezoid(self.rhc_tab[indices], velocity)
-        return np.asarray([self.mjd, i_integrated, v_integrated, lhc_integrated, rhc_integrated])
+        """Signed area on a closed one-based interval, in either axis order."""
+        channels = np.arange(1, len(self.i_tab) + 1)
+        indices = (channels >= min_chan) & (channels <= max_chan)
+        if indices.sum() < 2:
+            return np.asarray([self.mjd, *([np.nan] * 4)])
+        widths = np.abs(np.diff(self.velocity_table[indices]))
+        def area(row):
+            values = np.asarray(row[indices], dtype=np.float64)
+            return np.sum(widths * (values[:-1] + values[1:]) / 2.)
+        return np.asarray([self.mjd, *(area(row) for row in
+                          (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab))])
 
     def make_slice(self, indices: np.ndarray):
         """Return independently writable channels with the original observation metadata."""
@@ -457,6 +470,21 @@ class FitsSpectrum:
 
     def __str__(self):
         return repr(self.mjd)
+
+
+def _complete_noise(spectra):
+    by_width = {}
+    for spectrum in spectra:
+        if not hasattr(spectrum, "noise_diagnostics"):
+            by_width.setdefault(len(spectrum.i_tab), []).append(spectrum)
+    for width, group in by_width.items():
+        if len(group) == 1:
+            group[0]._set_noise()
+            continue
+        rows = [row for s in group for row in (s.i_tab, s.v_tab, s.lhc_tab, s.rhc_tab)]
+        estimates = _clipped_batch(rows, reduced_regions(width))
+        for i, spectrum in enumerate(group):
+            spectrum._set_noise(tuple(estimates[4*i:4*i+4]))
 
 
 def _complete_utc(spectra):
@@ -490,12 +518,19 @@ class FitsSpectrumBatch:
     the transaction. Use batch_utc=False for immediate scalar time checks.
     """
 
-    def __init__(self, *, noise_estimator=LEGACY_SALSA_FITS_RMS, batch_utc=True):
+    def __init__(self, *, noise_estimator=CLIPPED_NOISE, batch_utc=True):
         validate_fits_estimator(noise_estimator)
         self.noise_estimator = noise_estimator
         self.batch_utc = batch_utc
         self._spectra = []
         self._closed = False
+
+    def noise_workspace_bytes(self, files):
+        """Conservative transient budget for a full clipping block or its tail."""
+        if self.noise_estimator != CLIPPED_NOISE or not self.batch_utc or files < 2:
+            return 0
+        # 4 polarizations × 550 values, masks and temporary float64 matrices.
+        return min(files, _UTC_BLOCK) * 160 * 1024
 
     def add(self, path, *, admit=None, headers=None, filename=None):
         if self._closed:
@@ -510,6 +545,7 @@ class FitsSpectrumBatch:
             self._spectra.append(spectrum)
             if len(self._spectra) % _UTC_BLOCK == 0:
                 _complete_utc(self._spectra[-_UTC_BLOCK:])
+                _complete_noise(self._spectra[-_UTC_BLOCK:])
         except BaseException:
             self._spectra.clear()
             raise
@@ -526,6 +562,7 @@ class FitsSpectrumBatch:
         spectra, self._spectra = self._spectra, []
         try:
             _complete_utc(spectra[-_UTC_BLOCK:])
+            _complete_noise(spectra[-_UTC_BLOCK:])
             return spectra
         except BaseException:
             spectra.clear()

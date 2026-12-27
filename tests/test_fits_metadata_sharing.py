@@ -63,7 +63,7 @@ def test_actual_header_duplicate_cards_units_and_independent_occurrences(tmp_pat
         header["BUNIT"] = "K"
 
     path = make_fits(tmp_path / "duplicate.fits", edit=edit)
-    legacy = FitsSpectrum(str(path))
+    legacy = FitsSpectrum(str(path), noise_estimator=LEGACY_SALSA_FITS_RMS)
     ds = SpectralDataset.from_fits([path, path, path], noise_estimator=LEGACY_SALSA_FITS_RMS)
     for record in ds:
         assert_legacy_rows(legacy, record)
@@ -209,7 +209,7 @@ def test_fresh_axis_capture_does_not_bypass_legacy_edit_validation(monkeypatch):
     assert calls == [] and ds.unique_axis_count == 1
     legacy = ds[0].to_fits_spectrum()
     legacy.velocity_table[100] = legacy.velocity_table[99]
-    with pytest.raises(ValueError, match="strictly increasing"):
+    with pytest.raises(ValueError, match="strictly monotone"):
         legacy.to_record()
     assert calls == [(2048,)]
 

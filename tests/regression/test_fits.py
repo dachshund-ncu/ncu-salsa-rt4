@@ -18,9 +18,9 @@ def test_fits_and_compatible_cep_a_cube(kind, manifest):
             data = source[1].read(columns=["Pol 1", "Pol 2"])
         for key, column in (("fits_lhc_tab", "Pol 1"), ("fits_rhc_tab", "Pol 2")):
             actual = arrays[key][index]
-            np.testing.assert_array_equal(actual[25:-25], data[column][::-1][25:-25])
-            np.testing.assert_array_equal(actual[:25], 0)
-            np.testing.assert_array_equal(actual[-25:], 0)
+            np.testing.assert_array_equal(actual[24:-24], data[column][::-1][24:-24])
+            np.testing.assert_array_equal(actual[:24], 0)
+            np.testing.assert_array_equal(actual[-24:], 0)
     np.testing.assert_array_equal(arrays["fits_i_tab"], (arrays["fits_lhc_tab"] + arrays["fits_rhc_tab"]) / 2)
     np.testing.assert_array_equal(arrays["fits_v_tab"], (arrays["fits_rhc_tab"] - arrays["fits_lhc_tab"]) / 2)
     assert np.all(np.diff(arrays["fits_velocity_table"], axis=1) > 0)

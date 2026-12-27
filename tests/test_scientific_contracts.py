@@ -72,7 +72,7 @@ def test_descriptions_preserve_native_and_adapter_values(tmp_path):
     assert len({r.identity.observation_id for r in dataset}) == 3
     before_nbytes = dataset.array_nbytes
     for record in dataset:
-        legacy = FitsSpectrum(record.identity.source_path)
+        legacy = FitsSpectrum(record.identity.source_path, noise_estimator=LEGACY_SALSA_FITS_RMS)
         assert record.scientific_profile is RT4_FULL_BAND
         assert record.metadata.upstream_provenance.acquisition_mode_evidence is Evidence.UNKNOWN
         assert record.metadata.upstream_provenance.astronomy_resource_evidence is Evidence.UNKNOWN

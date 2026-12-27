@@ -17,7 +17,7 @@ from io import StringIO
 from numbers import Integral
 from os import PathLike
 
-from .noise import POOLED_NOISE
+from .noise import CLIPPED_NOISE, POOLED_NOISE
 from .observation import AmplitudeUnitDiagnostics, ObservationIdentity, UnitDeclaration
 from .spectral_analysis import (
     POLARIZATIONS, ChannelInterval, CurveKind, CurveResult, FullNative,
@@ -86,7 +86,7 @@ def _metadata(info: ObservationInfo, diagnostics):
         "lhc_unit": _declaration_fields(m.lhc_unit), "rhc_unit": _declaration_fields(m.rhc_unit),
         "unit_diagnostics": _diagnostic_fields(diagnostics),
         **({"noise_estimator": info.noise_estimator, "noise_region_policy": info.noise_region_policy}
-           if info.noise_estimator == POOLED_NOISE else {}),
+           if info.noise_estimator in (CLIPPED_NOISE, POOLED_NOISE) else {}),
     }
 
 

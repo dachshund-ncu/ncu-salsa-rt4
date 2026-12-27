@@ -227,8 +227,19 @@ SALSA_RAW_BOUNDED = replace(
                        "no authoritative physical axis",
     ),
 )
+# Keep the coordinate identifiers and the historical SALSA_FITS contract.
+# The estimator is per record, including explicitly selected historical RMS.
+_REDUCED_READER = replace(
+    SALSA_FITS, source_revision="RT4-014/063/064", edge_zero_channels=24,
+    rms=RmsConvention("per-record PolarizationRms.estimator", ((25, 300), (-300, -25)),
+                      "zero_based_python_slices", None,
+                      "default regional MAD clipping and pooled variance on retained samples"),
+    precision="native decoded samples and Stokes arithmetic, float64 clipped noise and trapezoids",
+    integration_bounds=IntegrationBounds.INCLUSIVE_ONE_BASED_AND_NATIVE,
+    integration_method="signed native trapezoids with positive widths, undefined below two centers",
+)
 RT4_FULL_BAND = replace(
-    SALSA_FITS, id=ProfileId.RT4_FULL_BAND, source_revision="RT4-014",
+    _REDUCED_READER, id=ProfileId.RT4_FULL_BAND,
     coordinates=CoordinateConvention(
         "relativistic tuning from VSYS+DOPP_VTO", SpacingRule.DECLARED_RANGE_OVER_N,
         BandwidthMeaning.RECONSTRUCTED_NOMINAL_WIDTH, "FRQ_RANG nominal MHz",
@@ -238,7 +249,7 @@ RT4_FULL_BAND = replace(
     ),
 )
 RT4_ROW_CENTRES = replace(
-    SALSA_FITS, id=ProfileId.RT4_ROW_CENTRES, source_revision="RT4-014",
+    _REDUCED_READER, id=ProfileId.RT4_ROW_CENTRES,
     coordinates=CoordinateConvention(
         "validated LHC first and last row centres", SpacingRule.DECLARED_RANGE_OVER_N_MINUS_ONE,
         BandwidthMeaning.EXPORTED_CENTER_SPAN, "FRQ_RANG centre span MHz",

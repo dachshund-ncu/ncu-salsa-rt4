@@ -21,7 +21,7 @@ def test_invalid_header_values_report_the_card(tmp_path, key, value):
 
 
 @pytest.mark.parametrize(("length", "format", "field"), [(0, "E", "NAXIS2"),
-                                                         (50, "E", "NAXIS2"),
+                                                         (48, "E", "NAXIS2"),
                                                          (80, "1A", "Pol 1.*scalar")])
 def test_fits_requires_usable_real_channels(tmp_path, length, format, field):
     values = np.full(length, "x") if format == "1A" else np.zeros(length, dtype=np.float32)

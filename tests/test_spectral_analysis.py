@@ -60,7 +60,7 @@ def test_midpoint_ties_and_exact_intervals():
     empty = NativeVelocityAxis.from_values(np.array([], dtype=float))
     assert select_channels(empty, FullNative()).count == 0
     with pytest.raises(ValueError):
-        NativeVelocityAxis.from_values(np.array([2., 1.]))
+        NativeVelocityAxis.from_values(np.array([2., 1., 3.]))
     for bad in [(0, 1), (3, 2)]:
         with pytest.raises(ValueError):
             ChannelInterval(*bad)
@@ -122,15 +122,18 @@ def test_trapezoid_irregular_missing_and_singleton(template):
     assert result.rows[0].integration_uncertainty.i == pytest.approx(2*np.linalg.norm(weights))
     assert math.isnan(result.rows[1].flux.i)
     assert isfinite(result.rows[1].integration_uncertainty.i)
-    assert result.rows[2].flux == (0.,)*4
-    assert result.rows[2].integration_uncertainty == (0.,)*4
+    assert np.isnan(result.rows[2].flux).all()
+    assert np.isnan(result.rows[2].integration_uncertainty).all()
     assert result.rows[3].selected.coverage is Coverage.UNAVAILABLE
     assert math.isnan(result.rows[3].integration_uncertainty.i)
     r = integrated_flux_density(SpectralDataset((a, b)), VelocityInterval(-1, 6))
     assert r.rows[0].flux.i == 19.5
     assert r.rows[1].selected.coverage is Coverage.PARTIAL
+    gap = integrated_flux_density(SpectralDataset((b,)), ChannelInterval(1, 2)).rows[0]
+    assert math.isnan(gap.flux.i) and math.isnan(gap.integration_uncertainty.i)
+    assert isfinite(gap.integration_uncertainty.v)
     singleton = integrated_flux_density(SpectralDataset((a,)), ChannelInterval(2, 2))
-    assert singleton.rows[0].flux == (0.,)*4
+    assert np.isnan(singleton.rows[0].flux).all()
 
 
 def isfinite(value):
@@ -304,3 +307,15 @@ def test_float32_axis_exact_bounds_and_concurrent_analyses(template):
     expected = snapshot(0)
     with ThreadPoolExecutor(4) as pool:
         assert all(result==expected for result in pool.map(snapshot,range(12)))
+
+
+def test_descending_closed_velocity_and_coverage(template):
+    wanted = VelocityInterval(-1, 3)
+    records = (record(template, [3, 1, 0, -2], [3, 1, 0, -2]),
+               record(template, [0, 1, 3], [0, 1, 3]))
+    ds = SpectralDataset(records)
+    for result in (integrated_flux_density(ds, wanted), average_over_velocity(ds, wanted)):
+        assert [row.selected.count for row in result.rows] == [3, 3]
+        assert [row.selected.coverage for row in result.rows] == [Coverage.COMPLETE, Coverage.PARTIAL]
+        assert result.rows[0].flux.i == result.rows[1].flux.i
+    assert integrated_flux_density(ds, wanted).rows[0].flux.i == 4.5
