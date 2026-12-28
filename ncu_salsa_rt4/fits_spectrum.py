@@ -21,6 +21,7 @@ from ._fits_loading import parallel_fits_supported, _backend_lock
 from ._fits_metadata import can_batch_utc, validate_utc_second
 from .noise import (CLIPPED_NOISE, SALSA_FITS_POLICY, clipped_noise, fits_noise,
                     reduced_regions, validate_fits_estimator, _clipped_batch)
+from .integration_noise import fits_taper
 from .observation import (
     AmplitudeUnitDiagnostics, HeaderCard, NativeSpectrum, NativeVelocityAxis,
     ObservationIdentity, ObservationMetadata, PolarizationRms, UnitDeclaration,
@@ -118,15 +119,13 @@ class FitsSpectrum:
                 except (OSError, ValueError, TypeError, IndexError) as exc:
                     raise self._load_error("HDU 1", "could not inspect the binary table") from exc
                 batch.admit(rows, width)
-            if batch is None or batch.headers is None:
-                self.read_data_from_header(hdu)
-            else:
-                header = self._decode_table(hdu)
-                try:
-                    primary = handle[0].read_header()
-                except (OSError, ValueError, IndexError) as exc:
-                    raise self._load_error("HDU 0", "could not read primary header") from exc
-                batch.headers(primary, header)
+            try:
+                primary = handle[0].read_header_list()
+            except (OSError, ValueError, IndexError) as exc:
+                raise self._load_error("HDU 0", "could not read primary header") from exc
+            header = self._decode_table(hdu, primary)
+            if batch is not None and batch.headers is not None:
+                batch.headers(fits.FITSHDR(primary), header)
 
     def _header_value(self, header, key, kinds):
         value = header.get(key, _MISSING)
@@ -194,11 +193,12 @@ class FitsSpectrum:
         """Read and validate the RT4 spectral table and its metadata."""
         self._decode_table(data_section_of_fits_file)
 
-    def _decode_table(self, hdu):
+    def _decode_table(self, hdu, primary=()):
         if hdu.get_exttype() != "BINARY_TBL":
             raise self._load_error("HDU 1", "expected a binary table")
         try:
-            header = hdu.read_header()
+            cards = hdu.read_header_list()
+            header = fits.FITSHDR(cards)
             columns = hdu.get_colnames()
             nrows = hdu.get_nrows()
         except (OSError, ValueError) as exc:
@@ -293,6 +293,8 @@ class FitsSpectrum:
             self._header_cards = context.metadata.cards(header.records())
             if context.batch_utc:
                 self._decode_bytes = table.nbytes + self.i_tab.nbytes + self.v_tab.nbytes + self.velocity_table.nbytes
+        self.taper_provenance = fits_taper(cards, primary).value
+        self.zeroed_edges = EDGE_CHANNELS
         return header
 
     def _set_noise(self, diagnostics=None):
@@ -337,7 +339,7 @@ class FitsSpectrum:
             lhc_unit=self._unit_declarations[0], rhc_unit=self._unit_declarations[1],
             has_polarization_rest=self._has_polarization_rest,
             polarization_grid_mismatches=self._polarization_grid_mismatches,
-            header_cards=self._header_cards, input_axis=self.input_axis, axis_warning=self.axis_warning,
+            taper_provenance=self.taper_provenance, header_cards=self._header_cards, input_axis=self.input_axis, axis_warning=self.axis_warning,
             coordinate_policy=self.input_axis.convention if self.input_axis else "explicit",
         )
         axis = NativeVelocityAxis.from_values(self.velocity_table) if verified_axis is None else verified_axis
@@ -348,6 +350,7 @@ class FitsSpectrum:
             PolarizationRms(self.rmsIhc, self.rmsVhc, self.rmsLhc, self.rmsRhc,
                             self.noise_estimator, self.noise_region_policy, self.noise_diagnostics),
             *(_ArrayStorage.capture(row) for row in (self.i_tab, self.v_tab, self.lhc_tab, self.rhc_tab)),
+            zeroed_edges=self.zeroed_edges,
         )
 
     @classmethod
@@ -372,6 +375,8 @@ class FitsSpectrum:
         self._has_polarization_rest = m.has_polarization_rest
         self._polarization_grid_mismatches = m.polarization_grid_mismatches
         self._header_cards = m.header_cards
+        self.taper_provenance = m.taper_provenance
+        self.zeroed_edges = record.zeroed_edges
         def adapt(values):
             return values.copy() if writable else values
 
@@ -445,6 +450,12 @@ class FitsSpectrum:
         return pd.DataFrame(np.column_stack((self.velocity_table, self.i_tab, self.lhc_tab, self.rhc_tab, self.v_tab)),
                             columns=["Velocity", "I", "LHC", "RHC", "V"])
 
+    def integrated_curve(self, selection, **options):
+        """Return the native CurveResult, including RT4-068 uncertainties."""
+        from .spectral_analysis import integrated_flux_density
+        from .dataset import SpectralDataset
+        return integrated_flux_density(SpectralDataset((self.to_record(),)), selection, **options)
+
     def get_integrated_flux_density(self, min_chan: int, max_chan: int) -> np.ndarray:
         """Signed area on a closed one-based interval, in either axis order."""
         channels = np.arange(1, len(self.i_tab) + 1)
@@ -466,6 +477,10 @@ class FitsSpectrum:
             if selected.ndim != 1:
                 raise ValueError("A spectrum slice must select a one-dimensional channel array")
             setattr(new_slice, field, selected.copy())
+        # A slice is no longer a full FITS product. Do not infer native
+        # adjacency or deterministic edges after an arbitrary gather.
+        new_slice.zeroed_edges = 0
+        new_slice.taper_provenance = "unsupported"
         return new_slice
 
     def __str__(self):

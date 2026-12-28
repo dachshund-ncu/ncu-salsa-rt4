@@ -450,6 +450,7 @@ class RawReductionProvenance:
     registry: TransitionRegistry | None = field(default=None, repr=False)
     mixer_settings: tuple[tuple[MixerSetting, ...], ...] = field(default=(), repr=False)
     rotation_convention: str | None = None
+    single_hanning_full_rate: bool = False
 
     @property
     def registry_digest(self) -> str | None:

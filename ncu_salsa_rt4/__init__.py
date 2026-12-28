@@ -4,6 +4,7 @@ from importlib import import_module as _import_module
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .integration_noise import IntegrationModel as IntegrationModel, Taper as Taper
     from .astronomy import (
         AstronomyDiagnostics as AstronomyDiagnostics,
         AstronomyInitializationError as AstronomyInitializationError,
@@ -88,6 +89,7 @@ _EXPORTS = {
     "NativeGridGeometry": "scientific_contracts",
     "FitsUpstreamProvenance": "scientific_contracts",
     "RawMode": "scientific_contracts",
+    "IntegrationModel": "integration_noise", "Taper": "integration_noise",
     "RawReductionProvenance": "scientific_contracts",
     "SCIENTIFIC_PROFILES": "scientific_contracts",
     "SALSA_RAW": "scientific_contracts",

@@ -143,3 +143,36 @@ for scan in scan_set.scans:
 
 ## 🏫 Institutional Context
 Developed for the Institute of Astronomy, Nicolaus Copernicus University (Toruń, Poland). This library is a modern Python port and optimization of long-standing radio spectroscopy algorithms used in and single-dish observations.
+
+### RT4-068
+
+Use `integrated_flux_density(dataset, selection, model=IntegrationModel.AUTO)`
+from `spectral_analysis` (enum exported by the package), or
+`spectrum.integrated_curve(selection)` / `cube.integrated_curve(selection)`.
+Legacy array methods retain their return types. Each curve row exposes
+`channel_rms`, `flux`, `independent_uncertainty`, `hanning_uncertainty`,
+`integration_uncertainty` (effective) and `model_choice`. CSV appends these
+diagnostics and a reason per observation. Channel RMS is in the original
+amplitude unit. Integrated errors are in amplitude times km/s.
+
+AUTO accepts a unique spectral table RT4SMTH='HANN1FULL' (one full-rate
+Hanning pass), emitted by the RAW pipeline. The PI also confirms this history
+for native historical RT4 spectra including AVR. No configuration or FITS
+rewrite is required. The reader recognizes the RT4 telescope, MYLOVE if
+specified, and the native 2048-row Pol 1/Pol 2 binary table on the default
+full-band axis. It exports provenance `rt4_native_pi_hanning_v1` with reason
+`pi_confirmed_rt4_history`. Filenames never establish this history.
+
+Both headers are checked for conflicting telescopes, duplicate declarations
+and incompatible processing (e.g. SMOOTH, NSMOOTH, DECIM, REBIN, RESAMPLE,
+REGRID). Such evidence blocks Hanning. Unknown history, including other
+observatories without a declaration, gives independent errors in AUTO.
+Use `declared=True` per call for other verified datasets or explicit
+`IntegrationModel.HANNING_SINGLE_PASS` for an assumption on unknown inputs.
+`IntegrationModel.INDEPENDENT` reproduces historical weights.
+The analytical column for unknown history is conditional on that assumption.
+The analytical variance uses measured RMS squared times the sum of squared
+native weights plus 4/3 and 1/3 times their lag-one and lag-two products.
+Only this model removes deterministic edge noise. Missing flux has no
+analytical error. The result excludes baseline and calibration uncertainty.
+Use `legacy_integral=True` on text, streaming and file exports to reproduce the original columns for independent errors.

@@ -27,7 +27,7 @@ from .observation import (
 
 _MIB = 1024**2
 _METADATA_FIELDS = tuple(f.name for f in fields(ObservationMetadata)
-                         if f.name not in ("time_scale", "taper_provenance"))
+                         if f.name != "time_scale")
 # CFITSIO's ordinary fixed-length real scalar table types. The decoder,
 # not this transport admission check, validates their scientific meaning.
 _REAL_TYPES = frozenset((11, 12, 20, 21, 30, 31, 40, 41, 42, 80, 81, 82))
@@ -294,7 +294,8 @@ class _Merge:
                         axis = self.axes.intern(NativeVelocityAxis(read(axis_ref)))
                         axis_memo[axis_ref] = axis
                     rows = tuple(read(ref) for ref in row_refs)
-                    self.records.append(NativeSpectrum(identity, canonical, axis, rms, *rows))
+                    from .fits_spectrum import EDGE_CHANNELS
+                    self.records.append(NativeSpectrum(identity, canonical, axis, rms, *rows, EDGE_CHANNELS))
                 if end != size or file.read(1):
                     raise ValueError("invalid FITS transport size")
         finally:

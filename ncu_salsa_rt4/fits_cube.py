@@ -293,6 +293,11 @@ class FitsCube:
                     rhc_mean)),
             columns=columns)
 
+    def integrated_curve(self, selection, **options):
+        """Return the native CurveResult, including RT4-068 uncertainties."""
+        from .spectral_analysis import integrated_flux_density
+        return integrated_flux_density(self.to_dataset(), selection, **options)
+
     def get_integrated_flux_density(
             self,
             min_chan: int,

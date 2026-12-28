@@ -335,6 +335,7 @@ class NativeSpectrum:
     _v: _ArrayStorage = field(repr=False)
     _lhc: _ArrayStorage = field(repr=False)
     _rhc: _ArrayStorage = field(repr=False)
+    zeroed_edges: int = 0
 
     def __post_init__(self):
         if any(row.size != self.axis.size for row in (self._i, self._v, self._lhc, self._rhc)):

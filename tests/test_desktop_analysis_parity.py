@@ -9,7 +9,7 @@ import os
 import numpy as np
 import pytest
 
-from ncu_salsa_rt4 import NativeSpectrum, NativeVelocityAxis, SpectralDataset
+from ncu_salsa_rt4 import IntegrationModel, NativeSpectrum, NativeVelocityAxis, SpectralDataset
 from ncu_salsa_rt4.observation import ObservationIdentity, PolarizationRms, UnitDeclaration, _ArrayStorage
 from ncu_salsa_rt4.spectral_analysis import (
     POLARIZATIONS, ChannelInterval, VelocityInterval, NearestVelocity, ReferenceChannels,
@@ -97,11 +97,27 @@ def test_tagged_desktop_identical_input_parity(case):
     if case == "capture-native-v2":
         with pytest.raises(IncompatibleGridError):
             integrated_flux_density(dataset, selected.pop("legacy"))
-    integrals = {key: integrated_flux_density(dataset, v) for key,v in selected.items()}
+    # Desktop 2.10 integrated with independent channel errors. The template's
+    # historical RT4 provenance now makes AUTO use Hanning covariance.
+    integrals = {key: integrated_flux_density(dataset, v, model=IntegrationModel.INDEPENDENT)
+                 for key, v in selected.items()}
+    automatic = {key: integrated_flux_density(dataset, v) for key, v in selected.items()}
     for expected in read_table(case+"/integrals.tsv"):
         row = integrals[expected["selection"]].rows[int(expected["epoch"])-1]
-        near(row.flux,[float(expected[p]) for p in POLARIZATIONS])
-        near(row.integration_uncertainty,[float(expected["error_"+p]) for p in POLARIZATIONS])
+        historical_flux = [float(expected[p]) for p in POLARIZATIONS]
+        historical_errors = [float(expected["error_"+p]) for p in POLARIZATIONS]
+        if row.selected.count == 1:
+            # Desktop 2.10 returned empty sums. Since SALSA 0.5.0 a single
+            # centre provides no trapezoid and both quantities are undefined.
+            assert expected["selection"] == "single_center"
+            assert historical_flux == historical_errors == [0.] * 4
+            assert np.isnan(row.flux).all() and np.isnan(row.integration_uncertainty).all()
+        else:
+            near(row.flux, historical_flux)
+            near(row.integration_uncertainty, historical_errors)
+        auto = automatic[expected["selection"]].rows[int(expected["epoch"])-1]
+        near(auto.flux, row.flux)
+        near(auto.independent_uncertainty, row.integration_uncertainty)
     matched = SpectralDataset(tuple(r for r in dataset if compatible_velocity_grids(dataset[0].axis,r.axis)
                                     and all(np.isfinite(r.samples(p)).all() for p in POLARIZATIONS)))
     avg = average_over_time(matched)

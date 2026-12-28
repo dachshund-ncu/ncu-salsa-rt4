@@ -34,7 +34,7 @@ def cases():
         date = ("2024-02-29T23:59:59.5Z","2024-02-29T23:59:59.5Z",
                 "2024-03-01 00:01:02","bad\nISO")[i]
         # This fixture models a pre-RT4-014 export of an explicit synthetic axis.
-        metadata = replace(template.metadata, coordinate_policy="legacy_salsa", input_axis=None,
+        metadata = replace(template.metadata, coordinate_policy="legacy_salsa", input_axis=None, taper_provenance="unknown",
                            mjd=60369.+i//2, iso_time=date,
                            lhc_unit=unit, rhc_unit=UnitDeclaration("TUNIT2",i!=3,"K" if i!=3 else None,False,None))
         rows = [np.array([i+pol,2.,5.,4.,8.],dtype="f4" if i%2 else "f8") for pol in range(4)]
@@ -112,6 +112,7 @@ def test_pinned_s5f_bytes_materialized_stream_and_file(tmp_path):
     inventory=json.loads(FROZEN.read_text())["sha256"]
     seen=set()
     for name,result,options in option_cases():
+        options["legacy_integral"] = True
         expected=exports.serialize_result(result,**options).encode("utf-8")
         assert hashlib.sha256(expected).hexdigest()==inventory[name],name
         for size in (1,113,1024,64*1024):

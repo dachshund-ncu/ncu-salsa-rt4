@@ -76,6 +76,7 @@ class ScanSet:
             bool(use_optimized_methods), astronomy, rest_policy=self.rest_policy,
             rest_frequencies=tuple(scan.rest_frequencies for scan in self.scans),
             registry=self.registry,
+            single_hanning_full_rate=True,
             rotation_convention=self.scans[0].rotation_convention if self.scans else None,
             mixer_settings=tuple(
                 tuple(MixerSetting(int(scan.bbcnr[i]), scan.declared_lo_mhz[0], float(scan.lo[0]),
