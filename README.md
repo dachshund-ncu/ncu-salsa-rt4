@@ -5,6 +5,10 @@ NCU SALSA is a high-performance Python library developed for processing of the s
 
 
 
+## Historical AVR conversion (development)
+
+See [the public AVR API](docs/avr.md) for verified, offline single and batch conversion of already reduced observations.
+
 ## Reduced FITS analysis in 0.5.0
 
 The default FITS noise estimator is now [regional 3σ clipping followed by
