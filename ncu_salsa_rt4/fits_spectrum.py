@@ -294,7 +294,7 @@ class FitsSpectrum:
             self._header_cards = context.metadata.cards(header.records())
             if context.batch_utc:
                 self._decode_bytes = table.nbytes + self.i_tab.nbytes + self.v_tab.nbytes + self.velocity_table.nbytes
-        self.taper_provenance = (fits_taper(hdu.read_header_list()) if "RT4SMTH" in header else Taper.UNKNOWN)
+        self.taper_provenance = (fits_taper(hdu.read_header_list()) if "RT4SMTH" in header else Taper.UNKNOWN).value
         self.zeroed_edges = EDGE_CHANNELS
         return header
 

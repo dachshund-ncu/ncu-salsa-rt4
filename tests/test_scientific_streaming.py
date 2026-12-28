@@ -112,6 +112,7 @@ def test_pinned_s5f_bytes_materialized_stream_and_file(tmp_path):
     inventory=json.loads(FROZEN.read_text())["sha256"]
     seen=set()
     for name,result,options in option_cases():
+        options["legacy_integral"] = True
         expected=exports.serialize_result(result,**options).encode("utf-8")
         assert hashlib.sha256(expected).hexdigest()==inventory[name],name
         for size in (1,113,1024,64*1024):

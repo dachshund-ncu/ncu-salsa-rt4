@@ -166,3 +166,4 @@ The analytical variance uses measured RMS squared times the sum of squared
 native weights plus 4/3 and 1/3 times their lag-one and lag-two products.
 Only this model removes deterministic edge noise. Missing flux has no
 analytical error. The result excludes baseline and calibration uncertainty.
+Use `legacy_integral=True` on text, streaming and file exports to reproduce the original columns for independent errors.

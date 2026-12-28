@@ -110,7 +110,7 @@ def _mode(selection):
     return "velocity_interval"
 
 
-def _curve_records(result: CurveResult, delimiter, include_iso):
+def _curve_records(result: CurveResult, delimiter, include_iso, legacy_integral):
     row_text = csv_row(delimiter)
     integrated = result.kind == CurveKind.INTEGRATED
     peak = result.kind == CurveKind.PEAK
@@ -135,7 +135,7 @@ def _curve_records(result: CurveResult, delimiter, include_iso):
               "observation_id", "reference_observation_id", "uncertainty_model",
               "algorithm_profile", "input_provenance"]
     model = result.uncertainty_model
-    if integrated:
+    if integrated and not legacy_integral:
         title += ["requested_model", "effective_model", "smoothing", "model_reason"]
         title += [f"{pol}_{field}" for field in ("channel_rms", "independent_error", "hanning_error")
                   for pol in ("I", "V", "LHC", "RHC")]
@@ -186,7 +186,7 @@ def _curve_records(result: CurveResult, delimiter, include_iso):
                 info.identity.observation_id, reference_id,
                 model, result.algorithm_profile,
                 metadata_json(_metadata(info, diagnostics))]
-        if integrated:
+        if integrated and not legacy_integral:
             choice = row.model_choice
             out += [choice.requested, choice.effective, choice.provenance, choice.reason]
             out += [_number(v, exact=True) for v in (rms.i, rms.v, rms.lhc, rms.rhc,
@@ -233,7 +233,7 @@ def _spectrum_records(result: TimeAverageResult | VariabilityResult,
                              *(int(row[i]) for row in flags)])
 
 
-def _records(result, delimiter, include_iso, statistic, time_series_kind=None):
+def _records(result, delimiter, include_iso, statistic, time_series_kind=None, legacy_integral=False):
     if delimiter not in (",", "\t"):
         raise ValueError("Use comma CSV or tab TSV")
     if isinstance(result, TIME_SERIES_RESULTS):
@@ -246,7 +246,7 @@ def _records(result, delimiter, include_iso, statistic, time_series_kind=None):
     if isinstance(result, CurveResult):
         if statistic is not None:
             raise ValueError("A statistic is only applicable to a variability result")
-        yield from _curve_records(result, delimiter, include_iso)
+        yield from _curve_records(result, delimiter, include_iso, legacy_integral)
     elif isinstance(result, (TimeAverageResult, VariabilityResult)):
         if isinstance(result, TimeAverageResult) and statistic is not None:
             raise ValueError("A statistic is only applicable to a variability result")
@@ -256,12 +256,13 @@ def _records(result, delimiter, include_iso, statistic, time_series_kind=None):
 
 
 def serialize_result(result: ScientificResult, *,
-                     delimiter: str = ",", include_iso: bool = True,
+                     delimiter: str = ",", include_iso: bool = True, legacy_integral: bool = False,
                      statistic: VariabilityStatistic | None = None,
                      time_series_kind: TimeSeriesExportKind | None = None) -> str:
     """Return rounded CSV/TSV content; native full-precision results are untouched."""
+    _validate_legacy(result, legacy_integral)
     stream = StringIO()
-    _write_records(stream, _records(result, delimiter, include_iso, statistic, time_series_kind))
+    _write_records(stream, _records(result, delimiter, include_iso, statistic, time_series_kind, legacy_integral))
     return stream.getvalue()
 
 
@@ -269,6 +270,12 @@ def _write_records(stream, records):
     with closing(records):
         for record in records:
             stream.write(record)
+
+
+def _validate_legacy(result, legacy):
+    if (legacy and isinstance(result, CurveResult) and result.kind == CurveKind.INTEGRATED
+            and result.uncertainty_model != "independent_channel_trapezoid_weights"):
+        raise ValueError("Legacy integral export requires independent uncertainties")
 
 
 def _validate_destination_options(result, delimiter, statistic, time_series_kind):
@@ -292,12 +299,13 @@ def _validate_destination_options(result, delimiter, statistic, time_series_kind
 
 def write_result(result: ScientificResult,
                  destination: str | PathLike, *, delimiter: str = ",",
-                 include_iso: bool = True, statistic: VariabilityStatistic | None = None,
+                 include_iso: bool = True, legacy_integral: bool = False, statistic: VariabilityStatistic | None = None,
                  overwrite: bool = False, time_series_kind: TimeSeriesExportKind | None = None) -> None:
     """Write only to an explicit destination; refuse existing paths by default."""
+    _validate_legacy(result, legacy_integral)
     statistic, time_series_kind = _validate_destination_options(result, delimiter, statistic, time_series_kind)
     with open(destination, "w" if overwrite else "x", encoding="utf-8", newline="") as stream:
-        _write_records(stream, _records(result, delimiter, include_iso, statistic, time_series_kind))
+        _write_records(stream, _records(result, delimiter, include_iso, statistic, time_series_kind, legacy_integral))
 
 
 def _utf8_chunks(records, chunk_bytes):
@@ -324,7 +332,7 @@ def _utf8_chunks(records, chunk_bytes):
 
 
 def iter_serialized_result(result: ScientificResult, *,
-                            delimiter: str = ",", include_iso: bool = True,
+                            delimiter: str = ",", include_iso: bool = True, legacy_integral: bool = False,
                             statistic: VariabilityStatistic | None = None,
                             time_series_kind: TimeSeriesExportKind | None = None,
                             chunk_bytes: int = 64 * 1024) -> Generator[bytes, None, None]:
@@ -341,8 +349,9 @@ def iter_serialized_result(result: ScientificResult, *,
     partial-write handling and flushing. This API opens no file and does not
     provide transactional publication.
     """
+    _validate_legacy(result, legacy_integral)
     statistic, time_series_kind = _validate_destination_options(result, delimiter, statistic, time_series_kind)
     if not isinstance(chunk_bytes, Integral) or isinstance(chunk_bytes, bool) or chunk_bytes <= 0:
         raise ValueError("chunk_bytes must be a positive integer")
-    return _utf8_chunks(_records(result, delimiter, include_iso, statistic, time_series_kind),
+    return _utf8_chunks(_records(result, delimiter, include_iso, statistic, time_series_kind, legacy_integral),
                         int(chunk_bytes))
