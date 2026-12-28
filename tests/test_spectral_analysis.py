@@ -31,7 +31,7 @@ def record(template, axis, intensity, *, pols=None, rms=(1., 2., 3., 4.), epoch=
     length = len(axis)
     if pols is None:
         pols = [intensity, np.arange(length), np.arange(length)+10, np.arange(length)+20]
-    metadata = replace(template.metadata, mjd=epoch, iso_time="2024-01-01T00:00:00",
+    metadata = replace(template.metadata, taper_provenance="unknown", mjd=epoch, iso_time="2024-01-01T00:00:00",
                        lhc_unit=UnitDeclaration("TUNIT1", unit is not None, unit, False, None),
                        rhc_unit=UnitDeclaration("TUNIT2", right is not None, right, False, None))
     return NativeSpectrum(

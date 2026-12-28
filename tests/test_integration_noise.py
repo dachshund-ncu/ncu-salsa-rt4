@@ -38,6 +38,7 @@ def test_native_lags():
 def test_card_policy(tmp_path, values, taper):
     path = tmp_path / "test.fits"
     with fits.open(HISTORICAL) as hdus:
+        hdus[1].header["TELESCOP"] = "Other"
         for value in values:
             hdus[1].header.append(("RT4SMTH", value))
         hdus.writeto(path)
@@ -77,3 +78,48 @@ def test_scalar_block():
     assert select_model('independent_channel_trapezoid_weights').effective == Model.INDEPENDENT
     for rms in [-1, np.nan, np.inf]:
         assert np.isnan(noise_factors([1]).errors(rms, 1, select_model())).all()
+
+
+@pytest.mark.parametrize("hdu,key,value,expected", [
+    (1, "TELESCOP", "RT4", Taper.RT4_PI), (1, "TELESCOP", "Other", Taper.UNKNOWN),
+    (0, "TELESCOP", "Other", Taper.CONFLICT), (1, "INSTRUME", "Other", Taper.UNKNOWN),
+    (1, "HANNING", False, Taper.UNSUPPORTED), (0, "DECIM", 2, Taper.UNSUPPORTED),
+    (1, "DECIMATE", 1, Taper.RT4_PI), (1, "RESAMPLE", False, Taper.RT4_PI),
+    (1, "REGRID", True, Taper.UNSUPPORTED), (0, "NSMOOTH", 2, Taper.UNSUPPORTED),
+    (1, "SMOOTH", "Gaussian", Taper.UNSUPPORTED), (1, "HISTORY", "Resampled", Taper.UNSUPPORTED),
+    (0, "RT4SMTH", "HANN1FULL", Taper.UNSUPPORTED),
+])
+def test_pi_history(tmp_path, hdu, key, value, expected):
+    path = tmp_path / "arbitrary.fits"
+    with fits.open(HISTORICAL) as hdus:
+        hdus[hdu].header[key] = value
+        hdus.writeto(path)
+    original = path.read_bytes()
+    ds = SpectralDataset.from_fits([path])
+    rows = analysis.integrated_flux_density(ds, analysis.ChannelInterval(80, 120))
+    row = rows.rows[0]
+    assert row.model_choice.provenance == expected
+    assert row.model_choice.effective == (Model.HANNING_SINGLE_PASS if expected == Taper.RT4_PI else Model.INDEPENDENT)
+    if expected == Taper.RT4_PI:
+        assert row.integration_uncertainty.i > row.independent_uncertainty.i
+        assert "pi_confirmed_rt4_history" in serialize_result(rows)
+        assert "rt4_native_pi_hanning_v1" in serialize_result(rows)
+    assert path.read_bytes() == original
+
+
+def test_historical_geometry_and_processing_precedence():
+    from ncu_salsa_rt4.integration_noise import fits_taper
+
+    def cards(**items):
+        return [dict(name=k, value=v) for k, v in items.items()]
+
+    table = dict(XTENSION="BINTABLE", TTYPE1="Pol 1", TTYPE2="Pol 2", NAXIS2=2048)
+    assert fits_taper(cards(**table)) == Taper.UNKNOWN
+    table["TELESCOP"] = "RT4"
+    assert fits_taper(cards(**table)) == Taper.RT4_PI
+    assert fits_taper(cards(**table, RT4AXIS="rt4-explicit-v1")) == Taper.UNKNOWN
+    assert fits_taper(cards(**table, RT4SMTH="HANN1FULL"), cards(RESAMPLE=True)) == Taper.UNSUPPORTED
+    assert fits_taper(cards(**table, RT4SMTH="HANN1FULL"), cards(RT4SMTH="HANN1FULL")) == Taper.CONFLICT
+    assert fits_taper(cards(**table, RT4SMTH="HANN1FULL", REBIN=2)) == Taper.UNSUPPORTED
+    table["NAXIS2"] = 2044
+    assert fits_taper(cards(**table, ORIGFMT="AVR")) == Taper.UNKNOWN

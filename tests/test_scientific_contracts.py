@@ -77,7 +77,7 @@ def test_descriptions_preserve_native_and_adapter_values(tmp_path):
         assert record.metadata.upstream_provenance.acquisition_mode_evidence is Evidence.UNKNOWN
         assert record.metadata.upstream_provenance.astronomy_resource_evidence is Evidence.UNKNOWN
         assert record.metadata.coordinate_policy == "rt4-full-band-v2"
-        assert record.metadata.taper_provenance == "unknown"
+        assert record.metadata.taper_provenance == ("rt4_native_pi_hanning_v1" if record.channel_count == 2048 else "unknown")
         assert record.metadata.declared_range_mhz == record.metadata.header_value("FRQ_RANG")
         assert record.axis.geometry.channel_count == record.channel_count
         assert record.axis.geometry.nominal_bandwidth_mhz is None

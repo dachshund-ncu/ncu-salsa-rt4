@@ -19,20 +19,82 @@ class IntegrationModel(StrEnum):
 
 
 class Taper(StrEnum):
+    RT4_PI = "rt4_native_pi_hanning_v1"
     UNKNOWN = "unknown"
     HANNING = "hanning_single_full_rate"
     UNSUPPORTED = "unsupported"
     CONFLICT = "conflict"
 
 
-def fits_taper(cards):
-    """RT4SMTH is one atomic declaration for both hands in the spectral HDU."""
-    values = [c.get("value") for c in cards if c.get("name") == "RT4SMTH"]
-    if not values:
-        return Taper.UNKNOWN
-    if len(values) != 1:
+# The PI confirmed one full-rate pass for the native historical RT4
+# backend, including AVR. This is separate from an explicit file declaration.
+_TRANSFORMS = frozenset("""
+    DECIM DECIMAT DECIMATE DECIMATED DECIMATION RT4DECIM REBIN REBINNED
+    BINNING CHANBIN RESAMP RESAMPLE RESAMPLED RT4RSMP REGRID REGRIDDED
+""".split())
+_SMOOTHING = frozenset(("SMOOTH", "SMOOTHED", "SMOOTHING", "HANNING", "HANN", "NSMOOTH"))
+_NO_CHANGE = frozenset(("F", "FALSE", "NO", "NONE", "0", "0.0"))
+_UNCHANGED_HISTORY = (
+    "NO RECALIBRATION OR RESAMPLING", "NO SPECTRAL ALIGNMENT OR RESAMPLING",
+    "NO RESAMPLING", "NO DECIMATION", "NO REGRIDDING",
+)
+
+
+def _other_processing(key, value):
+    if key in _TRANSFORMS:
+        factor = key.startswith(("DECIM", "REBIN")) or key in ("RT4DECIM", "BINNING", "CHANBIN")
+        return value not in _NO_CHANGE and not (factor and value in ("1", "1.0"))
+    if key in _SMOOTHING:
+        if key == "NSMOOTH":
+            return value not in ("1", "1.0")
+        if key in ("HANNING", "HANN") and value in ("T", "TRUE", "YES", "1"):
+            return False
+        return value not in ("HANN1FULL", "HANN", "HANNING", "HANNING SINGLE PASS")
+    if key == "HISTORY":
+        # Recognize explicit processing warnings, never infer a pass from prose.
+        for text in _UNCHANGED_HISTORY:
+            value = value.replace(text, "")
+        return any(word in value for word in (
+            "RESAMPL", "DECIMAT", "REGRID", "REBIN", "UNSMOOTH", "NO SMOOTH",
+            "NO HANN", "GAUSSIAN SMOOTH", "BOXCAR", "TWICE", "SECOND PASS",
+            "DOUBLE HANN", "TWO PASS", "TWO-PASS",
+        ))
+    return False
+
+
+def fits_taper(cards, primary=()):
+    """Classify the two headers of a reduced spectral table without reading samples."""
+    declarations = []
+    telescopes = set()
+    native = True
+    incompatible = False
+    table = {}
+    for spectral, records in ((False, primary), (True, cards)):
+        for card in records:
+            key = card.get("name")
+            if spectral and key in ("NAXIS2", "TTYPE1", "TTYPE2", "XTENSION"):
+                table[key] = card.get("value")
+            if key == "RT4SMTH":
+                declarations.append((spectral, card.get("value")))
+            elif key == "TELESCOP":
+                telescopes.add(str(card.get("value")).strip().upper())
+            elif key == "INSTRUME":
+                native &= str(card.get("value")).strip().upper() == "MYLOVE"
+            elif key == "RT4AXIS":
+                native &= card.get("value") == "rt4-full-band-v2"
+            elif key in _TRANSFORMS or key in _SMOOTHING or key == "HISTORY":
+                incompatible |= _other_processing(key, str(card.get("value")).strip().upper())
+    if len(declarations) > 1 or len(telescopes) > 1:
         return Taper.CONFLICT
-    return Taper.HANNING if values[0] == "HANN1FULL" else Taper.UNSUPPORTED
+    if incompatible:
+        return Taper.UNSUPPORTED
+    if declarations:
+        return Taper.HANNING if declarations == [(True, "HANN1FULL")] else Taper.UNSUPPORTED
+    if telescopes == {"RT4"} and native and table == {
+        "XTENSION": "BINTABLE", "TTYPE1": "Pol 1", "TTYPE2": "Pol 2", "NAXIS2": 2048,
+    }:
+        return Taper.RT4_PI
+    return Taper.UNKNOWN
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +117,8 @@ def select_model(requested=IntegrationModel.AUTO, provenance=Taper.UNKNOWN, *, d
         effective, reason = independent, "fallback_" + provenance.value
     elif provenance == Taper.HANNING:
         effective, reason = hann, "confirmed"
+    elif provenance == Taper.RT4_PI:
+        effective, reason = hann, "pi_confirmed_rt4_history"
     elif declared:
         effective, reason = hann, "dataset_declaration"
     elif requested == hann:

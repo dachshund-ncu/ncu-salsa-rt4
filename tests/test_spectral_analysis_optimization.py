@@ -19,7 +19,7 @@ def template():
 
 
 def record(template, axis, rows, i, rms=(.1, .2, .3, .4), units=(None, "K")):
-    metadata = replace(template.metadata, mjd=60000 + (i // 3) / 86400,
+    metadata = replace(template.metadata, taper_provenance="unknown", mjd=60000 + (i // 3) / 86400,
                        lhc_unit=UnitDeclaration("TUNIT1", True, units[0], True, "K"),
                        rhc_unit=UnitDeclaration("TUNIT2", True, units[1], False, None))
     return NativeSpectrum(

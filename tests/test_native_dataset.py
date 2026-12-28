@@ -67,7 +67,7 @@ def test_native_exact_storage_and_adapter_preserve_precision(tmp_path, kind):
     assert canonical.stokes_i.tobytes() == record.stokes_i.tobytes()
     assert_legacy_rows(old, record)
     assert record.metadata.coordinate_policy == "rt4-full-band-v2"
-    assert record.metadata.taper_provenance == "unknown"
+    assert record.metadata.taper_provenance == "rt4_native_pi_hanning_v1"
     writable = record.to_fits_spectrum()
     borrowed = record.to_fits_spectrum(writable=False)
     for field, row in ROWS.items():

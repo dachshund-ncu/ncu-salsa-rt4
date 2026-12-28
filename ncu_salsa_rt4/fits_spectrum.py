@@ -21,7 +21,7 @@ from ._fits_loading import parallel_fits_supported, _backend_lock
 from ._fits_metadata import can_batch_utc, validate_utc_second
 from .noise import (CLIPPED_NOISE, SALSA_FITS_POLICY, clipped_noise, fits_noise,
                     reduced_regions, validate_fits_estimator, _clipped_batch)
-from .integration_noise import Taper, fits_taper
+from .integration_noise import fits_taper
 from .observation import (
     AmplitudeUnitDiagnostics, HeaderCard, NativeSpectrum, NativeVelocityAxis,
     ObservationIdentity, ObservationMetadata, PolarizationRms, UnitDeclaration,
@@ -119,15 +119,13 @@ class FitsSpectrum:
                 except (OSError, ValueError, TypeError, IndexError) as exc:
                     raise self._load_error("HDU 1", "could not inspect the binary table") from exc
                 batch.admit(rows, width)
-            if batch is None or batch.headers is None:
-                self.read_data_from_header(hdu)
-            else:
-                header = self._decode_table(hdu)
-                try:
-                    primary = handle[0].read_header()
-                except (OSError, ValueError, IndexError) as exc:
-                    raise self._load_error("HDU 0", "could not read primary header") from exc
-                batch.headers(primary, header)
+            try:
+                primary = handle[0].read_header_list()
+            except (OSError, ValueError, IndexError) as exc:
+                raise self._load_error("HDU 0", "could not read primary header") from exc
+            header = self._decode_table(hdu, primary)
+            if batch is not None and batch.headers is not None:
+                batch.headers(fits.FITSHDR(primary), header)
 
     def _header_value(self, header, key, kinds):
         value = header.get(key, _MISSING)
@@ -195,11 +193,12 @@ class FitsSpectrum:
         """Read and validate the RT4 spectral table and its metadata."""
         self._decode_table(data_section_of_fits_file)
 
-    def _decode_table(self, hdu):
+    def _decode_table(self, hdu, primary=()):
         if hdu.get_exttype() != "BINARY_TBL":
             raise self._load_error("HDU 1", "expected a binary table")
         try:
-            header = hdu.read_header()
+            cards = hdu.read_header_list()
+            header = fits.FITSHDR(cards)
             columns = hdu.get_colnames()
             nrows = hdu.get_nrows()
         except (OSError, ValueError) as exc:
@@ -294,7 +293,7 @@ class FitsSpectrum:
             self._header_cards = context.metadata.cards(header.records())
             if context.batch_utc:
                 self._decode_bytes = table.nbytes + self.i_tab.nbytes + self.v_tab.nbytes + self.velocity_table.nbytes
-        self.taper_provenance = (fits_taper(hdu.read_header_list()) if "RT4SMTH" in header else Taper.UNKNOWN).value
+        self.taper_provenance = fits_taper(cards, primary).value
         self.zeroed_edges = EDGE_CHANNELS
         return header
 

@@ -53,6 +53,7 @@ def test_native(tmp_path, rest, bw, vc, count, date, width):
         avr.convert_avr_to_fits(path, out)
     assert out.read_bytes() == original
     spec = FitsSpectrum(str(out))
+    assert spec.taper_provenance == "rt4_native_pi_hanning_v1"
     left, right = hands()
     for hand in (left, right):
         hand[:24] = hand[-24:] = 0
