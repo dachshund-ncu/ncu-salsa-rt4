@@ -114,15 +114,15 @@ def test_width_reuse_is_exact_axis_only_and_bounded(template, monkeypatch):
     axes = [NativeVelocityAxis.from_values(np.linspace(-2, 4, 31)+i*1e-8) for i in range(3)]
     ds = SpectralDataset(tuple(record(template, axes[i%3], [np.arange(31)]*4, i) for i in range(150)))
     calls, noises = [], []
-    width, noise = s._widths, s._noise_factor
+    width, noise = s._widths, s.noise_factors
     def widths(axis, selected):
         calls.append(id(axis))
         return width(axis, selected)
-    def factor(values):
+    def factor(values, **kwargs):
         noises.append(values.nbytes)
-        return noise(values)
+        return noise(values, **kwargs)
     monkeypatch.setattr(s, "_widths", widths)
-    monkeypatch.setattr(s, "_noise_factor", factor)
+    monkeypatch.setattr(s, "noise_factors", factor)
     normal = s.integrated_flux_density(ds, s.FullNative())
     assert len(calls) == len(set(calls)) == len(noises) == 3
     monkeypatch.setattr(s, "_WIDTH_BYTES", 0)

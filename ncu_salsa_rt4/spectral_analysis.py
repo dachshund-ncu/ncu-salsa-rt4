@@ -17,6 +17,7 @@ from typing import NamedTuple, TypeAlias
 import numpy as np
 
 from .dataset import SpectralDataset
+from .integration_noise import IntegrationModel, ModelChoice, noise_factors, select_model
 from .observation import (
     AmplitudeUnitDiagnostics, NativeSpectrum, NativeVelocityAxis,
     ObservationIdentity, ObservationMetadata, Polarization, PolarizationRms,
@@ -227,6 +228,9 @@ class CurveRow:
     integration_uncertainty: PolarValues | None = None
     peak_channels: tuple[int, ...] = ()
     peak_velocity: float | None = None
+    independent_uncertainty: PolarValues | None = None
+    hanning_uncertainty: PolarValues | None = None
+    model_choice: ModelChoice | None = None
 
     @property
     def invalid_flux(self) -> tuple[bool, bool, bool, bool]:
@@ -255,6 +259,12 @@ class CurveResult:
 
     @property
     def uncertainty_model(self) -> str:
+        if self.kind == CurveKind.INTEGRATED:
+            models = {r.model_choice.effective for r in self.rows if r.model_choice}
+            if len(models) > 1:
+                return "mixed_per_observation"
+            if IntegrationModel.HANNING_SINGLE_PASS in models:
+                return IntegrationModel.HANNING_SINGLE_PASS.value
         return ("independent_channel_trapezoid_weights" if self.kind == CurveKind.INTEGRATED
                 else "original_channel_rms_not_mean_uncertainty")
 
@@ -519,30 +529,35 @@ def _widths(axis: NativeVelocityAxis, selected: SelectedChannels) -> np.ndarray:
 
 
 def _noise_factor(widths: np.ndarray) -> float:
-    if not widths.size:
-        return np.nan
-    half = widths / 2.
-    weights = np.empty(half.size + 1)
-    weights[0], weights[-1] = half[0], half[-1]
-    weights[1:-1] = half[:-1] + half[1:]
-    return sqrt(_ordered_sum(weights * weights))
+    return noise_factors(widths).independent
 
 
-def _integral_error(record, selection, flux, factor):
-    # A missing trapezoid does not imply insufficient centers. Check only
-    # nonfinite results, so complete rows never need a second sample pass.
-    errors = []
-    for pol, area, rms in zip(POLARIZATIONS, flux, _rms(record)):
-        if not isfinite(area) and np.isfinite(record.samples(pol)[selection.slice]).sum() < 2:
-            errors.append(NAN)
-        else:
-            errors.append(rms * factor)
-    return PolarValues(*errors)
+def _geometry(record, selected, widths, cache):
+    # Both models share one immutable pair. The operation owns the cache.
+    key = (id(record.axis), selected.start, selected.stop, record.zeroed_edges)
+    if key not in cache:
+        cache[key] = noise_factors(widths, first=selected.start, count=record.channel_count,
+                                   zeroed_edges=record.zeroed_edges)
+    return cache[key]
+
+
+def _integrated_row(record, info, selected, flux, factors, model, declared):
+    choice = select_model(model, record.metadata.taper_provenance, declared=declared)
+    if selected.count < 2:
+        old = corrected = effective = _MISSING
+    else:
+        errors = []
+        for pol, area, rms in zip(POLARIZATIONS, flux, _rms(record)):
+            enough = isfinite(area) or np.isfinite(record.samples(pol)[selected.slice]).sum() >= 2
+            errors.append(factors.errors(rms, area, choice, enough=enough))
+        old, corrected, effective = (PolarValues(*column) for column in zip(*errors))
+    return CurveRow(info, selected, flux, record.rms, effective,
+                    independent_uncertainty=old, hanning_uncertainty=corrected, model_choice=choice)
 
 
 def _scalar_integrated_flux_density(dataset: SpectralDataset,
-                            selection: ChannelInterval | VelocityInterval | FullNative) -> CurveResult:
-    """Desktop inclusive integration on native centers; independent-channel noise."""
+                            selection: ChannelInterval | VelocityInterval | FullNative, *,
+                            model=IntegrationModel.AUTO, declared=False) -> CurveResult:
     infos = _infos(dataset)
     if not isinstance(selection, (ChannelInterval, VelocityInterval, FullNative)):
         raise TypeError("Integration requires ChannelInterval, VelocityInterval or FullNative")
@@ -550,27 +565,24 @@ def _scalar_integrated_flux_density(dataset: SpectralDataset,
         _common_grid(dataset)
     resolved = _resolve(dataset, infos, selection)
     cache = {}
-    noise_factors = {}
+    geometry = {}
     last_axis, widths = None, None
     rows = []
     with np.errstate(over="ignore", invalid="ignore"):
         for record, info in zip(dataset, infos):
             chosen = _selected(record, resolved.local, cache)
             if chosen.count < 2:
-                flux = uncertainty = _MISSING
+                flux = _MISSING
             else:
                 if last_axis is not record.axis:
                     widths = _widths(record.axis, chosen)
                     last_axis = record.axis
-                key = id(record.axis)
-                if key not in noise_factors:
-                    noise_factors[key] = _noise_factor(widths)
                 def integral(pol):
                     values = record.samples(pol)[chosen.slice].astype(np.float64, copy=False)
                     return _ordered_sum(widths * (values[:-1] + values[1:]) / 2.)
                 flux = PolarValues(*(integral(pol) for pol in POLARIZATIONS))
-                uncertainty = _integral_error(record, chosen, flux, noise_factors[key])
-            rows.append(CurveRow(info, chosen, flux, record.rms, uncertainty))
+            factors = _geometry(record, chosen, widths, geometry) if chosen.count >= 2 else None
+            rows.append(_integrated_row(record, info, chosen, flux, factors, model, declared))
     return CurveResult(CurveKind.INTEGRATED, resolved, tuple(rows), dataset.unit_diagnostics)
 
 
@@ -957,9 +969,9 @@ def _numeric_block(records, selected, storage, widths=None):
     return output
 
 
-def _blocked_curves(dataset, infos, resolved, integrate):
+def _blocked_curves(dataset, infos, resolved, integrate, model=IntegrationModel.AUTO, declared=False):
     cache = {}
-    noise_factors = {}
+    geometry = {}
     width_cache = _Widths()
     storage = _Scratch()
     rows = []
@@ -970,6 +982,7 @@ def _blocked_curves(dataset, infos, resolved, integrate):
             # Group only within this bounded window; shared immutable axis
             # identity, never common-grid-tolerant or approximate matching.
             groups = {}
+            factors = [None] * len(records) if integrate else None
             output = [None] * len(records)
             for j, (record, selected) in enumerate(zip(records, chosen)):
                 if selected.count <= 1:
@@ -984,8 +997,9 @@ def _blocked_curves(dataset, infos, resolved, integrate):
                 axis = records[indices[0]].axis
                 widths = None
                 widths = width_cache.get(axis, selected, len(indices)>1) if integrate else None
-                if integrate and key not in noise_factors:
-                    noise_factors[key] = _noise_factor(widths)
+                if integrate:
+                    for j in indices:
+                        factors[j] = _geometry(records[j], selected, widths, geometry)
                 columns = selected.count + (not integrate)
                 multiplier = 2 if integrate else 1
                 block = (min(len(indices), _BLOCK_BYTES // (4 * 8 * columns * multiplier))
@@ -1002,11 +1016,7 @@ def _blocked_curves(dataset, infos, resolved, integrate):
             for j, (record, selected, flux) in enumerate(zip(records, chosen, output)):
                 info = infos[start+j]
                 if integrate:
-                    if selected.count <= 1:
-                        uncertainty = flux
-                    else:
-                        uncertainty = _integral_error(record, selected, flux, noise_factors[id(record.axis)])
-                    rows.append(CurveRow(info, selected, flux, record.rms, uncertainty))
+                    rows.append(_integrated_row(record, info, selected, flux, factors[j], model, declared))
                 else:
                     rows.append(CurveRow(info, selected, flux, record.rms))
     return tuple(rows)
@@ -1032,17 +1042,21 @@ def average_over_velocity(dataset: SpectralDataset, selection: Selection) -> Cur
 
 
 def integrated_flux_density(dataset: SpectralDataset,
-                            selection: ChannelInterval | VelocityInterval | FullNative) -> CurveResult:
-    """Inclusive native trapezoids and historical independent-channel errors."""
+                            selection: ChannelInterval | VelocityInterval | FullNative, *,
+                            model=IntegrationModel.AUTO, declared=False) -> CurveResult:
+    """Native trapezoids. declared=True confirms single-pass full-rate history for missing cards."""
+    model = IntegrationModel(model)
+    if type(declared) is not bool:
+        raise TypeError("declared must be a boolean")
     if np.geterr()["under"] != "ignore":
-        return _scalar_integrated_flux_density(dataset, selection)
+        return _scalar_integrated_flux_density(dataset, selection, model=model, declared=declared)
     infos = _infos(dataset)
     if not isinstance(selection, (ChannelInterval, VelocityInterval, FullNative)):
         raise TypeError("Integration requires ChannelInterval, VelocityInterval or FullNative")
     if isinstance(selection, ChannelInterval):
         _common_grid(dataset)
     resolved = _resolve(dataset, infos, selection)
-    rows = _blocked_curves(dataset, infos, resolved, True)
+    rows = _blocked_curves(dataset, infos, resolved, True, model, declared)
     return CurveResult(CurveKind.INTEGRATED, resolved, rows, _unit_diagnostics(dataset))
 
 

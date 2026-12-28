@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- RT4-068 adds provenance-aware integrated errors, RAW smoothing metadata and audit columns. See README for the historical mode.
+
 ## 0.6.0
 
 ### Historical RT4 AVR support

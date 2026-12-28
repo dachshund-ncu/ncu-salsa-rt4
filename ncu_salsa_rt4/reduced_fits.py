@@ -324,6 +324,9 @@ def build_reduced_fits(product: ReducedProduct | SuppliedSpectralProduct, *, pro
             table.header.comments["FRQ_RANG"] = "Endpoint span [MHz], not nominal bandwidth"
     hdus = fits.HDUList([_primary_hdu(producer_release), table])
     if not historical_layout and isinstance(product, ReducedProduct):
+        raw = product.observation.raw_provenance
+        if raw and raw.single_hanning_full_rate:
+            table.header["RT4SMTH"] = ("HANN1FULL", "One Hanning pass, no channel decimation")
         tuning = _tuning_hdu(table.header, product)
         if tuning is not None:
             hdus.append(tuning)

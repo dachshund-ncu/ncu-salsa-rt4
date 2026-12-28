@@ -134,6 +134,11 @@ def _curve_records(result: CurveResult, delimiter, include_iso):
     title += ["I_unit", "V_unit", "LHC_unit", "RHC_unit", "amplitude_unit_status",
               "observation_id", "reference_observation_id", "uncertainty_model",
               "algorithm_profile", "input_provenance"]
+    model = result.uncertainty_model
+    if integrated:
+        title += ["requested_model", "effective_model", "smoothing", "model_reason"]
+        title += [f"{pol}_{field}" for field in ("channel_rms", "independent_error", "hanning_error")
+                  for pol in ("I", "V", "LHC", "RHC")]
     yield row_text(title)
     selection = result.selection
     reference = selection.reference
@@ -179,8 +184,13 @@ def _curve_records(result: CurveResult, delimiter, include_iso):
         diagnostics = row.unit_diagnostics
         out += [*_row_units(info, diagnostics, integrated), diagnostics.label,
                 info.identity.observation_id, reference_id,
-                result.uncertainty_model, result.algorithm_profile,
+                model, result.algorithm_profile,
                 metadata_json(_metadata(info, diagnostics))]
+        if integrated:
+            choice = row.model_choice
+            out += [choice.requested, choice.effective, choice.provenance, choice.reason]
+            out += [_number(v, exact=True) for v in (rms.i, rms.v, rms.lhc, rms.rhc,
+                    *row.independent_uncertainty, *row.hanning_uncertainty)]
         yield row_text(out)
 
 
