@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.6.0
+
+### Historical RT4 AVR support
+
+- Read a reduced observation offline with `ncu_salsa_rt4.avr.read_avr`. Inspect its metadata, warnings, native velocity axis and circular spectra without initializing RAW reduction or downloading ephemerides.
+- Use `convert_avr_to_fits` for one observation, `convert_avr_batch` for sequential conversion with per-file results, or `avr_fits_bytes` for verified in-memory output. The writer reopens every FITS product through SALSA before publication. Single-file writes refuse occupied paths and batch writes choose distinct names.
+- LHC and RHC are authoritative. Conversion ignores historical Stokes I and V amplitudes, including invalid numbers. SALSA derives I and V from the circular spectra. Missing or malformed circular samples fail conversion.
+- The converter preserves the original REST frequency and native BW/2048 calibration. It divides the central 2,000 samples by 1,000, zeroes 24 channels at each edge and writes reversed binary64 FITS columns. No smoothing, recalibration, resampling or additional Doppler correction is applied.
+- FITS provenance records the input basename, converter and SALSA versions, conversion time, scaling, masking and original circular edge fields. Observation UTC remains separate. Amplitude units remain undeclared.
+
+### Supported observations
+
+The [AVR API and format guide](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v0.6.0/docs/avr.md) covers the four-block RT4 layout with repeated headers, 256 sample rows per block, PV 0.5 and 71- or 72-character tuning records. Both 2,000 and 2,048 channel declarations require the complete layout. The reader accepts extensionless files and LF or CRLF endings. It interprets years as 2000 + YY and uses equinox 2000 by Desktop convention. Shortened blocks and other historical layouts are unsupported.
+
+### Scientific validation
+
+The reviewed implementation converted all 993 genuine Cep A HW2 observations from 2009–2022. Comparisons covered 4,067,328 circular polarization samples and 2,033,664 native velocity coordinates. Measured amplitude, velocity and timestamp differences were zero across SALSA and RT4SV++ Desktop 2.24 and main. RT4SV++ Online opened every result. The genuine collection covered the 6.7 GHz setting with a 2,048-channel declaration.
+
+For 984 matched historical archive FITS products, binary32 rounding fully explained the differences in the usable amplitudes. The [scientific validation report](https://github.com/dachshund-ncu/rt4-docs/blob/6df058bb55f2525d3875922447658557420b2f06/docs/rt4-070/README.md) also documents pointing discrepancies and additional masking in one Desktop sample copy.
+
 ## 0.5.0
 
 ### Unified native spectral measurements

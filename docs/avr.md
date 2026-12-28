@@ -1,6 +1,6 @@
 # Historical RT4 AVR conversion
 
-The public module `ncu_salsa_rt4.avr` converts reduced observations offline.
+Available since SALSA 0.6.0, `ncu_salsa_rt4.avr` converts reduced observations offline.
 It does no RAW processing, calibration, smoothing, thresholding or interpolation.
 
 ```python
@@ -38,7 +38,8 @@ with LF or CRLF endings. No extension is necessary. Each has the same
   Dec (d m s). SRC_RA and SRC_DEC retain those coordinates. EQUINOX
   2000 follows Desktop by convention. 4 gives degree and minute pairs.
   AZ uses signed degrees plus minutes/60, Z uses 90 minus elevation.
-* 5 columns 5–10 are DDMMYY in 2000–2099. 14 gives integer UTC h m s.
+* 5 columns 5–10 are DDMMYY. The year is 2000 + YY, matching
+  Desktop and the confirmed date range of the historical collection. 14 gives integer UTC h m s.
   Its optional fourth integer remains uninterpreted. DATE-OBS, TIME and
   MJD-OBS use UTC. 6 is sidereal time. 7 is optional scalar TSYS in K.
   12 supplies OBJECT. AVRRECnn retains ancillary records 3, 4, 6, 8, 9,

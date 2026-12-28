@@ -5,9 +5,12 @@ NCU SALSA is a high-performance Python library developed for processing of the s
 
 
 
-## Historical AVR conversion (development)
+## Historical AVR conversion in 0.6.0
 
-See [the public AVR API](docs/avr.md) for verified, offline single and batch conversion of already reduced observations.
+Read historical RT4 observations with `ncu_salsa_rt4.avr.read_avr` or convert
+one file or a batch to verified reduced FITS offline. The converter keeps
+the original REST and uses LHC and RHC as the authoritative spectra.
+See the [public AVR API, supported layouts and limitations](docs/avr.md).
 
 ## Reduced FITS analysis in 0.5.0
 
