@@ -1,10 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
-- Auto applies PI-confirmed Hanning covariance to native historical RT4 and AVR-derived spectra and exports that provenance.
+### Spectral covariance and integrated flux uncertainties
 
-- RT4-068 adds provenance-aware integrated errors, RAW smoothing metadata and audit columns. See README for the historical mode.
+SALSA now propagates the covariance between spectral channels introduced by a single full-rate Hanning pass. Each observation keeps its own native velocity grid and trapezoidal weights. The calculation uses the measured channel RMS and correlations of 2/3 and 1/6 at lags one and two. It takes linear time and applies no additional smoothing.
+
+- **Automatic selection.** The PI confirmed the historical RT4 reduction convention, including AVR observations. `IntegrationModel.AUTO` recognizes compatible native RT4 spectra and AVR-derived FITS on their original fully sampled grids. Existing FITS files need no edits or new keywords.
+- **Explicit selection.** `IntegrationModel.INDEPENDENT` reproduces the historical independent-channel calculation. With unknown history, AUTO uses independent errors and `IntegrationModel.HANNING_SINGLE_PASS` records an explicit assumption. Conflicting declarations or incompatible processing such as decimation block the Hanning model.
+- **Provenance.** New compatible RAW reductions record `RT4SMTH='HANN1FULL'` in the spectral FITS table. Exports distinguish a file declaration from PI-confirmed history (`rt4_native_pi_hanning_v1`). They include the requested and effective models, decision reason, channel RMS and both uncertainty estimates. For the original table layout, use independent errors with `legacy_integral=True`.
+
+### Scientific compatibility
+
+Integrated flux measurements remain unchanged. Statistical uncertainties and corresponding signal-to-noise ratios can change. SALSA computes the correction from the actual native geometry. For wide uniformly sampled intervals without deterministic masks, the uncertainty ratio approaches √(8/3). A regular 160-channel interval gives a factor of approximately 1.6307.
+
+The 24 deterministic zeroed channels at each edge still contribute to the integration selection. Their noise weights are zero in the Hanning model. RMS clipping, integration boundaries, REST frequencies and signed Stokes V behavior are unchanged. Calibration and polynomial baseline-fitting uncertainties remain separate.
+
+### Validation
+
+The [RT4-068 validation report](https://github.com/dachshund-ncu/rt4-docs/blob/2b12da3ae2929cbe35280b2dec1064d9394b3633/docs/rt4-068/production/README.md) compares 6,838 observations on 12 native grids in four polarization products. In G107 M, the median uncertainty across 3,611 epochs increased from 0.09781 to 0.15951 in native amplitude units times km/s. In 12,000 simulated 160-channel integrations with known noise scale, the analytical one-sigma interval covered 67.92% of realizations, compared with 46.14% for independent errors.
+
+[Previous release 0.6.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.6.0) · [Changes since 0.6.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/compare/v0.6.0...v0.7.0)
 
 ## 0.6.0
 
