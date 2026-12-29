@@ -26,3 +26,36 @@ The historical `MergedScan.fit_cheby` performs a plain polynomial fit with diffe
 - Interpolated outputs keep untouched samples, including nonfinites and their bit patterns, by copying the original row. Later stack/final validation preserves the finite-input boundary. No automatic decision, extra smoothing, weighting, regridding or calibration inference enters the new APIs.
 
 [Scientific contracts and historical source mapping](scientific-contracts.md) · [Verification](s6b-verification.md)
+
+### RT4-073 · SSDDR default ranges v1
+
+The optional generators in `reduction` take the length **at the current stage**.
+Use `default_scan_ranges(N, on_off=...)` on unfolded pairs (one-based inclusive)
+and `default_final_ranges(n)` on stack rows (zero-based half-open). A supplied
+plan remains authoritative. No fit is implicit in a missing final decision.
+
+For FS, protect the two historical gaps [824,1223) within each 2048-bin half
+in array indices. Scale the gap to the half length, rounding outwards. Preserve
+the original outer limits 10 and N−10 in channel numbering. For a single
+on-source feature (ON/OFF pair or any final spectrum), scale the central
+[900,1100) exclusion by n/2048, rounding outwards. Retain the ten-bin guard
+unless it would consume a side. These are editable heuristics, without a
+guarantee of line-free support or an instrumental interpretation of ten bins.
+The additional finite-sample and edge filter is unchanged. Empty half-open
+intervals contribute nothing, overlaps count once, and insufficient distinct
+support or rank is fatal.
+
+`BaselineFit.coverage` describes actual samples. Fit and evaluation still use
+ordinary powers and the existing abscissa. The coverage test evaluates a bound
+using the Chebyshev polynomial only as a diagnostic. For fitted coordinates
+mapped to [−1,1], any degree-d reproducing prediction weights w satisfy
+|T_d(x)| ≤ ||w||₂ √m by Cauchy–Schwarz. Outside this interval T_d grows as
+cosh(d acosh |x|). Flag a missing midpoint or guaranteed white-noise gain
+above one input sample at the farthest endpoint. Applications can call
+`require_automatic_support()` before accepting a model result. Manual results
+remain available for review. This is a sufficient warning, neither a bound on
+line attenuation nor propagation of baseline errors into integrated flux.
+
+The frozen S.6A `onoff-manual` case and RAW regression key `on_off` use a
+forced computational mode. The PI confirms G111.25 (2017-03-18) was acquired
+with FS. Preserve the reference files for reproducibility.
