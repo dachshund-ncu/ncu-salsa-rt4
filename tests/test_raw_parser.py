@@ -51,3 +51,66 @@ def test_acf_conversion_reports_first_invalid_sample(scan, earlier, later, slot,
     assert error.value.scan_name == "fixture.dat"
     assert error.value.field == f"ACF BBC slot {slot}, sample {sample}"
     assert error.value.reason == reason
+
+
+@pytest.fixture
+def recorder_rows():
+    values = ("0.00000000e+08", "9.99999999e+09", "1.23456789e+08", "3.00000000e+09",
+              *(f"1.23456789e+0{i}" for i in range(8)))
+    return [f"{i} {values[i % 4]}\n" for i in range(4 * SAMPLES)]
+
+
+def test_recorder_layout_exact_across_all_label_widths_and_bbc_boundaries(scan, recorder_rows):
+    from ncu_salsa_rt4.scan import _fixed_acf
+
+    expected = np.array([float(row.split()[1]) for row in recorder_rows]).reshape(4, SAMPLES)
+    actual = _fixed_acf("".join(recorder_rows))
+    assert actual.dtype == expected.dtype and actual.tobytes() == expected.tobytes()
+    scan._set_acf(actual.tolist(), actual)
+    expected[3, 1312:1315] = expected[3, 1311]
+    assert scan.auto.tobytes() == expected.tobytes()
+    assert scan.bbc4I == expected[3].tolist()
+    scan.bbc4I[0] = -1
+    assert scan.auto[3, 0] == expected[3, 0]
+
+
+@pytest.mark.parametrize("token", [
+    "1.23456789e+10", "1.23456789e-07", "-0", "1_000", "１２.５", "3e-324",
+    "1.23456789e+0x", "1.23456789e+8x", "1.2345a789e+08", "1.23456789e+0\x00",
+    "NaN", "inf", "1e309", "1.2junk", "",
+])
+def test_recorder_fallback_keeps_float_grammar_and_first_error(
+    scan, recorder_rows, token, tmp_path, monkeypatch
+):
+    from ncu_salsa_rt4.scan import _fixed_acf
+
+    index = 3 * SAMPLES + 1313  # Even a sample overwritten by the BBC4 repair must be valid.
+    recorder_rows[index] = f"{index} {token}\n"
+    body = "".join(recorder_rows)
+    assert _fixed_acf(body) is None
+    scan.fname = tmp_path / "scan"
+    scan.fname.write_text("\n" * 19 + body)
+    monkeypatch.setattr(scan, "read_file_metadata", lambda header: None)
+    reference = Scan.__new__(Scan)
+    try:
+        reference.read_data(recorder_rows)
+    except ScanLoadError as exc:
+        with pytest.raises(ScanLoadError) as error:
+            scan.read_header_and_data()
+        assert (error.value.field, error.value.reason) == (exc.field, exc.reason)
+    else:
+        scan.read_header_and_data()
+        assert scan.auto.tobytes() == reference.auto.tobytes()
+
+
+def test_fixed_decimal_rounding_and_row_boundaries():
+    from ncu_salsa_rt4.scan import _fixed_acf
+
+    rng = np.random.default_rng(88)
+    mantissas = rng.integers(0, 10**9, 4 * SAMPLES)
+    tokens = [f"{m // 10**8}.{m % 10**8:08d}e+0{i % 10}" for i, m in enumerate(mantissas)]
+    text = "".join(f"{i} {token}\n" for i, token in enumerate(tokens))
+    assert _fixed_acf(text).tobytes() == np.array(list(map(float, tokens))).tobytes()
+    for changed in (text[:-1], text + "\n", text.replace("\n", " ", 1),
+                    text.replace(" ", "\n", 1), text.replace(".", "0", 1)):
+        assert _fixed_acf(changed) is None

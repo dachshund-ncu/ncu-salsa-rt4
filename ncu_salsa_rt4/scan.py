@@ -17,6 +17,7 @@ import astropy.units as u
 import numpy as np
 from datetime import datetime
 from decimal import Decimal
+from io import StringIO
 from itertools import islice
 from operator import itemgetter, methodcaller
 from os import fspath
@@ -47,6 +48,48 @@ class ScanLoadError(ValueError):
         if self.archive_name is not None:
             location = f"archive {self.archive_name!r}, {location}"
         return f"{location}, {self.field}: {self.reason}"
+
+
+# Common recorder layout: zero-based lag, space, d.dddddddde+0X.
+# Check every character including line boundaries before using fixed offsets.
+_ACF_ROWS = (10, 90, 900, 9000, 4 * 4097 - 10000)
+_MASK_DIGITS = bytes.maketrans(b"0123456789", b"0000000000")
+_ACF_LAYOUT = b"".join(
+    (b"0" * width + b" 0.00000000e+00\n") * count
+    for width, count in enumerate(_ACF_ROWS, 1)
+)
+_PLACES = np.array([10**8, 0, 10**7, 10**6, 10**5, 10**4, 1000, 100, 10, 1], dtype=np.int32)
+_DIVISORS = np.array([10**power for power in range(8, -1, -1)] + [1], dtype=np.float64)
+
+
+def _fixed_acf(text):
+    """Convert the complete recorder layout to float64, or defer to Python float."""
+    if len(text) != len(_ACF_LAYOUT) or not text.isascii():
+        return None
+    data = text.encode("ascii")
+    if data.translate(_MASK_DIGITS) != _ACF_LAYOUT:
+        return None
+
+    auto = np.empty((4, 4097))
+    offset = start = 0
+    for width, count in enumerate(_ACF_ROWS, 17):
+        rows = np.frombuffer(data, np.uint8, count * width, offset).reshape(count, width)
+        values = rows[:, -15:]  # d.dddddddde+XX followed by newline
+        if (values[:, 12] != ord("0")).any():
+            return None
+        # The dot has weight zero. Nine digits fit int32. Scale in float64
+        # so even 9.99999999e+09 stays exact and cannot overflow int32.
+        digits = values[:, :10].astype(np.int32) - ord("0")
+        block = auto.ravel()[start:start + count]
+        block[:] = digits @ _PLACES
+        # Both integers in the division are exactly representable. Divide
+        # once rather than multiplying by a rounded decimal reciprocal.
+        exponent = values[:, 13] - ord("0")
+        block /= _DIVISORS[exponent]
+        block[exponent == 9] *= 10
+        offset += count * width
+        start += count
+    return auto
 
 
 class Scan:
@@ -82,14 +125,21 @@ class Scan:
         """Read a scan using a read-only handle scoped to the file read."""
         try:
             with open(self.fname, "r") as source:
-                file_lines = source.readlines()
+                header = list(islice(source, 19))
+                body = source.read()
         except OSError as exc:
             raise self._input_error("file", exc.strerror or str(exc)) from exc
         except UnicodeError as exc:
             raise self._input_error("encoding", str(exc)) from exc
 
-        self.read_file_metadata(file_lines)
-        self.read_data(file_lines[19:])
+        self.read_file_metadata(header)
+        auto = _fixed_acf(body)
+        if auto is None:
+            # Preserve the text reader's row semantics, including opaque trailers.
+            self.read_data(StringIO(body).readlines())
+        else:
+            self.no_of_channels = auto.shape[1]
+            self._set_acf(auto.tolist(), auto)
 
     def read_data(self, lines):
         self.no_of_channels = 4097
@@ -126,6 +176,9 @@ class Scan:
                     raise self._input_error("ACF", f"expected exactly {expected} sample rows")
             break
 
+        self._set_acf(blocks, auto)
+
+    def _set_acf(self, blocks, auto):
         self.bbc1I, self.bbc2I, self.bbc3I, self.bbc4I = blocks
         self.bbc4I[1312:1315] = [self.bbc4I[1311]] * 3
         auto[3, 1312:1315] = auto[3, 1311]
