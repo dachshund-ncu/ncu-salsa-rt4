@@ -108,18 +108,22 @@ def test_offline_worker_enforces_predictive_age(prepared):
     run_prepared(prepared, OFFLINE + """
 from math import isfinite
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from astropy.time import Time
-from astropy.utils import iers
+from astropy.utils import data, iers
 import pytest
 from ncu_salsa_rt4 import initialize_astronomy
 from ncu_salsa_rt4._barycentric import _observation_barycentric
 
 report = initialize_astronomy(ut1_iers_b=root / "IERS_B_bundled")
 table = iers.earth_orientation_table.get()
-assert not hasattr(table, "_time_now")
+assert not data.conf.allow_internet and not iers.conf.auto_download
 assert report.iers_auto_max_age_days == iers.conf.auto_max_age == 15
-start = report.ut1_predictive_start_mjd
+start = table.meta["predictive_mjd"]
+assert start == report.ut1_predictive_start_mjd
+observed, forecast = start - 2, report.ut1_mjd[1] - 1
+assert report.ut1_mjd[0] < observed < start < forecast
 
 def correction(mjd):
     # A fresh Time avoids reusing a cached UT1 conversion.
@@ -127,13 +131,16 @@ def correction(mjd):
                            RA=12., DEC=30.)
     return _observation_barycentric([scan], 53.09546, 18.56406, 133.61)[0]
 
-table._time_now = Time(start + 15, format="mjd", scale="utc")
-measured = correction(start - 2)
-assert isfinite(correction(report.ut1_mjd[1] - 1))
-table._time_now = Time(start + 16, format="mjd", scale="utc")
-assert correction(start - 2) == measured
-with pytest.raises(ValueError, match="predictive values"):
-    correction(report.ut1_mjd[1] - 1)
+# Control Astropy's public clock in this worker, including on Astropy 8.
+clock = Time.now
+with patch.object(Time, "now", side_effect=lambda: Time(start + 15, format="mjd", scale="utc")):
+    measured = correction(observed)
+    assert isfinite(measured) and isfinite(correction(forecast))
+with patch.object(Time, "now", side_effect=lambda: Time(start + 16, format="mjd", scale="utc")):
+    assert correction(observed) == measured
+    with pytest.raises(ValueError, match="predictive values"):
+        correction(forecast)
+assert Time.now == clock
 """)
 
 
