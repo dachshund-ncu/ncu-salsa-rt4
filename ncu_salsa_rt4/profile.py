@@ -26,16 +26,24 @@ class ProfileBatch(NamedTuple):
     status: np.ndarray
 
 
+def _native(values):
+    if type(values) is np.ndarray or (
+        isinstance(values, (tuple, list)) and all(type(v) is np.ndarray for v in values)
+    ):
+        return np.asarray(values, float)
+    return np.ma.asarray(values, dtype=float).filled(nan)
+
+
 def measure_profiles(axis, rows, rms, polarization, *, first_channel=1):
-    """Measure rows on a shared or one per-row native velocity slice (km/s).
+    """Measure rows on a shared axis or individual native velocity axes (km/s).
 
     Supply one post-processing RMS per row or a scalar, in the sample unit.
     Keep missing samples in place. Peak channels are one-based in the input
     spectrum given the first channel of the slice, or -1 on rejection.
     Unavailable values are NaN. Peak flux remains available on rejection.
     """
-    x = np.asarray(axis, float)
-    y = np.asarray(rows, float)
+    x = _native(axis)
+    y = _native(rows)
     if y.ndim != 2 or x.shape not in (y.shape, y.shape[1:]):
         raise ValueError("Expected native axes matching (row, channel) samples")
     d = np.diff(x)
@@ -47,7 +55,7 @@ def measure_profiles(axis, rows, rms, polarization, *, first_channel=1):
         raise ValueError("Unknown polarization")
     if type(first_channel) is not int or first_channel < 1:
         raise ValueError("Expected a one-based first channel")
-    noise = np.broadcast_to(np.asarray(rms, float), (len(y),))
+    noise = np.broadcast_to(_native(rms), (len(y),))
     if not x.size:
         return ProfileBatch(
             *(np.full(len(y), nan) for _ in range(4)),
@@ -63,7 +71,7 @@ def measure_profile(axis, samples, rms, polarization, *, first_channel=1):
     """As measure_profiles for one spectrum. A rejected peak channel is None."""
     batch = measure_profiles(
         axis,
-        np.asarray(samples)[None, :],
+        _native(samples)[None, :],
         rms,
         polarization,
         first_channel=first_channel,
@@ -78,8 +86,8 @@ def measure_profile(axis, samples, rms, polarization, *, first_channel=1):
 
 def feature_diagnostics(axis, samples):
     """Ungated Desktop diagnostics for comparison, including zero and negative peaks."""
-    x = np.asarray(axis, float)
-    y = np.asarray(samples, float)
+    x = _native(axis)
+    y = _native(samples)
     if x.ndim != 1 or y.shape != x.shape:
         raise ValueError("Expected a native spectrum")
     if not len(x):
@@ -104,7 +112,8 @@ def _measure(x, y, rms, signed, *, report=False, first_channel=1, raw=False):
     good_rms = np.isfinite(rms) & (rms >= 0)
     if signed:
         below = False
-        zero = (height == 0) & ~(valid & (y < 0)).any(1)
+        # Preserve RT4-069's signed test even for a nonphysical -inf.
+        zero = (height == 0) & ~(y < 0).any(1)
     else:
         below = height < EMISSION_THRESHOLD_SIGMA * rms
         zero = height == 0

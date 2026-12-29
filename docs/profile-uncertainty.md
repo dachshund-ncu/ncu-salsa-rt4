@@ -18,8 +18,11 @@ values are NaN. A rejected peak channel is None (batch sentinel −1).
 Empty or entirely nonfinite rows give `unavailable`. Absent, nonfinite
 or negative RMS gives `missing_rms`. For I, LHC and RHC a peak strictly
 below five RMS gives `below_5sigma`. A zero peak at zero RMS is
-`zero_signal`. V only rejects a completely zero finite signal after
-the RMS check. Accepted rows give `detected` or `signed_v`. The peak is
+`zero_signal`. V rejects a zero maximum if no sample is negative after
+the RMS check. Use NaN or NumPy masks for missing samples. Infinities are
+invalid in FITS. For synthetic inputs the historical signed test counts
+negative infinity as negative, although it cannot be a peak.
+Accepted rows give `detected` or `signed_v`. The peak is
 the signed maximum, with ties resolved at lower physical velocity.
 
 The centroid divides the signed first trapezoidal moment by signed area

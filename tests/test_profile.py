@@ -37,7 +37,7 @@ def test_same_native_points(pol, step):
         "missing_rms",
         "missing_rms",
         yes,
-        "zero_signal",
+        "signed_v" if pol == "V" else "zero_signal",
     ]
     assert batch.peak_channel[0] == (43 if step > 0 else 45)
     assert batch.peak_velocity[0] == 1
@@ -66,6 +66,17 @@ def test_native_slice():
             measure_profile(x, y, 0, "I")
     with pytest.raises(ValueError):
         measure_profile([1], [1], 0, "I", first_channel=0)
+
+
+def test_masked_samples_leave_gaps_in_all_rows():
+    axis = np.arange(4)
+    y = np.ma.array([0, 7, 9, 0], mask=[0, 0, 1, 0])
+    point = measure_profile(axis, y, 1, "I")
+    assert point.peak_channel == 2 and np.isnan(point.fwhm) and np.isnan(point.centroid)
+    batch = measure_profiles(axis, [y, y], np.ma.array([1, 1], mask=[0, 1]), "I")
+    assert list(batch.peak_channel) == [2, -1]
+    assert list(batch.status) == ["detected", "missing_rms"]
+    assert np.isnan(batch.fwhm).all()
 
 
 def test_independent_axes():
