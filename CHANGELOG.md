@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.8.0
+
+NCU-SALSA-RT4 0.8.0 adds an opt-in [profile uncertainty API](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v0.8.0/docs/profile-uncertainty.md) for velocity centroid, full width at half maximum (FWHM) and peak velocity on native spectral channels.
+
+### Profile measurements
+
+- Estimate centroid uncertainty with a local covariance calculation and Fieller confidence sets. The result can be unbounded or disconnected.
+- Perturb an observed spectrum, simulate a supplied signal or resample blocks of line-free residuals. Each replica repeats detection, peak selection and half-height interpolation. Results include valid and detected counts, missing crossings and peak-channel probabilities.
+- Retain the native grid, signed Stokes V and deterministic masks. The covariance model supports independent channels and a single full-rate Hanning pass.
+
+### Interpretation and compatibility
+
+These methods are experimental and run only on request. Perturbing an already noisy spectrum measures sensitivity. Conditional quantiles can exclude the measured FWHM, especially when competing maxima or half-height crossings change. The nominal mass does not guarantee confidence coverage. Existing measurements, the positive 5σ detection threshold, integrated flux uncertainties and baseline fitting are unchanged.
+
+The [RT4-069 report](https://github.com/dachshund-ncu/rt4-docs/blob/0588a7e3150c1131be71d1a9e7a64797fc25b486/docs/rt4-069/README.md) includes synthetic coverage experiments and an [archive replay](https://github.com/dachshund-ncu/rt4-docs/blob/0588a7e3150c1131be71d1a9e7a64797fc25b486/docs/rt4-069/fwhm-display.md). Fieller projection for FWHM remains a research experiment outside this API.
+
+[Previous release 0.7.1](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.1) · [Changes since 0.7.1](https://github.com/dachshund-ncu/ncu-salsa-rt4/compare/v0.7.1...v0.8.0)
+
 ## 0.7.1
 
 ### Baseline fitting and spectral geometry

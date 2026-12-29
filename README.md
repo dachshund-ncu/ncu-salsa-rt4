@@ -3,6 +3,15 @@
 
 NCU SALSA is a high-performance Python library developed for processing of the spectroscopic data from autocorrelator correlators. It provides a specialized pipeline for transforming raw autocorrelation functions (ACF) into calibrated, Doppler-corrected power spectra.
 
+## Spectral profile uncertainties in 0.8.0 (RT4-069)
+
+Use the experimental [native profile API](docs/profile-uncertainty.md) to
+estimate centroid uncertainty or study how noise changes FWHM and peak
+velocity. Pass the original RMS, native slice, mask and smoothing history.
+Fieller confidence sets are available for the centroid. Simulation quantiles
+condition on detection and validity and can exclude the measured width.
+Existing reduction and measurement defaults are unchanged.
+
 ## Baseline fitting in 0.7.1 (RT4-073)
 
 Use `reduction.default_scan_ranges(size, on_off=...)` on unfolded pairs
@@ -151,7 +160,7 @@ NCU SALSA is engineered to solve the "Python Bottleneck" in radio astronomy data
 Use Python 3.11 or later with Git available.
 
 ```bash
-git clone --branch v0.7.1 https://github.com/dachshund-ncu/ncu-salsa-rt4.git
+git clone --branch v0.8.0 https://github.com/dachshund-ncu/ncu-salsa-rt4.git
 cd ncu-salsa-rt4
 uv sync
 ```
@@ -159,7 +168,7 @@ uv sync
 To install the release directly into an existing Python environment, run
 
 ```bash
-python3 -m pip install "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@v0.7.1"
+python3 -m pip install "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@v0.8.0"
 ```
 
 The default installation includes both RAW and FITS support. NumPy 2.0 or later
