@@ -1,8 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
-RT4-073 adds geometry-aware SSDDR continuum defaults, effective fit coverage and an opt-in automatic extrapolation check. See [kernel conventions](docs/ssddr-migration/kernels.md). The G111.25 ON/OFF fixture is a forced stress test of an FS observation.
+### Baseline fitting and spectral geometry
+
+SALSA now generates continuum ranges from the observing mode and the number of channels at each fitting stage. Frequency switching (FS) protects two line positions before folding. ON/OFF scans and final spectra use one central exclusion scaled to the current row. The [range conventions](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v0.7.1/docs/ssddr-migration/kernels.md) cover other supported geometries.
+
+Fits report how many finite samples remain after edge exclusion, the first and last fitted channels and the fraction of the axis subject to extrapolation. Rank-deficient fits are rejected with rank and sample diagnostics. Automatic reductions can check support before accepting a proposal.
+
+### Scientific compatibility
+
+- Earlier ON/OFF scans could inherit the FS mask. Applying the old 2048-channel final defaults to a 4096-channel ON/OFF spectrum could extrapolate the polynomial across more than half the band. With the new defaults and a 1% edge cut, the extrapolated span falls from 51.23% to 1.95%.
+- Tested 4096 → 2048 FS reductions retain identical samples. Explicit operator ranges and historical plans are preserved. Defaults remain editable heuristics. Check for displaced and edge emission before accepting a fit.
+- The polynomial solver, spectral coordinates, FITS layout and integrated flux uncertainty propagation from 0.7.0 are unchanged. The Hanning model still excludes baseline estimation uncertainty.
+
+### Validation
+
+The [RT4-073 report](https://github.com/dachshund-ncu/rt4-docs/blob/76c7f14c5748814dd0c11782eb39ef997453e0b0/docs/rt4-073/README.md) covers paired synthetic trials and RAW regression tests in both SSDDR applications. The PI confirmed FS acquisition for G111.25 on 18 March 2017. Its forced ON/OFF run is a computational stress test. Validation with independently confirmed ON/OFF RAW data remains desirable. The investigation found no confirmed affected historical archive product.
+
+[Previous release 0.7.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.7.0) · [Changes since 0.7.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/compare/v0.7.0...v0.7.1)
 
 ## 0.7.0
 
