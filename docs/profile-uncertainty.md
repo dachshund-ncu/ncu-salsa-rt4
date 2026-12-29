@@ -1,5 +1,35 @@
 # Experimental native profile intervals (RT4-069)
 
+## Point measurements (RT4-082)
+
+Use `ncu_salsa_rt4.profile.measure_profile(axis, samples, rms, polarization,
+first_channel=1)` for a single native slice. Use `measure_profiles` for
+rows sharing the exact same axis with one scalar RMS or a vector of row RMS
+values. Select the centers first, retaining native order and gaps. Exclude
+flagged observations before assembling the rows. Pass the original one-based
+channel of the first sample, also for decreasing velocity. Neither function
+resamples or selects a noise estimator.
+
+The result fields are `centroid`, `fwhm`, `peak_velocity` in km/s,
+`peak_flux` in the input amplitude unit, `peak_channel` and `status`.
+The maximum finite sample remains available on rejection. Missing numerical
+values are NaN. A rejected peak channel is None (batch sentinel −1).
+Empty or entirely nonfinite rows give `unavailable`. Absent, nonfinite
+or negative RMS gives `missing_rms`. For I, LHC and RHC a peak strictly
+below five RMS gives `below_5sigma`. A zero peak at zero RMS is
+`zero_signal`. V only rejects a completely zero finite signal after
+the RMS check. Accepted rows give `detected` or `signed_v`. The peak is
+the signed maximum, with ties resolved at lower physical velocity.
+
+The centroid divides the signed first trapezoidal moment by signed area
+using absolute native separations. Width requires a positive peak and
+the nearest half-height crossing on each side, interpolated linearly.
+Missing neighbors stop the search. Even on acceptance a gap or zero
+area can leave the centroid unavailable and a truncated crossing can
+leave the width unavailable. The same kernel processes replicas.
+
+## Intervals
+
 This opt-in API accepts one contiguous, uncompressed native slice in km/s, the corresponding amplitudes and the measured post-reduction RMS. Preserve NaNs, supply a boolean mask for deterministic positions and pass the actual observation taper. Never infer a mask from numerical zeros. Use one call per observation and polarization. Retain the selection, noise windows, input revision and returned metadata with the results.
 
 ```python
