@@ -76,3 +76,9 @@ def test_extrapolation_is_not_an_internal_gap():
         if risky:
             with pytest.raises(r.BaselineSupportError, match="Extrapolation"):
                 fit.coverage.require_automatic_support()
+
+
+def test_mandatory_one_channel_cut_does_not_veto_full_continuum():
+    fit = r.fit_scan_residual(np.arange(16.), [(1, 16)], 10, on_off=True).fit
+    assert fit.coverage.risky
+    fit.coverage.require_automatic_support()

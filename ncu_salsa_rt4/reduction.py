@@ -27,6 +27,11 @@ ChannelRanges = Iterable[tuple[int, int]]
 class BaselineSupportError(ValueError):
     """Selected samples cannot support the requested polynomial."""
 
+    def __init__(self, message, *, detail=None):
+        super().__init__(message)
+        if detail:
+            self.add_note(detail)
+
     @property
     def diagnostic(self):
         return " ".join((str(self), *getattr(self, "__notes__", ())))
@@ -171,7 +176,9 @@ class BaselineCoverage:
 
     def require_automatic_support(self):
         """Route unsupported automatic extrapolation through the existing fit fallback."""
-        if self.risky:
+        # No editable support exists beyond channels 2 and N-1. Retain the
+        # warning even when only the mandatory single-bin cut is exposed.
+        if self.risky and (self.first > 2 or self.last < self.size - 1):
             raise BaselineSupportError(
                 f"Extrapolation over {self.outside_fraction:.1%} of the axis with order {self.order}, "
                 f"{self.count}/{self.size} samples within channels {self.first}–{self.last}. Review manually."
@@ -333,11 +340,10 @@ def fit_baseline(
     samples = effective_fit_mask(spectrum, continuum, edge_fraction)
     distinct = np.unique(axis[samples]).size
     if distinct <= order:
-        error = BaselineSupportError(
-            f"Baseline order {order} needs at least {order + 1} distinct finite samples after edge exclusion."
+        raise BaselineSupportError(
+            f"Baseline order {order} needs at least {order + 1} distinct finite samples after edge exclusion.",
+            detail=f"Found {distinct} coordinates among {samples.sum()}/{axis.size} channels.",
         )
-        error.add_note(f"Found {distinct} coordinates among {samples.sum()}/{axis.size} channels.")
-        raise error
     coverage = baseline_coverage(axis, samples, order)
     try:
         coefficients, least_squares_residuals, rank, singular_values, rcond = np.polyfit(
@@ -346,9 +352,10 @@ def fit_baseline(
     except np.linalg.LinAlgError as exc:
         raise BaselineSupportError(f"Baseline order {order} could not be solved on the selected samples.") from exc
     if rank != order + 1:
-        error = BaselineSupportError(f"Baseline order {order} is rank deficient on the selected samples.")
-        error.add_note(f"Rank {rank}/{order + 1}, {coverage.count}/{coverage.size} channels.")
-        raise error
+        raise BaselineSupportError(
+            f"Baseline order {order} is rank deficient on the selected samples.",
+            detail=f"Rank {rank}/{order + 1}, {coverage.count}/{coverage.size} channels.",
+        )
     baseline = np.polyval(coefficients, axis)
     if not np.isfinite(baseline).all():
         raise BaselineSupportError("The fitted baseline is nonfinite.")

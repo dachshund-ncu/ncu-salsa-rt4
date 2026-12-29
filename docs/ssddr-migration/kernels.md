@@ -52,7 +52,7 @@ mapped to [−1,1], any degree-d reproducing prediction weights w satisfy
 |T_d(x)| ≤ ||w||₂ √m by Cauchy–Schwarz. Outside this interval T_d grows as
 cosh(d acosh |x|). Flag a missing midpoint or guaranteed white-noise gain
 above one input sample at the farthest endpoint. Applications can call
-`require_automatic_support()` before accepting a model result. Manual results
+`require_automatic_support()` before accepting a model result. Only the unavoidable single-bin cut on both sides is exempt from automatic refusal, with the warning retained. Manual results
 remain available for review. This is a sufficient warning, neither a bound on
 line attenuation nor propagation of baseline errors into integrated flux.
 
