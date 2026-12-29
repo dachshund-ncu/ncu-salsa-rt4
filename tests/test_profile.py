@@ -66,3 +66,16 @@ def test_native_slice():
             measure_profile(x, y, 0, "I")
     with pytest.raises(ValueError):
         measure_profile([1], [1], 0, "I", first_channel=0)
+
+
+def test_independent_axes():
+    axes = [[1, 2, 4, 8], [5, 3, 0, -4]]
+    rows = [[0, 7, 7, 0], [0, 7, 7, 0]]
+    batch = measure_profiles(axes, rows, 1, "I")
+    assert list(batch.peak_channel) == [2, 3]
+    for i, x in enumerate(axes):
+        np.testing.assert_equal(
+            tuple(v[i] for v in batch), measure_profile(x, rows[i], 1, "I")
+        )
+    with pytest.raises(ValueError):
+        measure_profiles([axes[0], [1, 2, 2, 4]], rows, 1, "I")

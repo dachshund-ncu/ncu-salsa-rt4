@@ -27,7 +27,7 @@ class ProfileBatch(NamedTuple):
 
 
 def measure_profiles(axis, rows, rms, polarization, *, first_channel=1):
-    """Measure rows on one strictly monotone native velocity slice (km/s).
+    """Measure rows on a shared or one per-row native velocity slice (km/s).
 
     Supply one post-processing RMS per row or a scalar, in the sample unit.
     Keep missing samples in place. Peak channels are one-based in the input
@@ -36,10 +36,11 @@ def measure_profiles(axis, rows, rms, polarization, *, first_channel=1):
     """
     x = np.asarray(axis, float)
     y = np.asarray(rows, float)
-    if x.ndim != 1 or y.ndim != 2 or y.shape[1] != x.size:
-        raise ValueError("Expected (channel,) axis and (row, channel) samples")
-    if not np.isfinite(x).all() or not (
-        (np.diff(x) > 0).all() or (np.diff(x) < 0).all()
+    if y.ndim != 2 or x.shape not in (y.shape, y.shape[1:]):
+        raise ValueError("Expected native axes matching (row, channel) samples")
+    d = np.diff(x)
+    if not np.isfinite(x).all() or not np.all(
+        (d > 0).all(axis=-1) | (d < 0).all(axis=-1)
     ):
         raise ValueError("Expected a finite monotone native axis")
     if polarization not in ("I", "V", "LHC", "RHC"):
@@ -47,7 +48,7 @@ def measure_profiles(axis, rows, rms, polarization, *, first_channel=1):
     if type(first_channel) is not int or first_channel < 1:
         raise ValueError("Expected a one-based first channel")
     noise = np.broadcast_to(np.asarray(rms, float), (len(y),))
-    if not len(x):
+    if not x.size:
         return ProfileBatch(
             *(np.full(len(y), nan) for _ in range(4)),
             np.full(len(y), -1),
@@ -92,7 +93,11 @@ def _measure(x, y, rms, signed, *, report=False, first_channel=1, raw=False):
     n, m = y.shape
     valid = np.isfinite(y)
     safe = np.where(valid, y, -np.inf)
-    k = safe.argmax(1) if x[0] <= x[-1] else m - 1 - safe[:, ::-1].argmax(1)
+    descending = x[..., 0] > x[..., -1]
+    if x.ndim == 1:
+        k = m - 1 - safe[:, ::-1].argmax(1) if descending else safe.argmax(1)
+    else:
+        k = np.where(descending, m - 1 - safe[:, ::-1].argmax(1), safe.argmax(1))
     i = np.arange(n)
     height = safe[i, k]
     available = np.isfinite(height)
@@ -128,14 +133,15 @@ def _measure(x, y, rms, signed, *, report=False, first_channel=1, raw=False):
             h = np.clip(j - step, 0, m - 1)
             low = y[i, j]
             high = y[i, h]
-            value = x[h] + (height / 2 - high) / (low - high) * (x[j] - x[h])
-            value = np.where(low == height / 2, x[j], value)
+            inner, outer = (x[h], x[j]) if x.ndim == 1 else (x[i, h], x[i, j])
+            value = inner + (height / 2 - high) / (low - high) * (outer - inner)
+            value = np.where(low == height / 2, outer, value)
             return np.where(
                 detect & (height > 0) & outside[i, j] & valid[i, j], value, nan
             )
 
         left, right = crossing(-1), crossing(1)
-        if x[0] > x[-1]:
+        if x.ndim == 1 and descending:
             left, right = right, left
         width = abs(right - left)
         width[~np.isfinite(width)] = nan
@@ -153,7 +159,7 @@ def _measure(x, y, rms, signed, *, report=False, first_channel=1, raw=False):
         return ProfileBatch(
             c,
             width,
-            np.where(detect, x[k], nan),
+            np.where(detect, x[k] if x.ndim == 1 else x[i, k], nan),
             np.where(available, height, nan),
             np.where(detect, k + first_channel, -1),
             status,

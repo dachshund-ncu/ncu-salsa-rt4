@@ -4,8 +4,9 @@
 
 Use `ncu_salsa_rt4.profile.measure_profile(axis, samples, rms, polarization,
 first_channel=1)` for a single native slice. Use `measure_profiles` for
-rows sharing the exact same axis with one scalar RMS or a vector of row RMS
-values. Select the centers first, retaining native order and gaps. Exclude
+rows of equal length with either a common axis or a matrix of individual
+monotone axes and one scalar RMS or a vector of row RMS values.
+Select the centers first, retaining native order and gaps. Exclude
 flagged observations before assembling the rows. Pass the original one-based
 channel of the first sample, also for decreasing velocity. Neither function
 resamples or selects a noise estimator.
