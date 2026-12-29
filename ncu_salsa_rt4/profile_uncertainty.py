@@ -13,6 +13,7 @@ import numpy as np
 
 from .integration_noise import IntegrationModel, ModelChoice, Taper, select_model
 from .noise import _clip_masks
+from .profile import _measure
 
 ANALYTIC = "delta_fieller_v1"
 PERTURB = "observed_perturbation_v1"
@@ -97,63 +98,8 @@ class ProfileResult:
 
 
 def measure(axis, rows, rms, signed=False):
-    """Same estimator for the observation and every replica. Rows are (draw, channel)."""
-    x = np.asarray(axis, float)
-    y = np.asarray(rows, float)
-    n, m = y.shape
-    valid = np.isfinite(y)
-    safe = np.where(valid, y, -np.inf)
-    k = safe.argmax(1) if x[0] <= x[-1] else m - 1 - safe[:, ::-1].argmax(1)
-    i = np.arange(n)
-    height = safe[i, k]
-    detect = np.isfinite(height) & np.isfinite(rms) & (rms >= 0)
-    if signed:
-        detect &= (height != 0) | (y < 0).any(1)
-    else:
-        detect &= (height > 0) & (height >= 5 * rms)
-    with np.errstate(invalid="ignore", over="ignore", divide="ignore"):
-        d = abs(np.diff(x))
-
-        def total(a):
-            if m == 1:
-                return np.full(n, nan)
-            return np.add.accumulate(d * (a[:, :-1] + a[:, 1:]) / 2, axis=1)[:, -1]
-
-        area = total(y)
-        c = total(y * x) / area
-        c[~(detect & np.isfinite(c) & np.isfinite(area))] = nan
-        positions = np.arange(m)
-        stop = (y <= height[:, None] / 2) | ~valid
-
-        def crossing(step):
-            if step > 0:
-                outside = stop & (positions > k[:, None])
-                j = outside.argmax(1)
-            else:
-                outside = stop & (positions < k[:, None])
-                j = m - 1 - outside[:, ::-1].argmax(1)
-            h = np.clip(j - step, 0, m - 1)
-            low = y[i, j]
-            high = y[i, h]
-            value = x[h] + (height / 2 - high) / (low - high) * (x[j] - x[h])
-            value = np.where(low == height / 2, x[j], value)
-            return np.where(
-                detect & (height > 0) & outside[i, j] & valid[i, j], value, nan
-            )
-
-        left, right = crossing(-1), crossing(1)
-        if x[0] > x[-1]:
-            left, right = right, left
-        width = abs(right - left)
-        width[~np.isfinite(width)] = nan
-    return (
-        c,
-        width,
-        np.where(detect, k, -1),
-        area,
-        detect & ~np.isfinite(left),
-        detect & ~np.isfinite(right),
-    )
+    """Internal replica diagnostics with zero-based peak indices."""
+    return _measure(np.asarray(axis, float), np.asarray(rows, float), rms, signed)
 
 
 def fieller(a, b, c):
