@@ -1,5 +1,8 @@
 # Spectral transitions and native REST in SALSA 0.3.0
 
+**RT4-073 clarification.** The PI confirmed frequency switching for G111.25 on 2017-03-18. The historical ON/OFF runs for this archive are computational stress tests. Processing choices for the other K-band fixtures also carry no independent evidence of acquisition mode. Use FS for scientific comparisons of the confirmed observation.
+
+
 > **Historical stage report.** [S.T2.3](spectral-transitions-st2-3.md) supersedes the default, registry binding and reproduction commands below. Select `rest_policy="native"` explicitly to replay this stage.
 
 S.T1 and S.T2 · 20 December 2026 · Release review

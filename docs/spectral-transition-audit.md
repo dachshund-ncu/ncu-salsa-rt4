@@ -1,5 +1,8 @@
 # NCU-SALSA spectral transition and rest-frequency audit
 
+**RT4-073 clarification.** The PI confirmed frequency switching for G111.25 on 2017-03-18. The historical ON/OFF runs for this archive are computational stress tests. Processing choices for the other K-band fixtures also carry no independent evidence of acquisition mode. Use FS for scientific comparisons of the confirmed observation.
+
+
 20 December 2026 · Scientific and architectural review · No change to scientific behavior
 
 ## 1. Executive summary
@@ -226,7 +229,7 @@ In the following tables parsed MHz equals the given input unless stated. All slo
 | `g30p398_20160517` FS, 30 scans | 6668.518 → same | 36.619568941 / 6667.148218333 | 6668518000 / CH3OH 6668 | 98.2 / 6666.334018268 | M passes |
 | `g32p74_20260226` FS, 20 scans | 6668.519 → 6668.518 | 39.081613272 / 6668.608790515 | 6668518000 / CH3OH 6668 | 35 / 6667.739513080 | M passes |
 | Same G32, control | 6668.519 → same | 39.081613272 / 6668.609790528 | 6668519000 / UNKNOWN | 35 / 6667.740512963 | Review |
-| `g111p25_20170318` on-off, 40 scans | 22235.080 → same | 2.101881063 / 22238.091370198 | 22235080000 / H2O 22235 | −38.5 / 22237.935660748 | K passes |
+| `g111p25_20170318` forced on-off, 40 scans | 22235.080 → same | 2.101881063 / 22238.091370198 | 22235080000 / H2O 22235 | −38.5 / 22237.935660748 | K passes |
 
 ¹ D is in km/s. G30 and G111 controls gave zero differences in all measured quantities. In G32, production minus control gave −1000.013615 Hz modeled sky difference, first `kanalf` 3071 vs 3072, `fc` 0.238512911 vs −0.785501031 and `v1024v` difference −0.043902726 km/s. Maximum absolute differences were 32.767914 K for the first calibrated RAW slot 3 after mK→K, 0.899779 K for the first pair, 0.745730943 K for the final working LHC spectrum and 0.745730996 K after Float32 readback and masking.
 
