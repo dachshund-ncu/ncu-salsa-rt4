@@ -92,7 +92,7 @@ Source inspection found fresh spectral arrays and extraction directories for ind
 | Dataset | Purpose |
 |---|---|
 | [`g30p398_20160517.tar.bz2`](tests/data/archives/g30p398_20160517.tar.bz2) | Frequency-switch primary reference. 30 scans, 15 pairs, both bias regimes and one zeroed BBC spectrum. Capture 4,096-channel SALSA pairs and 2,048-channel SSDDR folded residuals. |
-| [SSDDR `g111p25_20170318.tar.bz2`](../simpleSingleDishDataReductor/tests/sample_data_k/g111p25_20170318.tar.bz2) | On-off reference. 40 scans, 20 pairs, 22,235.080 MHz rest frequency and 8 MHz bandwidth. Capture full 4,096-channel downstream residuals. |
+| [SSDDR `g111p25_20170318.tar.bz2`](../simpleSingleDishDataReductor/tests/sample_data_k/g111p25_20170318.tar.bz2) | PI-confirmed FS acquisition. The frozen on-off path is a computational stress test. 40 scans, 20 pairs, 22,235.080 MHz rest frequency and 8 MHz bandwidth. Capture full 4,096-channel downstream residuals. |
 | [`g23p207_20180120.tar.bz2`](tests/data/archives/g23p207_20180120.tar.bz2) and [`g32p74_20260226.tar.bz2`](tests/data/archives/g32p74_20260226.tar.bz2) | Zero and negative-fallback temperatures in BBC 3 for the former. Signed-zero declination, rest-frequency matching, zeroed BBC and astronomy coverage sensitivity for the latter. |
 | [Cep A FITS series and `g30p398_57525988.fits`](tests/data/fits_files) | Orientation, Stokes, RMS, radio velocities, integrated flux and light curves. Use the same-grid Cep A AVR subset for time series. Use the mixed-source pair to exercise grid incompatibility. Historical FITS products need provenance before use as raw-to-final goldens. |
 

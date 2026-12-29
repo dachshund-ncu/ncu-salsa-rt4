@@ -5,6 +5,7 @@ from .capture import load_raw, ssddr_boundary
 from .checks import assert_snapshot, tolerance
 from .environment import input_path, load_manifest
 
+# The frozen on_off key forces a stress geometry on PI-confirmed FS data.
 CASES = load_manifest()["raw_cases"]
 
 
@@ -14,7 +15,7 @@ CASES = load_manifest()["raw_cases"]
 def test_raw_observation(case_name, mode, manifest):
     case = manifest["raw_cases"][case_name]
     if case_name == "on_off" and not input_path(case["archive"]).is_file():
-        pytest.skip("On-off fixture is in the pinned SSDDR checkout. See AGENTS.md.")
+        pytest.skip("Forced ON/OFF stress fixture is in the pinned SSDDR checkout. See AGENTS.md.")
     observation, arrays = load_raw(manifest, case_name, mode)
     assert_snapshot(f"{case_name}_{mode}", arrays)
 

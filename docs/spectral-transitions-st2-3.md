@@ -1,5 +1,8 @@
 # Configurable historical REST normalization in SALSA 0.3.0
 
+**RT4-073 clarification.** The PI confirmed frequency switching for G111.25 on 2017-03-18. The historical ON/OFF runs for this archive are computational stress tests. Processing choices for the other K-band fixtures also carry no independent evidence of acquisition mode. Use FS for scientific comparisons of the confirmed observation.
+
+
 S.T2.3 · 21 December 2026 · PI decision and implementation review
 
 **The production default reproduced the historical scientific results on all 18 genuine archives, 560 scans and 280 pairs.** Four methanol observations required a −1000 Hz adjustment. The other fourteen observations retained every declaration. Complete historical replay reproduced all 32 FITS files byte for byte. Explicit Native matched the [S.T1/S.T2 implementation](spectral-transitions-st1-st2.md) on all 18. The modern FITS profile adds provenance and changes the header bytes.

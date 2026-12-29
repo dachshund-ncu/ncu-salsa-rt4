@@ -27,6 +27,15 @@ ChannelRanges = Iterable[tuple[int, int]]
 class BaselineSupportError(ValueError):
     """Selected samples cannot support the requested polynomial."""
 
+    def __init__(self, message, *, detail=None):
+        super().__init__(message)
+        if detail:
+            self.add_note(detail)
+
+    @property
+    def diagnostic(self):
+        return " ".join((str(self), *getattr(self, "__notes__", ())))
+
 
 @dataclass(frozen=True, slots=True, eq=False)
 class BaselineFit:
@@ -40,6 +49,7 @@ class BaselineFit:
     rank: int
     singular_values: np.ndarray
     rcond: float
+    coverage: "BaselineCoverage"
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -120,11 +130,99 @@ def _readonly(array):
     return array
 
 
+def default_final_ranges(size: int) -> tuple[tuple[int, int], ...]:
+    """SSDDR v1 final continuum, zero-based half-open on the current stack.
+
+    Preserve the historic asymmetric central gap as fractions of the band.
+    Round its boundaries outwards. Keep the ten-channel guard where it
+    leaves samples on both sides, independently of the solver edge cut.
+    """
+    size = index(size)
+    if size < 1:
+        raise ValueError("A baseline needs a nonempty spectrum.")
+    left = size * 900 // 2048
+    right = (size * 1100 + 2047) // 2048
+    guard = max(0, min(10, left - 1, size - right - 1))
+    return tuple((a, b) for a, b in ((guard, left), (right, size - guard)) if a < b)
+
+
+def default_scan_ranges(size: int, *, on_off: bool) -> tuple[tuple[int, int], ...]:
+    """SSDDR v1 scan continuum, one-based inclusive before any folding."""
+    size = index(size)
+    if on_off:
+        return tuple((a + 1, b) for a, b in default_final_ranges(size))
+    if size < 2 or size % 2:
+        raise ValueError("Frequency switching needs two equal halves.")
+    # Preserve the two legacy 399-channel gaps in the unfolded pair.
+    half = size // 2
+    left = half * 824 // 2048
+    right = (half * 1223 + 2047) // 2048
+    guard = max(0, min(10, left - 1, half - right - 1))
+    spans = ((max(1, guard), left), (right + 1, half + left), (half + right + 1, size - guard))
+    return tuple((a, b) for a, b in spans if a <= b)
+
+
+@dataclass(frozen=True, slots=True)
+class BaselineCoverage:
+    """Actual support in one-based channels and extrapolation in axis units normalized to full span."""
+
+    count: int
+    size: int
+    first: int
+    last: int
+    order: int
+    outside_fraction: float
+    risky: bool
+
+    def require_automatic_support(self):
+        """Route unsupported automatic extrapolation through the existing fit fallback."""
+        # No editable support exists beyond channels 2 and N-1. Retain the
+        # warning even when only the mandatory single-bin cut is exposed.
+        if self.risky and (self.first > 2 or self.last < self.size - 1):
+            raise BaselineSupportError(
+                f"Extrapolation over {self.outside_fraction:.1%} of the axis with order {self.order}, "
+                f"{self.count}/{self.size} samples within channels {self.first}–{self.last}. Review manually."
+            )
+
+
+def baseline_coverage(axis: np.ndarray, mask: np.ndarray, order: int) -> BaselineCoverage:
+    """Inspect an effective mask, including gaps due to nonfinite samples.
+
+    On the fitted domain |T_d| <= 1. Outside it, |T_d(x)| / sqrt(m)
+    lower-bounds the 2-norm of the prediction weights for any unbiased
+    degree-d solver. Flag guaranteed amplification above single-sample
+    white noise or loss of the midpoint. This does not change the basis.
+    """
+    axis = _row(axis)
+    mask = _matching_mask(mask, axis)
+    selected = np.flatnonzero(mask)
+    order = index(order)
+    if order < 0 or not np.isfinite(axis).all():
+        raise ValueError("Baseline coverage needs a finite axis and nonnegative order.")
+    if not selected.size:
+        raise BaselineSupportError(f"Baseline order {order} has 0/{axis.size} usable channels.")
+    low, high = float(axis.min()), float(axis.max())
+    support = axis[mask]
+    a, b = float(support.min()), float(support.max())
+    if not high > low or not np.isfinite(high - low):
+        raise BaselineSupportError("Baseline coordinates need a nondegenerate finite domain.")
+    outside = ((a - low) + (high - b)) / (high - low)
+    midpoint = low + (high - low) / 2
+    risky = not a <= midpoint <= b
+    if order and b > a:
+        distance = max(a - low, high - b)
+        risky |= order * np.arccosh(1 + 2 * distance / (b - a)) > np.arccosh(np.sqrt(selected.size))
+    return BaselineCoverage(selected.size, axis.size, int(selected[0]) + 1, int(selected[-1]) + 1,
+                            order, outside, bool(risky))
+
+
 def channel_mask(size: int, ranges: ChannelRanges, *, offset: int = 0, inclusive: bool = True) -> np.ndarray:
     """Return the union of validated integer ranges in array index order."""
     mask = np.zeros(size, dtype=bool)
     for first, last in ranges:
         try:
+            if isinstance(first, (bool, np.bool_)) or isinstance(last, (bool, np.bool_)):
+                raise TypeError
             start, end = sorted((index(first) - offset, index(last) - offset))
         except TypeError as exc:
             raise ValueError("Channel bounds must be integer indices.") from exc
@@ -231,14 +329,22 @@ def fit_baseline(
     spectrum = _row(spectrum)
     if axis.shape != spectrum.shape or not np.isfinite(axis).all():
         raise ValueError("The baseline axis must be finite and match the spectrum.")
-    order = index(order)
+    if isinstance(order, (bool, np.bool_)):
+        raise ValueError("Use a nonnegative integer baseline order.")
+    try:
+        order = index(order)
+    except TypeError as exc:
+        raise ValueError("Use a nonnegative integer baseline order.") from exc
     if order < 0:
         raise ValueError("The baseline fit order must be nonnegative.")
     samples = effective_fit_mask(spectrum, continuum, edge_fraction)
-    if np.unique(axis[samples]).size <= order:
+    distinct = np.unique(axis[samples]).size
+    if distinct <= order:
         raise BaselineSupportError(
-            f"Baseline order {order} needs at least {order + 1} distinct finite samples after edge exclusion."
+            f"Baseline order {order} needs at least {order + 1} distinct finite samples after edge exclusion.",
+            detail=f"Found {distinct} coordinates among {samples.sum()}/{axis.size} channels.",
         )
+    coverage = baseline_coverage(axis, samples, order)
     try:
         coefficients, least_squares_residuals, rank, singular_values, rcond = np.polyfit(
             axis[samples], spectrum[samples], order, full=True,
@@ -246,13 +352,16 @@ def fit_baseline(
     except np.linalg.LinAlgError as exc:
         raise BaselineSupportError(f"Baseline order {order} could not be solved on the selected samples.") from exc
     if rank != order + 1:
-        raise BaselineSupportError(f"Baseline order {order} is rank deficient on the selected samples.")
+        raise BaselineSupportError(
+            f"Baseline order {order} is rank deficient on the selected samples.",
+            detail=f"Rank {rank}/{order + 1}, {coverage.count}/{coverage.size} channels.",
+        )
     baseline = np.polyval(coefficients, axis)
     if not np.isfinite(baseline).all():
         raise BaselineSupportError("The fitted baseline is nonfinite.")
     return BaselineFit(
         _readonly(coefficients), _readonly(baseline), _readonly(spectrum - baseline),
-        _readonly(samples), _readonly(least_squares_residuals), rank, _readonly(singular_values), rcond,
+        _readonly(samples), _readonly(least_squares_residuals), rank, _readonly(singular_values), rcond, coverage,
     )
 
 

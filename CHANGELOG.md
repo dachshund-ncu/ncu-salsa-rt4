@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+RT4-073 adds geometry-aware SSDDR continuum defaults, effective fit coverage and an opt-in automatic extrapolation check. See [kernel conventions](docs/ssddr-migration/kernels.md). The G111.25 ON/OFF fixture is a forced stress test of an FS observation.
+
 ## 0.7.0
 
 ### Spectral covariance and integrated flux uncertainties
