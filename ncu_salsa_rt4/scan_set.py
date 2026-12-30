@@ -82,6 +82,8 @@ class ScanSet:
             rest_frequencies=tuple(scan.rest_frequencies for scan in self.scans),
             registry=self.registry,
             single_hanning_full_rate=True,
+            original_tsys_k=tuple(scan.original_tsys_k for scan in self.scans),
+            tsys_substituted=tuple(scan.tsys_substituted for scan in self.scans),
             rotation_convention=self.scans[0].rotation_convention if self.scans else None,
             mixer_settings=tuple(
                 tuple(MixerSetting(int(scan.bbcnr[i]), scan.declared_lo_mhz[0], float(scan.lo[0]),

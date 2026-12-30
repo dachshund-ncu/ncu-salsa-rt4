@@ -103,6 +103,11 @@ never admit a negative reading displayed internally as 1000 K. For a valid
 measurement only, `check.reason` reports any upper-limit violation.
 The check neither edits the signal nor removes
 selected members silently. `reduce_scan` remains available for diagnosis.
+Both explicit plans and staged stacks carry the accepted pair order and
+BBC slot through final edits and calibration. The [FITS writer](fits-products.md)
+uses this membership to compute `TSYS1` and `TSYS2` from the original RAW
+temperatures retained in `RawReductionProvenance`.
+
 Call `prepared.require_tsys` before inference to avoid scoring an ineligible
 pair. Explicit plans and staged stacks validate membership independently.
 

@@ -451,6 +451,8 @@ class RawReductionProvenance:
     mixer_settings: tuple[tuple[MixerSetting, ...], ...] = field(default=(), repr=False)
     rotation_convention: str | None = None
     single_hanning_full_rate: bool = False
+    original_tsys_k: tuple[tuple[float, ...], ...] = field(default=(), repr=False)
+    tsys_substituted: tuple[tuple[bool, ...], ...] = field(default=(), repr=False)
 
     @property
     def registry_digest(self) -> str | None:

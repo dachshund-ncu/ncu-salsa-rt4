@@ -1,5 +1,30 @@
 # S.6C scientific working products and FITS
 
+## RT4-101 · Accepted RAW temperature v1
+
+New RAW reductions write `TSYS1` for LHC and `TSYS2` for RHC in kelvin.
+For each hand, take the final ordered list of accepted pair indices and
+the selected one-based BBC slot. Read the original measurements for both
+members of each pair. Sum in float64 and divide by twice the number of
+accepted pairs. Every contributing scan has equal weight. Calibration,
+spectral editing and the other hand's selection do not change this mean.
+A valid measurement admitted by a manual upper limit contributes normally.
+
+The writer requires unique, nonempty membership, original measurements
+and substitution flags. Incomplete provenance or a nonpositive, nonfinite
+or substituted contributor prevents publication. Excluded scans contribute
+nothing. `first_tsys_mk` still describes the historical reader value.
+First-scan timing, pointing, tuning and velocity corrections are unchanged.
+
+On readback SALSA retains both cards and reports their arithmetic mean
+when both are finite. This gives each hand equal weight even if the hands
+contain different numbers of scans. The reader retains its historical
+single-card `TSYS` fallback. Existing FITS files are unchanged.
+
+Externally supplied rows without RAW provenance retain their supplied
+temperature metadata. For supplied rows with RAW tuning provenance but
+no selection the writer omits the temperature and records why in HISTORY.
+
 ## RT4-015 · Tuning provenance
 
 The strict writer appends a fixed-width RT4TUNE v1 binary table when a
@@ -26,7 +51,7 @@ pair order and do not establish physical switch states.
 
 ## 0.3.0 metadata selection
 
-Both writers use registry labels by default. Bind `registry=load_transition_registry(path)` at RAW load. A writer override must match that digest. Unbound external products accept an identification snapshot at export. Choose `label_policy="legacy"` for historical labels. For byte replay select `rest_policy="legacy_exact"` and legacy labels. The historical table below describes the earlier profile. The [current FITS cards and conflict rules](../spectral-transitions-st2-3.md#fits-contract) document how the production profile extends it.
+Both writers use registry labels by default. Bind `registry=load_transition_registry(path)` at RAW load. A writer override must match that digest. Unbound external products accept an identification snapshot at export. Choose `label_policy="legacy"` for historical labels. For the historical REST and label conventions select `rest_policy="legacy_exact"` and legacy labels. The historical table below describes the earlier profile. The [current FITS cards and conflict rules](../spectral-transitions-st2-3.md#fits-contract) document how the production profile extends it.
 
 ## Working product
 
@@ -49,7 +74,7 @@ The migrated scientific functions originate with SSDDR `data/exports.py` `primar
 | HDU 1 | Unnamed binary table with two scalar `E` columns, `Pol 1` LHC and `Pol 2` RHC. Reverse the working rows, then convert to Float32 at serialization. Keep signed zeros and reject nonfinite Float32 values, including overflow. No Stokes columns and no FITS numeric scaling. The new path writer admits rows with a surviving channel after the existing reader's two 25-channel edge masks. |
 | Source and time | Preserve `OBJECT`, `SRC_RA`, `SRC_DEC`, 2000.0 `EQUINOX`, `DATE-OBS` and `TIME` from the first raw scan. Signed-zero declination retains its negative prefix. Preserve RT4/MYLOVE, undefined `OBSERVER`, source transition label, `SCAN_TYP` and rounded `AZ`/zenith `Z`. No integration duration card in this profile. |
 | Coordinate cards | LHC supplies shared `FREQ` and `RESTFRQ` in Hz, `FRQ_BEG/MID/END/RANG` in MHz, `VEL_BEG/END` and `VSYS` in km/s. The range is the span between outer channel centers. `DOPP_VTO` is 0.0 because the grid is already LSR. `DOPP_VSU` and `DOPP_VOB` retain the first raw scan terms or are undefined. Separate BBC slot, hardware ID, rest frequency and min/max axes stay in per-pol cards. Approved mismatches use the existing three HISTORY entries. No new WCS is assigned. |
-| Calibration and temperature | `TSYSn` converts finite first-scan mK to K once and is omitted if unavailable. `CALCOEFn` is undefined for method `NONE`. `CALMETHn` preserves `NONE`, `MANUAL`, `EXACT`, `INTERP` or `ENDPOINT`. Table provenance uses `CALTABn`, `CALSHAn`, `CALGENn`, `CALOBSn`, `CALMJDnA/B`. Original amplitude declaration, table contents, manual source, abstention reason and integration time live in memory. |
+| Calibration and temperature | `TSYSn` records the accepted RAW mean above. For unbound external products it converts finite supplied mK to K once and is omitted if unavailable. `CALCOEFn` is undefined for method `NONE`. `CALMETHn` preserves `NONE`, `MANUAL`, `EXACT`, `INTERP` or `ENDPOINT`. Table provenance uses `CALTABn`, `CALSHAn`, `CALGENn`, `CALOBSn`, `CALMJDnA/B`. Original amplitude declaration, table contents, manual source, abstention reason and integration time live in memory. |
 | Amplitude representation | Historical inputs produce `TUNIT1/2` of K for established uncalibrated K or Jy for applied physical factors. Unknown declarations omit the corresponding card. A declaration that cannot be represented as printable FITS ASCII remains available in the working result, with no card written. Labels never change the sample values or validity. |
 
 ## Destination and lifecycle

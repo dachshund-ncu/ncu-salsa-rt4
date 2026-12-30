@@ -5,6 +5,10 @@ from dataclasses import dataclass
 from math import isfinite
 from numbers import Real
 
+import numpy as np
+
+from .scientific_contracts import RawReductionProvenance
+
 
 def maximum_override(value: float | None) -> float | None:
     """Normalize the Desktop (None) and Online (zero) automatic settings."""
@@ -73,6 +77,32 @@ def rejection_reason(checks: Iterable[TsysCheck]) -> str:
     members = tuple(checks)
     invalid = [check for check in members if check.hard_reason]
     return " · ".join(check.summary for check in (invalid or members) if check.reason)
+
+
+def accepted_tsys_k(raw: RawReductionProvenance, bbc_slot: int, accepted: tuple[int, ...]) -> float:
+    """RT4-101. Mean original kelvin per contributing RAW scan of one hand.
+
+    The final selection already reflects the operator's upper limit. Recheck
+    unconditional exclusions here without imposing the automatic limit again.
+    """
+    readings, flags = raw.original_tsys_k, raw.tsys_substituted
+    if not accepted or len(set(accepted)) != len(accepted):
+        raise ValueError("RAW Tsys requires nonempty, unique accepted pair membership.")
+    if (not readings or len(readings) != len(flags) or len(readings) % 2
+            or (raw.rest_frequencies and len(readings) != len(raw.rest_frequencies))):
+        raise ValueError("Missing or incomplete original RAW Tsys provenance.")
+    values = []
+    for pair in accepted:
+        if pair < 0 or 2 * pair + 1 >= len(readings):
+            raise ValueError("Invalid accepted pair index for RAW Tsys.")
+        for scan in (2 * pair, 2 * pair + 1):
+            if not 1 <= bbc_slot <= min(len(readings[scan]), len(flags[scan])):
+                raise ValueError("Missing accepted BBC slot in RAW Tsys provenance.")
+            value = readings[scan][bbc_slot - 1]
+            if reason := hard_rejection_reason(value, flags[scan][bbc_slot - 1]):
+                raise ValueError(f"Scan {scan + 1}, BBC slot {bbc_slot}, Tsys {value} K: {reason}")
+            values.append(value)
+    return float(np.mean(values, dtype=np.float64))
 
 
 def legacy_pair_reason(temperatures, max_tsys_k=None) -> str:
