@@ -23,6 +23,7 @@ from os import fspath
 
 from .scientific_contracts import RestFrequencyPolicy, RestFrequencyRecord
 from .transitions import TransitionRegistry, _bind_registry
+from .tsys import hard_rejection_reason
 
 # Historical RT4 tuning algorithm, including the disputed last entry.
 _LEGACY_REST_MHZ = (
@@ -103,7 +104,8 @@ class Scan:
     def __init__(self, filename, onOFF=False, *,
                  rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.LEGACY_BOUNDED,
                  registry: TransitionRegistry | None = None,
-                 scan_index: int = 0):
+                 scan_index: int = 0, allow_nonfinite_tsys: bool = False):
+        self._allow_nonfinite_tsys = allow_nonfinite_tsys
         self._rest_policy = RestFrequencyPolicy(rest_policy)
         self._registry = _bind_registry(registry)
         self.scan_index = scan_index
@@ -213,12 +215,12 @@ class Scan:
             raise self._input_error(field, f"expected {amount} {count} values, got {len(values)}")
         return values
 
-    def _number(self, token, field, convert=float):
+    def _number(self, token, field, convert=float, *, allow_nonfinite=False):
         try:
             value = convert(token)
         except ValueError as exc:
             raise self._input_error(field, f"invalid {convert.__name__} value {token!r}") from exc
-        if convert is float and not isfinite(value):
+        if convert is float and not allow_nonfinite and not isfinite(value):
             raise self._input_error(field, f"value must be finite, got {token!r}")
         return value
 
@@ -344,7 +346,8 @@ class Scan:
                 values = []
                 for slot, token in enumerate(tokens, start=1):
                     label = f"{field} BBC slot {slot}"
-                    value = self._number(token, label, convert)
+                    value = self._number(token, label, convert, allow_nonfinite=(
+                        field == "TSYS" and getattr(self, "_allow_nonfinite_tsys", False)))
                     if field in ("REST", "BW") and value == 0:
                         raise self._input_error(label, "must be nonzero for Doppler tuning")
                     values.append(value)
@@ -740,9 +743,16 @@ class Scan:
         Scale system temperature to mK, and apply a failsafe for negative values (set them to 1000 K)
         :return: None
         """
+        self.original_tsys_k = tuple(map(float, self.tsys))
+        self.tsys_substituted = tuple(value < 0 for value in self.original_tsys_k)
+        # Capture the decision before the historical mK conversion loses the sign.
+        self.tsys_hard_reasons = tuple(
+            hard_rejection_reason(k, replaced)
+            for k, replaced in zip(self.original_tsys_k, self.tsys_substituted, strict=True)
+        )
         for i in range(len(self.auto)):
             self.tsys[i] = self.tsys[i] * 1000.0
-            if self.tsys[i] < 0.0:
+            if self.tsys_substituted[i]:
                 self.tsys[i] = 1000.0 * 1000.0
 
     def perform_fourier_transform(self) -> None:

@@ -82,3 +82,38 @@ calibrated, uncalibrated = example["interactive_edit"](raw, plan, 1, edited_base
 ```
 
 The example's interactive path prepares once, replaces one LHC contribution, reuses all other scan results and the RHC final row, and applies explicit table and manual factors. It then derives a new uncalibrated product from the same original unscaled final rows. [Independent observations, regressions and measurements](s6d-verification.md)
+
+## RAW system temperature admission (RT4-101)
+
+For each selected one-based BBC slot, `prepared.check_tsys(pair_index, slot)`
+returns two checks in raw scan order. Each uses that member's effective REST
+and bound registry. The inclusive maximum is 70 K for `ch3oh_6668` and
+300 K for every other or unidentified transition. Each check records the
+original reading, substitution flag, effective limit, origin and reason.
+`prepared.raw_tsys_k` shows the original kelvin values by slot and scan.
+The existing mK and historical diagnostic arrays retain their prior meaning.
+
+Set `max_tsys_k` on each `PolarizationPlan` or pass it to `stack_scans` for
+one stack. A finite positive value overrides the maximum. `None` and zero
+restore automatic selection. The reader records `tsys_hard_reasons` on the
+original values before mK conversion and fallback. A nonfinite, nonpositive
+or substituted member gives `check.hard_reason` precedence over both upper
+bounds. A 2000 K override can admit a genuine 1000 K measurement. It can
+never admit a negative reading displayed internally as 1000 K. For a valid
+measurement only, `check.reason` reports any upper-limit violation.
+The check neither edits the signal nor removes
+selected members silently. `reduce_scan` remains available for diagnosis.
+Both explicit plans and staged stacks carry the accepted pair order and
+BBC slot through final edits and calibration. The [FITS writer](fits-products.md)
+uses this membership to compute `TSYS1` and `TSYS2` from the original RAW
+temperatures retained in `RawReductionProvenance`.
+
+Call `prepared.require_tsys` before inference to avoid scoring an ineligible
+pair. Explicit plans and staged stacks validate membership independently.
+
+SSDDR opts into `ScanSet(..., allow_nonfinite_tsys=True)` to retain other
+slots when a numeric temperature is nonfinite. The default parser remains
+strict. The compatibility adapter for supplied, already merged spectra
+without RAW provenance can have an entirely absent temperature column
+(all NaN). It warns when RAW admission is unavailable. A real `ScanSet`
+always carries RAW provenance, including when every reading is invalid.

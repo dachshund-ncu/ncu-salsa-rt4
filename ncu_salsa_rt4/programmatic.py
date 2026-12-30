@@ -36,6 +36,7 @@ from .reduced_product import (
 from .reduction import BaselineFit, FinalBaseline, ScanFit
 from .scientific_contracts import RawReductionProvenance, RestFrequencyPolicy
 from .transitions import TransitionRegistry
+from .tsys import maximum_override
 
 if TYPE_CHECKING:
     from .scan_set import ScanSet
@@ -122,8 +123,10 @@ class PolarizationPlan:
     accepted: tuple[int, ...]
     final: FinalDecision
     calibration: CalibrationDecision
+    max_tsys_k: float | None = field(default=None, kw_only=True)
 
     def __post_init__(self):
+        object.__setattr__(self, "max_tsys_k", maximum_override(self.max_tsys_k))
         object.__setattr__(self, "bbc_slot", index(self.bbc_slot))
         object.__setattr__(self, "scans", tuple(self.scans))
         object.__setattr__(self, "accepted", tuple(index(pair) for pair in self.accepted))
@@ -300,7 +303,8 @@ def reduce_scan(
 
 
 def stack_scans(
-    prepared: PreparedObservation, bbc_slot: int, accepted: Iterable[ScanContribution],
+    prepared: PreparedObservation, bbc_slot: int, accepted: Iterable[ScanContribution], *,
+    max_tsys_k: float | None = None,
 ) -> StackedSpectrum:
     """Stack explicit contributions for one observation and BBC, in supplied order."""
     bbc = prepared.bbc(bbc_slot)
@@ -314,6 +318,7 @@ def stack_scans(
         pair_index = prepared.pair(contribution.pair_index).index
         if pair_index in selected:
             raise ValueError("Accepted scan membership contains a duplicate pair.")
+        prepared.require_tsys(pair_index, bbc.slot, max_tsys_k=max_tsys_k)
         selected[pair_index] = None
         rows.append(contribution.samples)
     differences = prepared.tuning_diagnostics(bbc.slot, selected)
@@ -382,6 +387,7 @@ def _check_plan(prepared: PreparedObservation, plan: PolarizationPlan) -> None:
     for ordinal in plan.accepted:
         if ordinal not in decisions or decisions[ordinal].baseline is None:
             raise ValueError("Each accepted pair needs its own scan decision with baseline settings.")
+        prepared.require_tsys(ordinal, plan.bbc_slot, max_tsys_k=plan.max_tsys_k)
 
 
 def reduce_observation(
@@ -429,7 +435,8 @@ def reduce_observation(
             if retain_intermediates:
                 scans.append(scan)
         boundary("stack", pol)
-        stack = stack_scans(prepared, settings.bbc_slot, (contributions[i] for i in settings.accepted))
+        stack = stack_scans(prepared, settings.bbc_slot, (contributions[i] for i in settings.accepted),
+                            max_tsys_k=settings.max_tsys_k)
         contributions.clear()
         boundary("final", pol)
         final = finish_stack(stack, settings.final, retain_trace=retain_intermediates)

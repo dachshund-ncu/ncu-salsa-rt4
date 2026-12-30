@@ -51,7 +51,7 @@ def frozen_plan(case, metadata, bands):
     return ReductionPlan(*plans, allow_grid_mismatch=metadata["grid_differences"] is not None)
 
 
-def compare_fits(actual, expected, raw_lsr, reference_lsr):
+def compare_fits(actual, expected, raw_lsr, reference_lsr, *, temperatures=None):
     def cards(header):
         return [(card.keyword, type(card.value), card.value, card.comment) for card in header.cards]
 
@@ -64,6 +64,12 @@ def compare_fits(actual, expected, raw_lsr, reference_lsr):
         assert len(candidate) == len(legacy) == 2
         assert cards(candidate[0].header) == cards(legacy[0].header)
         found, wanted = candidate[1].header, legacy[1].header
+        if temperatures is not None:
+            for hand, (first, mean) in enumerate(temperatures, 1):
+                key = f"TSYS{hand}"
+                assert wanted[key] == first
+                assert found[key] == mean and "accepted RAW scans" in found.comments[key]
+                ignored.add(key)
         assert [c for c in cards(found) if c[0] not in ignored] == [c for c in cards(wanted) if c[0] not in ignored]
         assert found["DOPP_VSU"] == raw_lsr and wanted["DOPP_VSU"] == reference_lsr
         if raw_lsr != reference_lsr:
@@ -82,6 +88,14 @@ def compare_fits(actual, expected, raw_lsr, reference_lsr):
     def clean(record):
         kept = tuple(card for card in record.metadata.header_cards if card.keyword not in ignored)
         return replace(record, metadata=replace(record.metadata, header_cards=kept))
+    if temperatures is not None:
+        # Check the two different contracts before comparing all remaining fields.
+        for record, (lhc, rhc) in zip((old, new), zip(*temperatures), strict=True):
+            assert record.metadata.tsys_lhc_k == lhc and record.metadata.tsys_rhc_k == rhc
+            assert record.metadata.system_temperature_k == (lhc + rhc) / 2
+        old = replace(old, metadata=replace(old.metadata, tsys_lhc_k=new.metadata.tsys_lhc_k,
+                                            tsys_rhc_k=new.metadata.tsys_rhc_k,
+                                            system_temperature_k=new.metadata.system_temperature_k))
     compare_records(clean(new), clean(old))
     return dict(byte_identical=actual.read_bytes() == expected.read_bytes(), axis=found["RT4AXIS"],
                 lsr_card_current_then_historical_kms=[raw_lsr, reference_lsr])
@@ -123,7 +137,13 @@ def verify_case(case, raw, replay, output, bands, warning_events):
             compare(f"{prefix}.fit_x", axis[baseline.mask])
             compare(f"{prefix}.fit_y", edited[baseline.mask])
 
-        compare("input.pairs", np.stack([np.stack([pair.row(i) for i in range(1, 5)]) for pair in observation.pairs]))
+        pairs = np.stack([np.stack([pair.row(i) for i in range(1, 5)]) for pair in observation.pairs])
+        compare("input.pairs", pairs)
+        # The checked-in subset retains the first few pairs of each RAW case.
+        if "input.example_pairs" in arrays:
+            count = len(arrays["input.example_pairs"])
+            compare("input.example_pairs_indices", np.arange(count))
+            compare("input.example_pairs", pairs[:count])
         compare("input.pair_mjd", [pair.mjd for pair in observation.pairs])
         compare("input.pair_members_zero_based", [[scan.index for scan in pair.members] for pair in observation.pairs])
         for attr, key in (
@@ -205,18 +225,28 @@ def verify_case(case, raw, replay, output, bands, warning_events):
     assert all(key.endswith(".labels") for key in remaining), remaining
     version = next(value for key, value, _ in metadata["fits_headers"][0] if key == "VERSION")
     target = output / f"{case}.fits"
-    write_reduced_fits(result.product, target, producer_release=version, label_policy="legacy")
+    write_reduced_fits(result.product, target, producer_release=version, label_policy="legacy", historical_layout=True)
+    temperatures = None
+    if observation.raw_provenance is not None:
+        temperatures = []
+        for hand in (plan.lhc, plan.rhc):
+            slot = hand.bbc_slot - 1
+            readings = [raw.scans[2 * pair + phase].original_tsys_k[slot]
+                        for pair in hand.accepted for phase in (0, 1)]
+            temperatures.append((raw.scans[0].tsys[slot] / 1000, np.mean(readings, dtype=np.float64)))
     return {
         "exact_array_count": len(compared), "historical_keys_covered": sorted(compared),
         "raw_lsr_tolerance_max_difference_kms": deviations, "corrected_v_samples": len(legacy_v),
         "application_arrays": remaining,
-        "fits": compare_fits(target, replay / target.name, observation.metadata.lsr_kms, reference_lsr),
+        "fits": compare_fits(target, replay / target.name, observation.metadata.lsr_kms, reference_lsr,
+                             temperatures=temperatures),
         "current_raw_warnings": warning_events, "historical_raw_warnings": metadata["warning_events"],
     }
 
 
 def main():
     parser = argparse.ArgumentParser(__doc__)
+    parser.add_argument("--raw-only", action="store_true", help="Verify only the four RAW-backed products")
     parser.add_argument("--ssddr-archives", type=Path, required=True, help="Local archive inputs from the SSDDR pin")
     parser.add_argument("--de430", type=Path, required=True)
     parser.add_argument("--replay", type=Path, required=True, help="Independent complete SSDDR replay")
@@ -232,6 +262,8 @@ def main():
         for case, spec in CASES.items():
             location = spec.get("archive")
             if location is None:
+                if args.raw_only:
+                    continue
                 raw = synthetic_observation()
                 raw.isOnOff = spec["on_off"]
                 events = []

@@ -13,6 +13,7 @@ from .reduced_product import ProductPolarization, ReducedProduct, SuppliedSpectr
 from .scientific_contracts import RestFrequencyPolicy, SALSA_FITS
 from .spectral_axis import EXPLICIT, FULL_BAND, SpectralAxis
 from .transitions import TransitionLabelPolicy, TransitionRegistry, _bind_registry
+from .tsys import accepted_tsys_k
 
 # Byte-replay contract at f4bac30. Keys must stay in binary64 MHz, even for custom registries.
 _LEGACY_LABELS = MappingProxyType({
@@ -191,7 +192,14 @@ def _spectral_header(header: fits.Header, product: ReducedProduct | SuppliedSpec
         velocity = grid.velocity_kms
         header[f"BBC{number}"] = (row.bbc_slot, f"{pol} BBC slot (one-based)")
         header[f"BBCID{number}"] = (row.hardware_id, f"{pol} hardware BBC ID from first raw scan")
-        if row.first_tsys_mk is not None and np.isfinite(row.first_tsys_mk):
+        if obs.raw_provenance is not None and validated:
+            accepted = row.selection.accepted if row.selection else ()
+            temperature = accepted_tsys_k(obs.raw_provenance, row.bbc_slot, accepted)
+            header[f"TSYS{number}"] = (temperature, f"{pol} mean Tsys of accepted RAW scans [K]")
+        elif obs.raw_provenance is not None:
+            # Supplied rows carry no pair membership, even with RAW tuning metadata.
+            header.add_history(f"{pol} Tsys omitted. Supplied row lacks accepted RAW membership.")
+        elif row.first_tsys_mk is not None and np.isfinite(row.first_tsys_mk):
             header[f"TSYS{number}"] = (row.first_tsys_mk / 1000.0, f"{pol} reader Tsys, first raw scan [K]")
         header[f"FREQ{number}"] = (grid.rest_mhz * 1e6, f"{pol} rest frequency [Hz]")
         header[f"FRQ_MIN{number}"] = (float(frequency[0] if validated else frequency.min()),
