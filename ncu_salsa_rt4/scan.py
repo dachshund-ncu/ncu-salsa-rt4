@@ -509,32 +509,33 @@ class Scan:
         # 1. Batch Mean Calculation (last 240 channels)
         self.average = np.mean(auto_arr[:, 3857:], axis=1)
 
-        # 2. Extract first and second values (tau=0 and tau=1)
+        # 2. Extract the accumulation count and zero-lag sample
         self.auto0tab = auto_arr[:, 0]
         self.zero_lag_auto_raw = auto_arr[:, 1]  # Temporary raw values
 
-        # 3. Vectorized Math (Avoids 0-division using np.where)
-        self.multiple = np.where(self.average != 0,
-                                 np.round(self.auto0tab / self.average).astype(np.int64),
-                                 0)
+        # Select before dividing or converting. np.where evaluates both branches.
+        self.multiple = np.zeros(self.average.shape, dtype=np.int64)
+        valid = (self.average != 0) & np.isfinite(self.average) & np.isfinite(self.auto0tab)
+        self.multiple[valid] = np.round(self.auto0tab[valid] / self.average[valid]).astype(np.int64)
 
-        self.Nmax = np.where(self.multiple != 0,
-                             (self.auto0tab / self.multiple).astype(np.int64),
-                             0)
+        self.Nmax = np.zeros_like(self.multiple)
+        valid = self.multiple != 0
+        self.Nmax[valid] = (self.auto0tab[valid] / self.multiple[valid]).astype(np.int64)
 
-        self.bias0 = np.where(self.Nmax != 0,
-                              (self.average / self.Nmax) - 1,
-                              0.0)
+        self.bias0 = np.zeros(self.average.shape, dtype=np.float64)
+        valid = self.Nmax != 0
+        self.bias0[valid] = self.average[valid] / self.Nmax[valid] - 1
 
         # 4. Batch Bias Subtraction
         auto_arr -= self.Nmax[:, np.newaxis]
 
         # 5. Get corrected zero_lag_auto and r0
         self.zero_lag_auto = auto_arr[:, 1]
-        self.r0 = np.where(self.Nmax != 0, self.zero_lag_auto / self.Nmax, 0.0)
+        self.r0 = np.zeros_like(self.bias0)
+        np.divide(self.zero_lag_auto, self.Nmax, out=self.r0, where=valid)
 
         # 6. Normalization
-        nonzero_mask = self.zero_lag_auto != 0
+        nonzero_mask = (self.zero_lag_auto != 0) & np.isfinite(self.zero_lag_auto)
         # Create an output array of zeros
         norm_auto = np.zeros_like(auto_arr, dtype=np.float64)
         # Only divide where zero_lag_auto is non-zero
