@@ -1,37 +1,76 @@
 """RT4-075. Directory labels are used for independent explicit-mode verification only."""
 
+import csv
+from collections import Counter
+from pathlib import Path
+
 import numpy as np
 import pytest
 
-from ncu_salsa_rt4 import programmatic as api
-from ncu_salsa_rt4.observing_mode import ModeSuggestion as Mode, detect_observing_mode
+from ncu_salsa_rt4 import RawMode, ScanSet, programmatic as api
+from ncu_salsa_rt4.observing_mode import (
+    ModeOrigin,
+    ModeRequest,
+    ModeSuggestion as Mode,
+    detect_observing_mode,
+    resolve_observing_mode,
+)
+from ncu_salsa_rt4.scan import Scan
 
-from .switching import ARCHIVES, NEGATIVE, check_inputs, check_modes, load, plan, verify_product
+from .environment import sha256
+from .switching import ARCHIVES, DATA, NEGATIVE, check_inputs, check_modes, load, plan, verify_product
+
+# Reviewed SALSA 5f86207 results, frozen before the cadence correction.
+# Changes require review of individual cases, never recalculation by the detector.
+with Path(__file__).with_name("switching_expected.csv").open(newline="") as stream:
+    EXPECTED = {
+        DATA / row["archive"]: (row["sha256"], Mode(row["suggestion"])) for row in csv.DictReader(stream)
+    }
 
 
 def test_inventory():
-    assert len(ARCHIVES) == 47
-    assert sum(p.parent.name == "ps" for p in ARCHIVES) == 2
+    assert len(ARCHIVES) == 47 and set(ARCHIVES) == EXPECTED.keys()
+    assert Counter((p.parent.name, mode) for p, (_, mode) in EXPECTED.items()) == {
+        ("fs", Mode.FREQUENCY_SWITCH): 37,
+        ("fs", Mode.INDETERMINATE): 8,
+        ("ps", Mode.ON_OFF): 2,
+    }
     assert NEGATIVE in {p.name for p in ARCHIVES}
 
 
 @pytest.mark.usefixtures("astronomy")
 @pytest.mark.parametrize("path", ARCHIVES, ids=lambda p: p.name)
-def test_labelled_archive(path, tmp_path):
+def test_labelled_archive(path, tmp_path, monkeypatch):
+    digest, expected = EXPECTED[path]
+    assert sha256(path) == digest
     on_off = path.parent.name == "ps"
     raw = load(path, on_off)
     obs = api.prepare_observation(raw)
     accepted = check_inputs(raw, obs)
     other = load(path, not on_off, compact=True)
     check_modes(raw, other)
-    result = detect_observing_mode(obs)
-    assert result == detect_observing_mode(api.prepare_observation(other))
+    alternate = api.prepare_observation(other)
+
+    def unexpected_work(*args, **kwargs):
+        pytest.fail("Detection and resolution must reuse the prepared rows")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(ScanSet, "_ScanSet__unpack_archive", unexpected_work)
+        guard.setattr(Scan, "correct_auto", unexpected_work)
+        guard.setattr(Scan, "correct_auto_optimized", unexpected_work)
+        guard.setattr(Scan, "perform_fourier_transform", unexpected_work)
+        result = detect_observing_mode(obs)
+        assert result == detect_observing_mode(alternate)
+        resolved = resolve_observing_mode(ModeRequest.AUTO, result)
+
+    assert result.suggestion is resolved.suggestion is expected
     assert tuple(s.usable_pairs for s in result.slots) == tuple(map(len, accepted))
-    if on_off:
-        assert result.suggestion == Mode.ON_OFF
-    else:
-        assert result.suggestion in (Mode.FREQUENCY_SWITCH, Mode.INDETERMINATE)
-    del other
+    assert resolved.origin is (
+        ModeOrigin.FALLBACK if expected is Mode.INDETERMINATE else ModeOrigin.AUTOMATIC
+    )
+    assert resolved.effective is (RawMode.ON_OFF if on_off else RawMode.FREQUENCY_SWITCH)
+    assert not resolved.conflict
+    del alternate, other
     output = tmp_path / "diagnostic.fits"
     if path.name == NEGATIVE:
         assert result.suggestion == Mode.INDETERMINATE

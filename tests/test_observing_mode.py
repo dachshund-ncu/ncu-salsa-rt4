@@ -1,12 +1,22 @@
 """Adversarial and permutation controls independent of the labelled RT4 spectra."""
 
 from dataclasses import replace
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from ncu_salsa_rt4.observing_mode import ModeSuggestion as Mode, detect_observing_mode as detect
+from astropy.time import Time
+
+from ncu_salsa_rt4 import RawMode
+from ncu_salsa_rt4.observing_mode import (
+    ModeOrigin,
+    ModeRequest,
+    ModeSuggestion as Mode,
+    detect_observing_mode as detect,
+    resolve_observing_mode,
+)
 from ncu_salsa_rt4.programmatic import prepare_observation
 
 
@@ -142,3 +152,109 @@ def test_decision_is_independent_of_identity_absolute_date_and_requested_mode():
     missing = replace(scans[0], original_tsys_k=())
     fewer = replace(pairs[0], members=(missing, scans[1]))
     assert all(s.usable_pairs == len(pairs) - 1 for s in detect(replace(b, pairs=(fewer, *pairs[1:]))).slots)
+
+
+def timed_on_observation(epoch, offsets, durations=(16,) * 8):
+    """Convert each UTC start separately, as the real DAT reader does."""
+    obs = synthetic("on", count=4)
+    times = Time([epoch + timedelta(seconds=float(t)) for t in offsets], scale="utc")
+    scans = tuple(
+        replace(scan, mjd=mjd, utc=utc, int_header=duration)
+        for scan, mjd, utc, duration in zip(obs.scans, times.mjd, times.isot, durations, strict=True)
+    )
+    pairs = tuple(
+        replace(p, members=scans[2 * i : 2 * i + 2], mjd=scans[2 * i + 1].mjd)
+        for i, p in enumerate(obs.pairs)
+    )
+    return replace(obs, scans=scans, pairs=pairs)
+
+
+@pytest.mark.parametrize("epoch", [datetime(1994, 6, 8), datetime(2017, 9, 4), datetime(2026, 1, 1, 23, 58)])
+def test_cadence_translation(epoch):
+    starts = np.array([0, 32, 87, 122, 177, 212, 267, 302])
+    for shift in (0, 15, 123.456789):
+        result = detect(timed_on_observation(epoch, starts + shift))
+        assert result.slew_like_cadence
+        assert result.suggestion is Mode.ON_OFF
+
+
+@pytest.mark.parametrize("shift", [0, 15])
+@pytest.mark.parametrize("step_us", [-5, 0, 5])
+def test_cadence_boundaries(shift, step_us):
+    epoch = datetime(2017, 9, 4) + timedelta(seconds=shift)
+    delta = step_us / 1e6
+    # Change only the first interval. The inclusive cutoff is twice INT.
+    starts = np.array([0, 32, 87, 122, 177, 212, 267, 302], dtype=float)
+    starts[1:] += delta
+    inclusive = detect(timed_on_observation(epoch, starts))
+    assert inclusive.suggestion is (Mode.ON_OFF if step_us >= 0 else Mode.INDETERMINATE)
+
+    # Outward intervals of 35 s require returns strictly longer than 39 s.
+    starts = np.cumsum([0, 35, 39 + delta, 35, 39 + delta, 35, 39 + delta, 35])
+    strict = detect(timed_on_observation(epoch, starts))
+    assert strict.suggestion is (Mode.ON_OFF if step_us > 0 else Mode.INDETERMINATE)
+
+
+def test_cadence_normalizes_each_interval_before_comparing_medians():
+    durations = np.array([8, 16, 16, 32, 24, 16, 32, 8])
+    gaps = durations[:-1] * np.array([2, 2.25, 2, 2.25, 2, 2.25, 2])
+    for extra, mode in ((0, Mode.INDETERMINATE), (0.00001, Mode.ON_OFF)):
+        adjusted = gaps.copy()
+        adjusted[1::2] += extra
+        obs = timed_on_observation(datetime(2017, 9, 4), np.r_[0, adjusted.cumsum()], durations)
+        assert detect(obs).suggestion is mode
+
+
+@pytest.mark.parametrize("request_mode", list(ModeRequest))
+@pytest.mark.parametrize(
+    "pattern,slow,suggestion",
+    [
+        ("fs", False, Mode.FREQUENCY_SWITCH),
+        ("on", True, Mode.ON_OFF),
+        ("empty", False, Mode.INDETERMINATE),
+        ("fs", True, Mode.INDETERMINATE),  # conflicting evidence
+    ],
+)
+def test_resolution_matrix(request_mode, pattern, slow, suggestion):
+    detection = detect(synthetic(pattern, slow=slow))
+    decision = resolve_observing_mode(request_mode, detection)
+    assert decision.requested is request_mode
+    assert decision.suggestion is detection.suggestion is suggestion
+    assert detection.reason in decision.reason
+    if request_mode is ModeRequest.AUTO:
+        assert decision.effective is (
+            RawMode.ON_OFF if suggestion is Mode.ON_OFF else RawMode.FREQUENCY_SWITCH
+        )
+        if suggestion is Mode.INDETERMINATE:
+            assert decision.origin is ModeOrigin.FALLBACK and "fallback" in decision.reason
+        else:
+            assert decision.origin is ModeOrigin.AUTOMATIC
+        assert not decision.conflict
+    else:
+        assert decision.origin is ModeOrigin.MANUAL
+        assert decision.effective is RawMode(request_mode.value)
+        assert decision.conflict is (
+            suggestion is not Mode.INDETERMINATE and suggestion.value != request_mode.value
+        )
+        assert resolve_observing_mode(decision.effective, detection) == decision
+
+
+def test_resolution_is_per_observation_and_never_treats_invalid_input_as_abstention():
+    fs, ps, blank = map(detect, [synthetic(), synthetic("on", slow=True), synthetic("empty")])
+    batch = [("auto", ps), ("auto", blank), (RawMode.ON_OFF, fs), ("auto", fs), ("auto", ps)]
+    decisions = [resolve_observing_mode(request, evidence) for request, evidence in batch]
+    assert [d.origin for d in decisions] == [
+        ModeOrigin.AUTOMATIC,
+        ModeOrigin.FALLBACK,
+        ModeOrigin.MANUAL,
+        ModeOrigin.AUTOMATIC,
+        ModeOrigin.AUTOMATIC,
+    ]
+    assert [d.conflict for d in decisions] == [False, False, True, False, False]
+    assert decisions[0] == decisions[-1]
+    with pytest.raises(ValueError):
+        resolve_observing_mode("unknown", blank)
+    with pytest.raises(TypeError):
+        resolve_observing_mode("auto", None)
+    with pytest.raises(ValueError):
+        resolve_observing_mode("auto", replace(blank, suggestion="unknown"))

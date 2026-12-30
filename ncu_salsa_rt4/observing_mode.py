@@ -54,12 +54,22 @@ def _slew_like(scans):
     if len(scans) < 8 or any(s.int_header is None for s in scans):
         return False
     duration = np.array([s.int_header for s in scans], dtype=float)
-    delta = np.diff([s.mjd for s in scans]) * 86400
-    if not (np.all(np.isfinite(duration) & (duration > 0)) and np.all(np.isfinite(delta))):
+    mjd = np.array([s.mjd for s in scans], dtype=np.float64)
+    if not (np.all(np.isfinite(duration) & (duration > 0)) and np.all(np.isfinite(mjd))):
         return False
-    overhead = delta / duration[:-1] - 1
-    outward, back = overhead[::2], overhead[1::2]
-    return bool(np.all(overhead >= 1) and np.median(back) > np.median(outward) + 0.25)
+    # Each stored MJD can round by half a binary64 spacing. Bound the
+    # difference in seconds before normalizing by each scan's own INT.
+    delta = np.diff(mjd) * 86400
+    error = np.spacing(np.max(np.abs(mjd))) * 86400
+    integration = duration[:-1]
+    # Equality counts at twice INT, including a tie within rounding error.
+    if np.any(delta + error < 2 * integration):
+        return False
+    # The median difference is strict. Require the lower return bound to
+    # exceed the upper outward bound even when the true gap could be a tie.
+    outward = (delta[::2] + error) / integration[::2]
+    back = (delta[1::2] - error) / integration[1::2]
+    return bool(np.median(back) > np.median(outward) + 0.25)
 
 
 def _profile(rows):
@@ -223,3 +233,68 @@ def detect_observing_mode(
     else:
         reason = "Insufficient consistent spectral and timing evidence"
     return ModeDetection(mode, reason, len(observation.pairs), slots, slew)
+
+
+class ModeRequest(StrEnum):
+    AUTO = "auto"
+    FREQUENCY_SWITCH = RawMode.FREQUENCY_SWITCH.value
+    ON_OFF = RawMode.ON_OFF.value
+
+
+class ModeOrigin(StrEnum):
+    AUTOMATIC = "automatic"
+    FALLBACK = "fallback"
+    MANUAL = "manual"
+
+
+@dataclass(frozen=True, slots=True)
+class ModeResolution:
+    """Choice of reduction geometry only. Admission and product checks still apply."""
+
+    requested: ModeRequest
+    suggestion: ModeSuggestion
+    effective: RawMode
+    origin: ModeOrigin
+    reason: str
+    conflict: bool
+
+
+def resolve_observing_mode(
+    requested: ModeRequest | RawMode | str, detection: ModeDetection
+) -> ModeResolution:
+    """Apply the RT4-075 policy to an existing diagnostic without changing it.
+
+    A conflict means an explicit choice contradicts a determinate suggestion.
+    Conflicting detector evidence remains indeterminate, with its original reason.
+    This function never prepares data, changes a grid or admits a pair.
+    """
+    request = ModeRequest(requested)
+    if not isinstance(detection, ModeDetection):
+        raise TypeError("An existing ModeDetection is required.")
+    suggestion = ModeSuggestion(detection.suggestion)
+    if request is not ModeRequest.AUTO:
+        effective = RawMode(request.value)
+        conflict = suggestion is not ModeSuggestion.INDETERMINATE and suggestion.value != effective.value
+        reason = f"Manual {request.name}"
+        if conflict:
+            reason += f" conflicts with suggested {suggestion.name}"
+        return ModeResolution(
+            request, suggestion, effective, ModeOrigin.MANUAL, f"{reason}. {detection.reason}", conflict
+        )
+    if suggestion is ModeSuggestion.INDETERMINATE:
+        return ModeResolution(
+            request,
+            suggestion,
+            RawMode.FREQUENCY_SWITCH,
+            ModeOrigin.FALLBACK,
+            f"Indeterminate. Using FS fallback. {detection.reason}",
+            False,
+        )
+    return ModeResolution(
+        request,
+        suggestion,
+        RawMode(suggestion.value),
+        ModeOrigin.AUTOMATIC,
+        f"Automatic {suggestion.name}. {detection.reason}",
+        False,
+    )
