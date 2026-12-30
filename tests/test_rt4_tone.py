@@ -137,3 +137,41 @@ def test_zero_and_unknown_mixer_provenance(tmp_path, monkeypatch):
                             product.lhc, product.rhc)
     with build_reduced_fits(legacy, producer_release=None) as hdus:
         assert len(hdus) == 2 and "SIDE1" not in hdus[1].header
+
+
+@pytest.mark.parametrize("on_off", [False, True])
+@pytest.mark.parametrize("offset", [-160, -1, -.375, 0, .25, 1, 160])
+def test_negative_first_if_counters(tmp_path, monkeypatch, on_off, offset):
+    """Position after quantized counters, both phases, real fits and disk conversion."""
+    from astropy.io import fits
+    from ncu_salsa_rt4 import NativeSpectrum, ScanSet, programmatic, scan_set
+    from ncu_salsa_rt4.reduced_fits import write_reduced_fits
+    from tests.regression.switching import plan
+    from tests.rt4_tone import raw_archive
+
+    path = tmp_path / "counters.tar.bz2"
+    raw_archive(path, on_off=on_off, rest=6668.518, offset=offset, bandwidth=8.,
+                first_if=-700., detune=.125, seed=15)
+    monkeypatch.setattr(scan_set, "_project_solar_lsr", lambda _: 0.)
+    monkeypatch.setattr(scan_set, "_observation_barycentric", lambda scans, *_: np.zeros(len(scans)))
+    raw = ScanSet(path, on_off=on_off)
+    obs = programmatic.prepare_observation(raw)
+    target = round(reference(4096, offset, on_off))
+    for i, scan in enumerate(raw.scans):
+        assert np.all(scan.fsky < scan.lo[0])
+        assert scan.fvideo[0] > 0 > scan.fvideo[1]
+        if not (on_off and i % 2):
+            np.testing.assert_array_equal(scan.spectr_bbc_final[:2].argmax(axis=1), target + 2048*(i % 2))
+    result = programmatic.reduce_observation(obs, plan(obs, ((0, 1),)*4), retain_intermediates=True)
+    dest = tmp_path / "tones.fits"
+    write_reduced_fits(result.product, dest, producer_release=None)
+    reopened = NativeSpectrum.from_fits(dest)
+    with fits.open(dest) as hdus:
+        for i, hand in enumerate((result.product.lhc, result.product.rhc)):
+            for scan in result.traces[i].scans:
+                assert scan.contribution.samples.argmax() == target
+            y = hand.spectrum.samples
+            disk = hdus[1].data.field(i)[::-1]
+            np.testing.assert_array_equal(disk, y.astype(np.float32))
+            assert y.argmax() == disk.argmax() == (reopened.lhc, reopened.rhc)[i].argmax() == target
+            assert hdus[1].header[f"SIDE{i+1}"] == ("USB", "LSB")[i]
