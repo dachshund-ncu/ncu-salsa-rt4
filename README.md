@@ -35,6 +35,11 @@ affinity. Configure lower worker or container budgets explicitly.
   the same counted bytes under the same checks. See
   `archive_diagnostics.fallback_reason`. Other failures propagate without retry.
 
+RAW DAT `RADEC` accepts exactly 60 integer seconds of right ascension
+with valid hours and minutes. SALSA carries the minute before computing
+decimal hours and `SRC_RA`, including the wrap from 23h59m60s to 00h00m00s.
+Declination and time fields retain their own validation rules.
+
 RAW pairing uses regular files in archive order. At least two scans are
 required. After validating the entire archive, SALSA drops only a final
 unpaired scan before reading any DAT, including for AUTO. It does not infer

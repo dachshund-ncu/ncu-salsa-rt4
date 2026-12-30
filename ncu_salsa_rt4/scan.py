@@ -228,6 +228,15 @@ class Scan:
         if not low <= value <= high:
             raise self._input_error(field, f"expected {low} through {high}, got {value}")
 
+    def _ra_component(self, token, unit, maximum):
+        field = f"RADEC right ascension {unit}"
+        # Python int() also accepts digit separators, which are not DAT integers.
+        if not token.isascii() or "_" in token:
+            raise self._input_error(field, f"invalid int value {token!r}")
+        value = self._number(token, field, int)
+        self._range(value, 0, maximum, field)
+        return value
+
     def read_file_metadata(self, file_lines: list[str]) -> None:
         """Read required positional metadata and validate values used by reduction."""
         if len(file_lines) < 19:
@@ -243,12 +252,14 @@ class Scan:
         ra_h, ra_m, ra_s, dec_d, dec_m, dec_s, epoch, *_ = self._header_fields(
             file_lines, 1, "RADEC", 7,
         )
-        self.rah = self._number(ra_h, "RADEC right ascension hours", int)
-        self.ram = self._number(ra_m, "RADEC right ascension minutes", int)
-        self.ras = self._number(ra_s, "RADEC right ascension seconds", int)
-        self._range(self.rah, 0, 23, "RADEC right ascension hours")
-        self._range(self.ram, 0, 59, "RADEC right ascension minutes")
-        self._range(self.ras, 0, 59, "RADEC right ascension seconds")
+        self.rah = self._ra_component(ra_h, "hours", 23)
+        self.ram = self._ra_component(ra_m, "minutes", 59)
+        self.ras = self._ra_component(ra_s, "seconds", 60)
+        if self.ras == 60:
+            # Historical DAT spelling. Normalize before both astronomy and FITS metadata.
+            carry, self.ram = divmod(self.ram + 1, 60)
+            self.rah = (self.rah + carry) % 24
+            self.ras = 0
         self.RA = float(self.rah) + self.ram / 60.0 + self.ras / 3600.0
 
         self.decd = self._number(dec_d, "RADEC declination degrees", int)
