@@ -1,12 +1,13 @@
 """One-pass validation and extraction of bzip2-compressed raw scan archives."""
 
 from contextlib import ExitStack, suppress
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 import io
 import ntpath
 import os
 from pathlib import PureWindowsPath
 import tarfile
+import warnings
 
 from ._raw_decoder import (
     ArchiveDecoder, _CHUNK_SIZE, _RandomizedBlock,
@@ -180,7 +181,19 @@ def _extract_members(archive, directory, limits, rollback):
     return paths
 
 
-def _extract(reader, filename, directory, limits):
+class UnpairedScanWarning(UserWarning):
+    """The last regular file had no partner. Available even if DAT parsing fails."""
+
+    def __init__(self, diagnostics):
+        self.diagnostics = diagnostics
+        super().__init__(
+            f"Discarded unpaired scan {diagnostics.discarded_scan_position} "
+            f"({diagnostics.discarded_scan_name!r}), retained "
+            f"{diagnostics.retained_scan_count} of {diagnostics.original_scan_count} scans"
+        )
+
+
+def _extract(reader, directory, limits, diagnostics):
     # Unwind the decoder and every path from this attempt before retrying.
     with ExitStack() as rollback:
         with io.BufferedReader(reader) as decoded:
@@ -190,12 +203,22 @@ def _extract(reader, filename, directory, limits):
                 tarinfo=_tarinfo_type(limits),
             ) as archive:
                 paths = _extract_members(archive, directory, limits, rollback)
-        if not paths:
-            raise ValueError(f"Archive contains no scan files: {filename}")
-        if len(paths) % 2:
-            raise ValueError(f"Expected an even number of scans, got {len(paths)} in {filename}")
+        # Select the complete prefix only after the entire stream passed validation.
+        # Pairing follows physical archive order, including for AUTO mode detection.
+        count = len(paths)
+        if count < 2:
+            raise ValueError(f"Archive contains {count} scans, need at least two for a complete pair")
+        discarded = paths.pop() if count % 2 else None
+        diagnostics = replace(
+            diagnostics, original_scan_count=count, retained_scan_count=len(paths),
+            discarded_scan_position=count if discarded else None,
+            discarded_scan_name=os.path.relpath(discarded, directory) if discarded else None,
+        )
+        if discarded:
+            os.unlink(discarded)
+            warnings.warn(UnpairedScanWarning(diagnostics), stacklevel=3)
         rollback.pop_all()
-        return paths
+        return paths, diagnostics
 
 
 def unpack_with_diagnostics(filename, directory, limits, *, decoder=None):
@@ -209,15 +232,14 @@ def unpack_with_diagnostics(filename, directory, limits, *, decoder=None):
         compressed = _LimitedReader(source, "max_compressed_bytes", limits.max_compressed_bytes)
         reader, diagnostics = select_reader(compressed, config)
         try:
-            paths = _extract(reader, filename, directory, limits)
+            return _extract(reader, directory, limits, diagnostics)
         except _RandomizedBlock:
             # Only the indexed reader can signal this exact incompatibility.
             # Replay the same fully counted bytes, even if the filename changed.
             reader, diagnostics = standard_reader(
                 io.BytesIO(reader.payload), config, "historical randomized bzip2 block"
             )
-            paths = _extract(reader, filename, directory, limits)
-    return paths, diagnostics
+            return _extract(reader, directory, limits, diagnostics)
 
 
 def unpack_archive(filename, directory, limits, *, decoder=None):
