@@ -893,12 +893,8 @@ class Scan:
                 return correct_auto
 
     def __correct_acf_new(self) -> None:
-        # Ensure auto is a 2D numpy array: (4, N)
-        auto_arr = np.array(self.auto)
-
-        # Reshape scalar-per-row values to (4, 1) for 2D broadcasting
-        r0 = self.r0[:, np.newaxis]
-        r_mean = self.bias0[:, np.newaxis]
+        # Normalization already owns the input. All writes go to a fresh result.
+        auto_arr = np.asarray(self.auto)
 
         # Initialize output
         result = np.zeros_like(auto_arr)
@@ -909,7 +905,6 @@ class Scan:
         if np.any(row_mask_a):
             # Slice only the rows needed
             a_autof = auto_arr[row_mask_a]
-            a_r0 = self.r0[row_mask_a][:, np.newaxis]
             a_res = np.zeros_like(a_autof)
 
             r = np.clip(np.abs(a_autof), 0, 1.0)
@@ -955,26 +950,35 @@ class Scan:
             d = 0.01573239969731158 - 0.06572872697836053 * fac
             b_res[m_small] = (a + (b + (c + d * b_autof2) * b_autof2) * b_autof)[m_small]
 
-            # Mask 2: > 0.5
+            # Select before evaluating the two outer polynomials. The broadcast
+            # view pairs each selected sample with its own BBC's coefficient.
+            coefficients = np.broadcast_to(b_r0, b_autof.shape)
             m_pos = b_autof >= 0.5
             if np.any(m_pos):
-                b_res[m_pos] = (-1.1568973833585783 + 10.27012449073475 * b_autof - 27.537554958512125 * b_autof2
-                                + 40.54762923890069 * b_autof ** 3 - 28.758995213769058 * b_autof2 ** 2
-                                + 7.635693826008257 * b_autof ** 5
-                                + 0.218044850 * (0.53080867 - b_r0) * np.cos(3.12416 * (b_autof - 0.49721)))[m_pos]
+                x = b_autof[m_pos]
+                x2 = b_autof2[m_pos]
+                b_res[m_pos] = (
+                    -1.1568973833585783 + 10.27012449073475 * x - 27.537554958512125 * x2
+                    + 40.54762923890069 * x ** 3 - 28.758995213769058 * x2 ** 2
+                    + 7.635693826008257 * x ** 5
+                    + 0.218044850 * (0.53080867 - coefficients[m_pos]) * np.cos(3.12416 * (x - 0.49721))
+                )
 
-            # Mask 3: <= -0.5
             m_neg = b_autof <= -0.5
             if np.any(m_neg):
-                b_res[m_neg] = (-0.0007466171982634772 + b_autof * (1.2660000881004778 + b_autof2 * (
-                            -0.4237089538779861 + b_autof2 * (
-                                1.0910718879007775 + b_autof2 * (-1.452946181286572 + b_autof2 * 0.520334578982730))))
-                                + 0.22613222 * (0.53080867 - b_r0) * np.cos(3.11635 * (b_autof - 0.49595)))[m_neg]
+                x = b_autof[m_neg]
+                x2 = b_autof2[m_neg]
+                b_res[m_neg] = (
+                    -0.0007466171982634772 + x * (1.2660000881004778 + x2 * (
+                        -0.4237089538779861 + x2 * (
+                            1.0910718879007775 + x2 * (-1.452946181286572 + x2 * 0.520334578982730))))
+                    + 0.22613222 * (0.53080867 - coefficients[m_neg]) * np.cos(3.11635 * (x - 0.49595))
+                )
 
             result[row_mask_b] = b_res
 
         # Final cleanup and store
-        self.auto = np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
+        self.auto = np.nan_to_num(result, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
 
     def __clip_level(
             self,
