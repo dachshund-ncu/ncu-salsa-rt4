@@ -161,7 +161,7 @@ class Scan:
         # Parse in file order, including overwritten BBC4 samples. split()
         # also accepts byte rows supplied directly by callers of read_data.
         auto = np.fromiter(self._acf_values(lines, expected), dtype=np.float64, count=expected)
-        auto.shape = (4, self.no_of_channels)
+        auto.resize((4, self.no_of_channels))
 
         # A numeric record immediately following the ACF is another sample row.
         # Keep accepting blank and opaque text trailers.
