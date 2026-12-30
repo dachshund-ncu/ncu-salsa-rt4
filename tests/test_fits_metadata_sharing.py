@@ -240,3 +240,72 @@ def test_held_failure_does_not_retain_partial_record_graph(monkeypatch, tmp_path
         SpectralDataset.from_fits([HISTORICAL, HISTORICAL, bad])
     assert held.value.__traceback__ is not None
     assert len(refs) == 2 and all(r() is None for r in refs)
+
+
+def test_full_header_callback_and_private_snapshot(tmp_path):
+    import fitsio
+    from astropy.io import fits
+    from ncu_salsa_rt4 import FitsSpectrumBatch
+
+    path = tmp_path / "captured.fits"
+    with fits.open(HISTORICAL) as hdus:
+        hdus[0].header.append(("HISTORY", "primary history"))
+        hdus[0].header.append(("COMMENT", "first"))
+        hdus[0].header.append(("COMMENT", "second"))
+        hdus[0].header["RT4SMTH"] = "HANN1FULL"
+        hdus[1].header["RT4SMTH"] = "HANN1FULL"
+        hdus[1].header["HIERARCH Instrument.Serial"] = ("001", "preserve leading zeroes")
+        hdus[1].header["LONGSTR"] = "abcdefghij" * 17
+        hdus.writeto(path)
+    with fitsio.FITS(path) as handle:
+        expected = [handle[i].read_header().records() for i in (0, 1)]
+    observed = []
+
+    def headers(primary, extension):
+        assert isinstance(primary, fitsio.FITSHDR) and isinstance(extension, fitsio.FITSHDR)
+        observed.append([primary.records(), extension.records()])
+
+    batch = FitsSpectrumBatch()
+    batch.add(path, headers=headers)
+    staged, = batch.finish()
+    ds = SpectralDataset.from_fits([path, path])
+    path.unlink()
+    assert observed == [expected]
+    assert staged.taper_provenance == ds[0].metadata.taper_provenance
+    assert staged._header_cards == ds[0].metadata.header_cards == _MetadataPool().cards(expected[1])
+    editable = ds[0].to_fits_spectrum()
+    editable.i_tab[100] = 12345
+    editable.sourcename = "changed"
+    assert ds[1].metadata.source_name == staged.sourcename
+    assert_legacy_rows(staged, ds[1])
+
+
+@pytest.mark.parametrize("names", [
+    ["FREQ", "SOME.KEY", "other"],
+    ["FREQ", "HISTORY", "freq", "HISTORY", "COMMENT", "COMMENT"],
+    [None, "FREQ", None, "CONTINUE", "CONTINUE"],
+])
+def test_header_lookup_matches_fitsio_and_preserves_record_order(names):
+    import fitsio
+    from ncu_salsa_rt4.fits_spectrum import _table_header
+
+    cards = [dict(name=name, value=i, comment=str(i)) for i, name in enumerate(names)]
+    expected = fitsio.FITSHDR(cards)
+    lookup, records = _table_header(cards, callback=False)
+    assert records == expected.records()
+    for key in ["FREQ", "SOME.KEY", "OTHER", "HISTORY", "MISSING"]:
+        assert (key in lookup) == (key in expected)
+        assert lookup.get(key, -1) == expected.get(key, -1)
+
+
+def test_pool_rejects_oversize_keys_without_walking_them(monkeypatch):
+    from ncu_salsa_rt4 import _fits_metadata
+
+    pool = _MetadataPool()
+    shared = pool.cards([dict(name="A", value="retained")])
+    pool._remaining = 100
+    monkeypatch.setattr(_fits_metadata, "_key_bytes", lambda key: pytest.fail("walked oversized key"))
+    assert pool.cards([dict(name="A", value="retained")]) is shared
+    records = [dict(name="B", value=i) for i in range(500)]
+    assert [card.value for card in pool.cards(records)] == list(range(500))
+    assert pool._remaining == 100

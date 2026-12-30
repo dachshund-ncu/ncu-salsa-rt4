@@ -36,6 +36,25 @@ _MISSING = object()
 _UTC_BLOCK = 64
 
 
+def _table_header(cards, *, callback):
+    """Return lookup and ordered records for the lifetime of one decode."""
+    if not callback:
+        # All internal lookups use uppercase keys. For unique names the
+        # fitsio list already has FITSHDR order and authoritative values.
+        # Avoid making a second dictionary per card and an index map.
+        try:
+            values = {card["name"].upper(): card["value"] for card in cards}
+        except (AttributeError, KeyError, TypeError):
+            pass
+        else:
+            if len(values) == len(cards):
+                return values, cards
+    # Keep fitsio's replacement semantics for duplicates and its full
+    # public header interface for borrowed-header callbacks.
+    header = fits.FITSHDR(cards)
+    return header, header.records()
+
+
 class FitsLoadError(ValueError):
     """A FITS file could not be decoded as an RT4 spectrum."""
 
@@ -198,7 +217,8 @@ class FitsSpectrum:
             raise self._load_error("HDU 1", "expected a binary table")
         try:
             cards = hdu.read_header_list()
-            header = fits.FITSHDR(cards)
+            batch = getattr(self, "_batch", None)
+            header, records = _table_header(cards, callback=batch is not None and batch.headers is not None)
             columns = hdu.get_colnames()
             nrows = hdu.get_nrows()
         except (OSError, ValueError) as exc:
@@ -241,7 +261,6 @@ class FitsSpectrum:
 
         self.isotime = self._header_value(header, "DATE-OBS", str)
         context = getattr(self, "_native_load", None)
-        batch = getattr(self, "_batch", None)
         batch_utc = (batch is not None and batch.batch_utc) or (context is not None and context.batch_utc)
         if batch_utc and can_batch_utc(self.isotime):
             # Private until _complete_utc. Invalid, noncanonical and warning
@@ -284,13 +303,13 @@ class FitsSpectrum:
             self._header_cards = tuple(
                 HeaderCard(str(card.get("name", "")), _header_scalar(card.get("value")),
                            str(card.get("comment", "")))
-                for card in header.records()
+                for card in records
             )
         else:
             # This array has just passed the same validation above. Only
             # the private native path captures it without a second pass.
             self._native_axis = NativeVelocityAxis(_ArrayStorage.capture(self.velocity_table))
-            self._header_cards = context.metadata.cards(header.records())
+            self._header_cards = context.metadata.cards(records)
             if context.batch_utc:
                 self._decode_bytes = table.nbytes + self.i_tab.nbytes + self.v_tab.nbytes + self.velocity_table.nbytes
         self.taper_provenance = fits_taper(cards, primary).value

@@ -64,7 +64,13 @@ class _MetadataPool:
         if self._entries < self._entry_limit and self._remaining > 0:
             # Include key payload, object header and an entry allowance.
             # This is a conservative admission budget, not an RSS estimate.
-            cost = _key_bytes(key) + getsizeof(value) + 80
+            # A small positive remainder can survive thousands of misses.
+            # Reject impossible entries before walking nested keys. Existing
+            # hits and smaller entries still use the full remaining budget.
+            overhead = getsizeof(value) + 80
+            if overhead + getsizeof(key) > self._remaining:
+                return value
+            cost = _key_bytes(key) + overhead
             if cost <= self._remaining:
                 table[key] = value
                 self._remaining -= cost
