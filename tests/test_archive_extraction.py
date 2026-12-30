@@ -9,12 +9,20 @@ import tempfile
 
 import pytest
 
-from ncu_salsa_rt4 import ArchiveLimitError, ArchiveLimits, ScanSet
+from ncu_salsa_rt4 import ArchiveDecoderError, ArchiveLimitError, ArchiveLimits, ScanSet
 from .test_input_validation import make_archive
 
 
+@pytest.fixture(params=["auto", "stdlib", "indexed"])
+def policy(request, monkeypatch):
+    if request.param == "indexed":
+        pytest.importorskip("indexed_bzip2")
+    monkeypatch.setenv("SALSA_RAW_DECODER", request.param)
+    return request.param
+
+
 @pytest.fixture
-def capture_parser(tmp_path, monkeypatch):
+def capture_parser(tmp_path, monkeypatch, policy):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
@@ -146,10 +154,15 @@ def test_sparse_scans_are_bounded_by_logical_size(tmp_path, capture_parser):
     assert capture_parser == [[(Path("sparse"), bytes(32768) + b"ab"), (Path("second"), b"")]]
 
 
-def test_accepts_concatenated_bzip2_streams(tmp_path, capture_parser):
+def test_accepts_concatenated_bzip2_streams(tmp_path, capture_parser, policy):
     path = make_archive(tmp_path / "input.tar.bz2", [("first", b"1"), ("second", b"2")])
     raw = bz2.decompress(path.read_bytes())
     path.write_bytes(bz2.compress(raw[:700]) + bz2.compress(raw[700:]))
+    if policy == "indexed":
+        with pytest.raises(ArchiveDecoderError, match="concatenated"):
+            ScanSet(path)
+        assert not capture_parser
+        return
     ScanSet(path)
     assert capture_parser == [[(Path("first"), b"1"), (Path("second"), b"2")]]
 
@@ -185,3 +198,68 @@ def test_malformed_stream_after_two_scans(tmp_path, capture_parser, damage):
     with pytest.raises(tarfile.ReadError):
         ScanSet(path)
     assert capture_parser == []
+
+
+@pytest.mark.parametrize("damage", ["X", "partial_header", "block_crc", "stream_crc",
+                                    "first_stream_crc", "second_stream_crc", "block_size"])
+def test_strict_bzip2_integrity(tmp_path, capture_parser, damage):
+    # Synthetic data large enough to exceed a falsely declared 100 kB block.
+    path = make_archive(tmp_path / "input.tar.bz2", [("one", bytes(range(256)) * 600), ("two", b"2")])
+    data = bytearray(path.read_bytes())
+    if damage == "X":
+        data += b"X"
+    elif damage == "partial_header":
+        data += b"BZh9"
+    elif damage == "block_crc":
+        data[10] ^= 1  # immediately after the four-byte header and six-byte block marker
+    elif damage == "block_size":
+        data[3] = ord("1")
+    elif damage == "stream_crc":
+        data[-2] ^= 1  # before any byte alignment padding
+    else:
+        raw = bz2.decompress(data)
+        parts = [bytearray(bz2.compress(piece)) for piece in (raw[:700], raw[700:])]
+        parts[int(damage == "second_stream_crc")][-2] ^= 1
+        data = parts[0] + parts[1]
+    path.write_bytes(data)
+    with pytest.raises(tarfile.ReadError):
+        ScanSet(path)
+    assert capture_parser == []
+
+
+def test_empty_streams_and_actual_compressed_bytes(tmp_path, capture_parser, monkeypatch, policy):
+    from unittest.mock import Mock
+    from ncu_salsa_rt4 import _raw_archive
+
+    path = make_archive(tmp_path / "input.tar.bz2", [("first", b"1"), ("second", b"2")])
+    data = bz2.compress(b"") + path.read_bytes() + bz2.compress(b"")
+    path.write_bytes(data)
+    # A size hint cannot replace the actual input counter.
+    with monkeypatch.context() as m:
+        fake_os = Mock(wraps=_raw_archive.os)
+        fake_os.fstat.return_value.st_size = 1
+        m.setattr(_raw_archive, "os", fake_os)
+        with pytest.raises(ArchiveLimitError, match="max_compressed_bytes"):
+            ScanSet(path, archive_limits=ArchiveLimits(max_compressed_bytes=len(data) - 1))
+    if policy == "indexed":
+        with pytest.raises(ArchiveDecoderError, match="concatenated"):
+            ScanSet(path, archive_limits=ArchiveLimits(max_compressed_bytes=len(data)))
+        return
+    ScanSet(path, archive_limits=ArchiveLimits(max_compressed_bytes=len(data)))
+    assert capture_parser == [[(Path("first"), b"1"), (Path("second"), b"2")]]
+
+
+def test_interrupted_extraction_releases_scratch(tmp_path, capture_parser, monkeypatch):
+    path = make_archive(tmp_path / "input.tar.bz2", [("one", b"1"), ("two", b"2")])
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(tarfile.TarFile, "makefile", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            ScanSet(path)
+    assert capture_parser == []
+    assert not list((tmp_path / "scratch").iterdir())
+    ScanSet(path)
+    assert capture_parser == [[(Path("one"), b"1"), (Path("two"), b"2")]]

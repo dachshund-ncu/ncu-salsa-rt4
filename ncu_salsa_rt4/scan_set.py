@@ -15,7 +15,8 @@ import astropy.units as u
 from astropy.coordinates import SkyCoord, FK5
 from astropy.time import Time
 
-from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_archive
+from ._raw_archive import ArchiveLimits, DEFAULT_ARCHIVE_LIMITS, unpack_with_diagnostics
+from ._raw_decoder import ArchiveDecoder
 from .scan import Scan, ScanLoadError
 from ._solar_lsr import _project_solar_lsr
 from . import _barycentric
@@ -53,6 +54,7 @@ class ScanSet:
         *,
         archive_limits: ArchiveLimits | None = None,
         compact_memory: bool = False,
+        decoder: ArchiveDecoder | None = None,
         rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.LEGACY_BOUNDED,
         registry: TransitionRegistry | None = None,
     ):
@@ -64,6 +66,7 @@ class ScanSet:
         self.use_optimized_methods = use_optimized_methods
         self.use_multithreaded_utils = use_multithreaded_utils
         self.compact_memory = compact_memory
+        self._decoder = decoder
         self._archive_limits = archive_limits if archive_limits is not None else DEFAULT_ARCHIVE_LIMITS
 
         self.archive_directory = os.path.dirname(archive_filename)
@@ -126,20 +129,19 @@ class ScanSet:
         archive_filename: str,
         tmp_dir: str,
     ) -> list[str]:
-        return unpack_archive(
-            archive_filename, tmp_dir, getattr(self, "_archive_limits", DEFAULT_ARCHIVE_LIMITS)
+        paths, self.archive_diagnostics = unpack_with_diagnostics(
+            archive_filename, tmp_dir, getattr(self, "_archive_limits", DEFAULT_ARCHIVE_LIMITS),
+            decoder=getattr(self, "_decoder", None),
         )
+        return paths
 
     def read_scans_from_filenames(self, list_of_filenames):
-        scans = []
-        for i, filename in enumerate(list_of_filenames):
-            scan = Scan(filename, self.isOnOff, rest_policy=self.rest_policy, scan_index=i,
-                        registry=self.registry)
-            if self.compact_memory:
-                # The parsed ndarray is independent of these four diagnostic lists.
-                del scan.bbc1I, scan.bbc2I, scan.bbc3I, scan.bbc4I
-            scans.append(scan)
-        return scans
+        load = Scan._load_compact if self.compact_memory else Scan
+        return [
+            load(filename, self.isOnOff, rest_policy=self.rest_policy, scan_index=i,
+                 registry=self.registry)
+            for i, filename in enumerate(list_of_filenames)
+        ]
 
     def __make_initial_settings(self):
         """

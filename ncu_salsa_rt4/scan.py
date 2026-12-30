@@ -19,7 +19,6 @@ from datetime import datetime
 from decimal import Decimal
 from io import StringIO
 from itertools import islice
-from operator import itemgetter, methodcaller
 from os import fspath
 
 from .scientific_contracts import RestFrequencyPolicy, RestFrequencyRecord
@@ -118,6 +117,15 @@ class Scan:
         self.fname = filename
         self.read_header_and_data()
 
+    @classmethod
+    def _load_compact(cls, *args, **kwargs):
+        """Use the ordinary constructor without materializing diagnostic lists."""
+        scan = cls.__new__(cls)
+        scan._omit_acf_lists = True
+        scan.__init__(*args, **kwargs)
+        del scan._omit_acf_lists
+        return scan
+
     def _input_error(self, field, reason):
         return ScanLoadError(getattr(self, "fname", "<unknown>"), field, reason)
 
@@ -139,7 +147,7 @@ class Scan:
             self.read_data(StringIO(body).readlines())
         else:
             self.no_of_channels = auto.shape[1]
-            self._set_acf(auto.tolist(), auto)
+            self._set_acf(auto)
 
     def read_data(self, lines):
         self.no_of_channels = 4097
@@ -150,15 +158,10 @@ class Scan:
                 f"expected {expected} sample rows, got {len(lines)}",
             )
 
-        try:
-            blocks = self._convert_acf_blocks(lines, str.split)
-        except TypeError:
-            # Direct callers may supply Python byte strings instead of decoded file rows.
-            blocks = self._convert_acf_blocks(lines, methodcaller("split"))
-        auto = asarray(blocks)
-        nonfinite = np.flatnonzero(~np.isfinite(auto))
-        if nonfinite.size:
-            raise self._acf_sample_error(int(nonfinite[0]), "sample must be finite")
+        # Parse in file order, including overwritten BBC4 samples. split()
+        # also accepts byte rows supplied directly by callers of read_data.
+        auto = np.fromiter(self._acf_values(lines, expected), dtype=np.float64, count=expected)
+        auto.resize((4, self.no_of_channels))
 
         # A numeric record immediately following the ACF is another sample row.
         # Keep accepting blank and opaque text trailers.
@@ -176,38 +179,27 @@ class Scan:
                     raise self._input_error("ACF", f"expected exactly {expected} sample rows")
             break
 
-        self._set_acf(blocks, auto)
+        self._set_acf(auto)
 
-    def _set_acf(self, blocks, auto):
-        self.bbc1I, self.bbc2I, self.bbc3I, self.bbc4I = blocks
-        self.bbc4I[1312:1315] = [self.bbc4I[1311]] * 3
+    def _set_acf(self, auto):
         auto[3, 1312:1315] = auto[3, 1311]
         self.auto = auto
+        if not getattr(self, "_omit_acf_lists", False):
+            self.bbc1I, self.bbc2I, self.bbc3I, self.bbc4I = auto.tolist()
 
     def _acf_sample_error(self, index, reason):
         bbc, sample = divmod(index, self.no_of_channels)
         return self._input_error(f"ACF BBC slot {bbc + 1}, sample {sample + 1}", reason)
 
-    def _convert_acf_blocks(self, lines, split):
-        rows = iter(lines)
-        column = itemgetter(1)
-        blocks = []
-        for bbc in range(4):
-            samples = []
-            blocks.append(samples)
-            tokens = map(column, map(split, islice(rows, self.no_of_channels)))
+    def _acf_values(self, lines, count):
+        for index, line in enumerate(islice(lines, count)):
             try:
-                # Extend retains the successfully converted prefix if a token is malformed.
-                samples.extend(map(float, tokens))
+                value = float(line.split()[1])
             except (IndexError, ValueError) as exc:
-                for slot, block in enumerate(blocks):
-                    nonfinite = np.flatnonzero(~np.isfinite(block))
-                    if nonfinite.size:
-                        index = slot * self.no_of_channels + int(nonfinite[0])
-                        raise self._acf_sample_error(index, "sample must be finite") from None
-                index = bbc * self.no_of_channels + len(samples)
                 raise self._acf_sample_error(index, "expected a numeric sample in column 2") from exc
-        return blocks
+            if not isfinite(value):
+                raise self._acf_sample_error(index, "sample must be finite")
+            yield value
 
     def _header_fields(self, lines, index, field, count, *, exact=False):
         if index >= len(lines):
