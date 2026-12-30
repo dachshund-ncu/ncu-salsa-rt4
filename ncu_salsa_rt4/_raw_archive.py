@@ -1,12 +1,17 @@
 """One-pass validation and extraction of bzip2-compressed raw scan archives."""
 
-import bz2
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, fields
 import io
 import ntpath
 import os
 from pathlib import PureWindowsPath
 import tarfile
+
+from ._raw_decoder import (
+    ArchiveDecoder, _CHUNK_SIZE, _RandomizedBlock,
+    select_reader, standard_reader,
+)
 
 
 @dataclass(frozen=True)
@@ -52,48 +57,6 @@ class _LimitedReader:
         self.total += len(data)
         _check_limit(self.name, self.limit, self.total)
         return data
-
-
-_CHUNK_SIZE = 64 * 1024
-
-
-class _Bzip2Reader(io.RawIOBase):
-    """Decode bounded chunks and verify every bzip2 stream through its checksum."""
-
-    def __init__(self, source):
-        super().__init__()
-        self.source = source
-        self.decoder = None
-        self.pending = b""
-
-    def readable(self):
-        return True
-
-    def readinto(self, buffer):
-        if not buffer:
-            return 0
-        while True:
-            if self.decoder is None:
-                self.pending = self.pending or self.source.read(_CHUNK_SIZE)
-                if not self.pending:
-                    return 0
-                self.decoder = bz2.BZ2Decompressor()
-            if self.decoder.needs_input:
-                self.pending = self.pending or self.source.read(_CHUNK_SIZE)
-                if not self.pending:
-                    raise tarfile.ReadError("Truncated bzip2 stream")
-
-            try:
-                data = self.decoder.decompress(self.pending, max_length=len(buffer))
-            except OSError as exc:
-                raise tarfile.ReadError("Invalid bzip2 stream") from exc
-            self.pending = b""
-            if self.decoder.eof:
-                self.pending = self.decoder.unused_data
-                self.decoder = None
-            if data:
-                buffer[:len(data)] = data
-                return len(data)
 
 
 def _tarinfo_type(limits):
@@ -165,7 +128,12 @@ def _data_filter(member, directory):
     return filtered
 
 
-def _extract_members(archive, directory, limits):
+def _remove_created(path, remove):
+    with suppress(FileNotFoundError, NotADirectoryError):
+        remove(path)
+
+
+def _extract_members(archive, directory, limits, rollback):
     names = set()
     paths = []
     logical_bytes = 0
@@ -190,6 +158,14 @@ def _extract_members(archive, directory, limits):
         destination = os.path.join(directory, *parts)
         if os.path.lexists(destination):
             raise ValueError(f"Archive destination collision: {member.name!r}")
+        # Register the file before tarfile starts writing. A decoder error
+        # can arrive halfway through a member. Preserve all pre-existing paths.
+        parent = directory
+        for part in parts[:-1]:
+            parent = os.path.join(parent, part)
+            if not os.path.lexists(parent):
+                rollback.callback(_remove_created, parent, os.rmdir)
+        rollback.callback(_remove_created, destination, os.unlink)
         try:
             canonical = member.replace(name="/".join(parts), deep=False)
             archive.extract(canonical, path=directory, filter=_data_filter)
@@ -204,22 +180,45 @@ def _extract_members(archive, directory, limits):
     return paths
 
 
-def unpack_archive(filename, directory, limits):
-    directory = os.path.abspath(directory)
-    with open(filename, "rb") as source:
-        _check_limit("max_compressed_bytes", limits.max_compressed_bytes,
-                     os.fstat(source.fileno()).st_size)
-        compressed = _LimitedReader(source, "max_compressed_bytes", limits.max_compressed_bytes)
-        with io.BufferedReader(_Bzip2Reader(compressed)) as decoded:
+def _extract(reader, filename, directory, limits):
+    # Unwind the decoder and every path from this attempt before retrying.
+    with ExitStack() as rollback:
+        with io.BufferedReader(reader) as decoded:
             expanded = _LimitedReader(decoded, "max_expanded_bytes", limits.max_expanded_bytes)
             with tarfile.open(
                 fileobj=expanded, mode="r|", bufsize=_CHUNK_SIZE, errorlevel=2,
                 tarinfo=_tarinfo_type(limits),
             ) as archive:
-                paths = _extract_members(archive, directory, limits)
+                paths = _extract_members(archive, directory, limits, rollback)
+        if not paths:
+            raise ValueError(f"Archive contains no scan files: {filename}")
+        if len(paths) % 2:
+            raise ValueError(f"Expected an even number of scans, got {len(paths)} in {filename}")
+        rollback.pop_all()
+        return paths
 
-    if not paths:
-        raise ValueError(f"Archive contains no scan files: {filename}")
-    if len(paths) % 2:
-        raise ValueError(f"Expected an even number of scans, got {len(paths)} in {filename}")
-    return paths
+
+def unpack_with_diagnostics(filename, directory, limits, *, decoder=None):
+    config = ArchiveDecoder.from_environment() if decoder is None else decoder
+    if not isinstance(config, ArchiveDecoder):
+        raise TypeError("decoder must be an ArchiveDecoder")
+    directory = os.path.abspath(directory)
+    with open(filename, "rb") as source:
+        _check_limit("max_compressed_bytes", limits.max_compressed_bytes,
+                     os.fstat(source.fileno()).st_size)
+        compressed = _LimitedReader(source, "max_compressed_bytes", limits.max_compressed_bytes)
+        reader, diagnostics = select_reader(compressed, config)
+        try:
+            paths = _extract(reader, filename, directory, limits)
+        except _RandomizedBlock:
+            # Only the indexed reader can signal this exact incompatibility.
+            # Replay the same fully counted bytes, even if the filename changed.
+            reader, diagnostics = standard_reader(
+                io.BytesIO(reader.payload), config, "historical randomized bzip2 block"
+            )
+            paths = _extract(reader, filename, directory, limits)
+    return paths, diagnostics
+
+
+def unpack_archive(filename, directory, limits, *, decoder=None):
+    return unpack_with_diagnostics(filename, directory, limits, decoder=decoder)[0]

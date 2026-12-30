@@ -86,7 +86,7 @@ cube = FitsCube(sys.argv[3], fits_files=[sys.argv[2]])
 assert spectrum.i_tab.size == 2048 and cube.get2_ddata_array().shape == (2048, 1)
 assert not {
     "ncu_salsa_rt4.scan", "ncu_salsa_rt4.scan_set", "ncu_salsa_rt4.scan_merged",
-    "ncu_salsa_rt4._raw_archive", "ncu_salsa_rt4._solar_lsr", "mpmath", "barycorrpy",
+    "indexed_bzip2", "ncu_salsa_rt4._raw_decoder", "ncu_salsa_rt4._raw_archive", "ncu_salsa_rt4._solar_lsr", "mpmath", "barycorrpy",
 } & sys.modules.keys()
 assert not any(item.is_file() for item in Path(sys.argv[3]).rglob("*"))
 """, top_level_first, FIXTURES / "fits_files/cepa_58341422_AVR.fits", tmp_path,

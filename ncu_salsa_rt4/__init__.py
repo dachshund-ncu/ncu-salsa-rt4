@@ -10,6 +10,10 @@ if TYPE_CHECKING:
         AstronomyInitializationError as AstronomyInitializationError,
         initialize_astronomy as initialize_astronomy,
     )
+    from ._raw_decoder import (
+        ArchiveDecoder as ArchiveDecoder, ArchiveDecoderError as ArchiveDecoderError,
+        DecoderDiagnostics as DecoderDiagnostics,
+    )
     from ._raw_archive import ArchiveLimitError as ArchiveLimitError, ArchiveLimits as ArchiveLimits
     from .scan import ScanLoadError as ScanLoadError
     from .scan_set import ScanSet as ScanSet
@@ -104,6 +108,9 @@ _EXPORTS = {
     "AstronomyDiagnostics": "astronomy",
     "AstronomyInitializationError": "astronomy",
     "initialize_astronomy": "astronomy",
+    "ArchiveDecoder": "_raw_decoder",
+    "ArchiveDecoderError": "_raw_decoder",
+    "DecoderDiagnostics": "_raw_decoder",
     "ArchiveLimitError": "_raw_archive",
     "ArchiveLimits": "_raw_archive",
     "ScanLoadError": "scan",

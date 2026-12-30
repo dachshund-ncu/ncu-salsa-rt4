@@ -3,6 +3,44 @@
 
 NCU SALSA is a high-performance Python library developed for processing of the spectroscopic data from autocorrelator correlators. It provides a specialized pipeline for transforming raw autocorrelation functions (ACF) into calibrated, Doppler-corrected power spectra.
 
+## RAW archive decoding
+
+`ScanSet` reads unchanged .tar.bz2 observations. The default `auto` policy
+uses indexed-bzip2 2.1.0 when possible. The normal install requests this
+wheel on the supported CPython targets listed in pyproject.toml. FITS reads
+do not import the decoder. Configure individual loads with immutable options.
+
+```python
+from ncu_salsa_rt4 import ArchiveDecoder, ScanSet
+
+observation = ScanSet(path, compact_memory=True, decoder=ArchiveDecoder("auto", threads=4))
+print(observation.archive_diagnostics)
+```
+
+With no explicit options the process launch settings are
+`SALSA_RAW_DECODER=auto` and `SALSA_RAW_THREADS=4` by default. Keep these
+defaults for Desktop. For Online set `SALSA_RAW_THREADS=1` in the service
+environment **before starting the server and workers**, including upload
+validation. Use explicit options for concurrent per-request choices.
+Threads must be positive and are capped by the available CPU count and
+affinity. Configure lower worker or container budgets explicitly.
+
+- `stdlib` forces the original streaming reader with one thread.
+- `indexed` requires a compatible archive and extension. Selection failures
+  raise `ArchiveDecoderError`. Input integrity and resource errors still fail.
+- `auto` selects stdlib if the extension is missing or incompatible, or if
+  the charged input exceeds the 16 MiB buffer, lacks a BZh9 header, shows
+  a possible second stream or uses historical block randomization. A late
+  randomized block discards the entire partial extraction and restarts from
+  the same counted bytes under the same checks. See
+  `archive_diagnostics.fallback_reason`. Other failures propagate without retry.
+
+Existing `archive_limits` apply independently of decoder choice. Expanded
+byte limits constrain decoded output and logical member sizes. Native
+block buffers can use substantially more memory. Allow headroom for
+parallel decoding and allocator retention. The compact path omits the
+four diagnostic input lists while ordinary scans retain independent copies.
+
 ## Spectral profile uncertainties in 0.8.0 (RT4-069)
 
 Use the experimental [native profile API](docs/profile-uncertainty.md) to

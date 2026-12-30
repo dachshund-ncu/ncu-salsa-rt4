@@ -9,12 +9,20 @@ import tempfile
 
 import pytest
 
-from ncu_salsa_rt4 import ArchiveLimitError, ArchiveLimits, ScanSet
+from ncu_salsa_rt4 import ArchiveDecoderError, ArchiveLimitError, ArchiveLimits, ScanSet
 from .test_input_validation import make_archive
 
 
+@pytest.fixture(params=["auto", "stdlib", "indexed"])
+def policy(request, monkeypatch):
+    if request.param == "indexed":
+        pytest.importorskip("indexed_bzip2")
+    monkeypatch.setenv("SALSA_RAW_DECODER", request.param)
+    return request.param
+
+
 @pytest.fixture
-def capture_parser(tmp_path, monkeypatch):
+def capture_parser(tmp_path, monkeypatch, policy):
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
@@ -146,10 +154,15 @@ def test_sparse_scans_are_bounded_by_logical_size(tmp_path, capture_parser):
     assert capture_parser == [[(Path("sparse"), bytes(32768) + b"ab"), (Path("second"), b"")]]
 
 
-def test_accepts_concatenated_bzip2_streams(tmp_path, capture_parser):
+def test_accepts_concatenated_bzip2_streams(tmp_path, capture_parser, policy):
     path = make_archive(tmp_path / "input.tar.bz2", [("first", b"1"), ("second", b"2")])
     raw = bz2.decompress(path.read_bytes())
     path.write_bytes(bz2.compress(raw[:700]) + bz2.compress(raw[700:]))
+    if policy == "indexed":
+        with pytest.raises(ArchiveDecoderError, match="concatenated"):
+            ScanSet(path)
+        assert not capture_parser
+        return
     ScanSet(path)
     assert capture_parser == [[(Path("first"), b"1"), (Path("second"), b"2")]]
 
@@ -214,7 +227,7 @@ def test_strict_bzip2_integrity(tmp_path, capture_parser, damage):
     assert capture_parser == []
 
 
-def test_empty_streams_and_actual_compressed_bytes(tmp_path, capture_parser, monkeypatch):
+def test_empty_streams_and_actual_compressed_bytes(tmp_path, capture_parser, monkeypatch, policy):
     from unittest.mock import Mock
     from ncu_salsa_rt4 import _raw_archive
 
@@ -228,6 +241,10 @@ def test_empty_streams_and_actual_compressed_bytes(tmp_path, capture_parser, mon
         m.setattr(_raw_archive, "os", fake_os)
         with pytest.raises(ArchiveLimitError, match="max_compressed_bytes"):
             ScanSet(path, archive_limits=ArchiveLimits(max_compressed_bytes=len(data) - 1))
+    if policy == "indexed":
+        with pytest.raises(ArchiveDecoderError, match="concatenated"):
+            ScanSet(path, archive_limits=ArchiveLimits(max_compressed_bytes=len(data)))
+        return
     ScanSet(path, archive_limits=ArchiveLimits(max_compressed_bytes=len(data)))
     assert capture_parser == [[(Path("first"), b"1"), (Path("second"), b"2")]]
 
