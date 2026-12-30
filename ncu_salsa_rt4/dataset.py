@@ -21,6 +21,12 @@ if TYPE_CHECKING:
     from ._process_fits import FitsIngestionPool
 
 
+# Two different scalar epochs establish that batching is useful. Leave
+# at least two more inputs to amortize vector UTC and clipping setup.
+_MIN_BATCH_FILES = 4
+_SHORT_BLOCK = 16
+
+
 @dataclass(frozen=True, slots=True)
 class ExcludedObservation:
     input_index: int
@@ -118,8 +124,10 @@ class SpectralDataset:
         pool = _AxisPool()
         records = []
         context = _NativeDecode()
-        # Leave streams, short loads and worker-specific caching alone.
-        allow_batch = workers == 1 and len(admitted) >= _UTC_BLOCK and all(
+        # Keep the full working block for long series. Cap temporary
+        # clipping arrays for the newly eligible short path transactions.
+        block_size = _SHORT_BLOCK if len(admitted) < _UTC_BLOCK else _UTC_BLOCK
+        allow_batch = workers == 1 and len(admitted) >= _MIN_BATCH_FILES and all(
             isinstance(path, str) for path in admitted
         )
         pending = []
@@ -146,12 +154,13 @@ class SpectralDataset:
                     if context.batch_utc:
                         # Bound transient native adapters even for wide tables.
                         pending_bytes += spectrum._decode_bytes
-                    if not context.batch_utc or len(pending) == _UTC_BLOCK or pending_bytes >= 4 * 1024**2:
+                    if not context.batch_utc or len(pending) == block_size or pending_bytes >= 4 * 1024**2:
                         publish_block()
                         pending_bytes = 0
                         # The scalar cache already handles repeated observations
                         # cheaply. Start batching only once the epoch varies.
-                        if allow_batch and not context.batch_utc and spectrum.isotime != records[0].metadata.iso_time:
+                        if (allow_batch and not context.batch_utc and len(admitted) - len(records) >= 2
+                                and spectrum.isotime != records[0].metadata.iso_time):
                             context.batch_utc = True
                 if pending:
                     publish_block()

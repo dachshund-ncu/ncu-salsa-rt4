@@ -150,3 +150,82 @@ def test_clipped_block_tail_and_heterogeneous_widths(tmp_path):
         batch.add(path)
     expected = [FitsSpectrum(str(p)).noise_diagnostics for p in files]
     assert [s.noise_diagnostics for s in batch.finish()] == expected*23
+
+
+def test_native_short_admission_and_working_blocks(tmp_path, monkeypatch):
+    from ncu_salsa_rt4 import fits_spectrum
+
+    first = fixture(tmp_path / "first.fits", date="2020-01-01T00:00:00")
+    second = fixture(tmp_path / "second.fits", date="2021-01-01T00:00:00")
+    blocks = []
+    complete = fits_spectrum._complete_noise
+
+    def observe(pending):
+        blocks.append(len(pending))
+        complete(pending)
+
+    monkeypatch.setattr(fits_spectrum, "_complete_noise", observe)
+    for count, expected in [(3, []), (4, [2]), (32, [16, 14]), (63, [16, 16, 16, 13]),
+                            (64, [62]), (65, [63]), (67, [64, 1])]:
+        blocks.clear()
+        ds = SpectralDataset.from_fits([first, second] + [first] * (count - 2))
+        assert blocks == expected
+        assert [r.identity.input_index for r in ds] == [0, *range(2, count), 1]
+    blocks.clear()
+    SpectralDataset.from_fits([first] * 30 + [second, first])
+    SpectralDataset.from_fits([first, second, first, tmp_path / "skip"], flagged_names=["skip"])
+    assert not blocks
+    batch = FitsSpectrumBatch()
+    for path in [first, second] * 16:
+        batch.add(path)
+    assert len(batch.finish()) == 32
+    assert blocks == [32]
+    assert batch.noise_workspace_bytes(32) == 32 * 160 * 1024
+
+
+def test_concurrent_short_transactions_and_scalar_stream(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from io import BytesIO
+    from werkzeug.datastructures import FileStorage
+    from ncu_salsa_rt4._fits_loading import parallel_fits_supported
+
+    dates = ["2016-12-31T23:59:58", "2016-12-31T23:59:59", "2016-12-31T23:59:60",
+             "2017-01-01T00:00:00", "2017-01-01T00:00:00.000001"]
+    paths = [fixture(tmp_path / f"{i}.fits", n=1024 if i != 3 else 600, shift=i, date=t)
+             for i, t in enumerate(dates)]
+    sources = paths * 3
+    expected = [FitsSpectrum(str(p)) for p in paths]
+    with ThreadPoolExecutor(max_workers=2 if parallel_fits_supported() else 1) as pool:
+        a, b = pool.map(SpectralDataset.from_fits, [sources, sources])
+    upload = FileStorage(stream=BytesIO(paths[-1].read_bytes()), filename=paths[-1].name)
+    mixed = SpectralDataset.from_fits([*sources[:-1], upload], max_workers=3)
+    assert mixed.loading_workers == 1
+    assert a[0].metadata is not b[0].metadata
+    for ds in (a, b, mixed):
+        for record in ds:
+            scalar = expected[record.identity.input_index % len(paths)]
+            assert_legacy_rows(scalar, record)
+            assert record.metadata.header_cards == scalar._header_cards
+            assert np.float64(record.metadata.mjd).tobytes() == np.float64(scalar.mjd).tobytes()
+            assert record.rms == scalar.to_record().rms
+
+
+def test_short_pending_failure_releases_transaction(tmp_path, monkeypatch):
+    from ncu_salsa_rt4._fits_metadata import _NativeDecode
+
+    a = fixture(tmp_path / "a.fits", date="2020-01-01T00:00:00")
+    b = fixture(tmp_path / "b.fits", date="2021-01-01T00:00:00")
+    bad = fixture(tmp_path / "bad.fits", date="2021-02-31T00:00:00")
+    closed = []
+    original = _NativeDecode.close
+
+    def close(context):
+        original(context)
+        closed.append(context)
+
+    monkeypatch.setattr(_NativeDecode, "close", close)
+    with pytest.raises(FitsLoadError, match="bad.fits.*DATE-OBS") as failure:
+        SpectralDataset.from_fits([a, b, b, bad, tmp_path / "missing.fits"])
+    assert failure.value and len(closed) == 1 and closed[0].batch_utc
+    assert not closed[0].metadata._cards and not closed[0].timestamps._values
+    assert len(SpectralDataset.from_fits([a, b, b, a])) == 4
