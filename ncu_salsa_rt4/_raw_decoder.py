@@ -38,12 +38,16 @@ class ArchiveDecoder:
 
 @dataclass(frozen=True)
 class DecoderDiagnostics:
-    """Actual backend and budget for one successful extraction."""
+    """Extraction details. Scan positions count regular files from one."""
 
     policy: str
     backend: str
     threads: int
     fallback_reason: str | None = None
+    original_scan_count: int | None = None
+    retained_scan_count: int | None = None
+    discarded_scan_position: int | None = None
+    discarded_scan_name: str | None = None
 
 
 class ArchiveDecoderError(tarfile.ReadError):

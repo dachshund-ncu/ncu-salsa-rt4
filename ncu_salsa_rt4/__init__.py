@@ -14,7 +14,10 @@ if TYPE_CHECKING:
         ArchiveDecoder as ArchiveDecoder, ArchiveDecoderError as ArchiveDecoderError,
         DecoderDiagnostics as DecoderDiagnostics,
     )
-    from ._raw_archive import ArchiveLimitError as ArchiveLimitError, ArchiveLimits as ArchiveLimits
+    from ._raw_archive import (
+        ArchiveLimitError as ArchiveLimitError, ArchiveLimits as ArchiveLimits,
+        UnpairedScanWarning as UnpairedScanWarning,
+    )
     from .scan import ScanLoadError as ScanLoadError
     from .scan_set import ScanSet as ScanSet
     from .fits_spectrum import FitsLoadError as FitsLoadError, FitsSpectrum as FitsSpectrum
@@ -113,6 +116,7 @@ _EXPORTS = {
     "DecoderDiagnostics": "_raw_decoder",
     "ArchiveLimitError": "_raw_archive",
     "ArchiveLimits": "_raw_archive",
+    "UnpairedScanWarning": "_raw_archive",
     "ScanLoadError": "scan",
     "ScanSet": "scan_set",
     "FitsLoadError": "fits_spectrum",

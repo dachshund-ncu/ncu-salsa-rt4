@@ -44,7 +44,8 @@ def phases(k=4096, bandwidth=4., offset=0., *, on_off=False, detune=0., seed=Non
         yield np.array(rows)
 
 
-def raw_archive(path, *, on_off=False, offset=0, switch=False, dc=False):
+def raw_archive(path, *, on_off=False, offset=0, switch=False, dc=False,
+                bandwidth=4., first_if=700., detune=0., seed=None, rest=6600.):
     """Two pairs of synthetic 3-level counter records for a stationary test observer.
 
     Small correlations on a white pedestal. This exercises the count decoder and
@@ -70,11 +71,27 @@ DATA2 0 0 0 0
 DATA3 0 0 0 0
 DATA4 0 0 0 0
 """
+    # The mixer crosses neither LO nor Nyquist on either FS phase.
+    video = bandwidth * (np.array([.5, -.5] * 2) + detune / 4096)
+    if abs(first_if) <= bandwidth:
+        raise ValueError("First IF must exceed the test bandwidth in magnitude")
+    bbc = abs(first_if - video)
+    if dc:
+        bbc[2] = abs(first_if + bandwidth / 4)
+    # Preserve the original integral tokens of the default counter fixture.
+    def token(value):
+        return str(int(value)) if float(value).is_integer() else str(value)
+
+    header = header.replace("6600", token(rest)).replace("5900", token(rest - first_if))
+    header = header.replace("BW 4 4 4 4", "BW " + " ".join([token(bandwidth)] * 4))
     with tarfile.open(path, 'x:bz2') as archive:
-        for i, rows in enumerate(list(phases(offset=offset, on_off=on_off)) * 2):
-            text = header.replace("698 702 698 702", "698 702 701 702") if dc else header
-            if switch and i >= 2:
-                text = text.replace("698 702 698 702", "702 698 702 698")
+        pair = list(phases(bandwidth=bandwidth, offset=offset, on_off=on_off,
+                           detune=detune, seed=seed))
+        for i, rows in enumerate(pair * 2):
+            swap = switch and i >= 2
+            tuning = bbc[[1, 0, 3, 2]] if swap else bbc
+            text = header.replace("698 702 698 702", " ".join(map(token, tuning)))
+            if swap:
                 rows = rows[[1, 0, 3, 2]]
             data = io.StringIO(text)
             data.seek(0, 2)

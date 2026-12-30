@@ -87,7 +87,7 @@ def test_archive_extracts_nested_regular_files_in_archive_order(tmp_path):
     assert (outside / "sentinel").read_bytes() == b"untouched"
 
 
-@pytest.mark.parametrize("kind", ["empty", "odd", "truncated", "corrupt"])
+@pytest.mark.parametrize("kind", ["empty", "single", "truncated", "corrupt"])
 def test_failed_archive_removes_scratch_and_allows_next_extraction(kind, tmp_path, monkeypatch):
     from ncu_salsa_rt4 import ScanSet
 
@@ -98,7 +98,7 @@ def test_failed_archive_removes_scratch_and_allows_next_extraction(kind, tmp_pat
     expected = ValueError
     if kind == "empty":
         make_archive(archive, [])
-    elif kind == "odd":
+    elif kind == "single":
         make_archive(archive, [("one", b"one")])
     elif kind == "corrupt":
         archive.write_bytes(b"not a compressed archive")
@@ -109,7 +109,7 @@ def test_failed_archive_removes_scratch_and_allows_next_extraction(kind, tmp_pat
         compressed = archive.read_bytes()
         archive.write_bytes(compressed[:len(compressed) // 2])
         expected = tarfile.ReadError
-    with pytest.raises(expected):
+    with pytest.raises(expected, match="complete pair" if kind in ("empty", "single") else None):
         ScanSet(str(archive))
     assert not list(scratch.iterdir())
 
@@ -192,6 +192,7 @@ def test_raw_parser_rejects_malformed_positional_input(raw_lines, damage, field,
     (1, 4, "91", "RADEC declination degrees"),
     (1, 5, "65", "RADEC declination minutes"),
     (1, 6, "-1", "RADEC declination seconds"),
+    (1, 6, "60", "RADEC declination seconds"),
     (2, 1, "361", "AZEL azimuth"),
     (2, 2, "-91", "AZEL elevation"),
     (4, 1, "-0.5", "UTST UTC hours"),

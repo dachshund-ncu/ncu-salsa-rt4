@@ -54,7 +54,7 @@ def test_defaults_and_worker_override(native, sample, tmp_path, monkeypatch):
     assert ArchiveDecoder.from_environment() == ArchiveDecoder("auto", 4)
     monkeypatch.setenv("SALSA_RAW_THREADS", "1")
     assert unpack(sample, tmp_path / "a", ArchiveLimits())[1] == decoder.DecoderDiagnostics(
-        "auto", "indexed", 1
+        "auto", "indexed", 1, original_scan_count=2, retained_scan_count=2
     )
     monkeypatch.setenv("SALSA_RAW_DECODER", "stdlib")
     assert unpack(sample, tmp_path / "b", ArchiveLimits())[1].backend == "stdlib"
@@ -89,11 +89,15 @@ def test_preselection(native, sample, tmp_path, monkeypatch, variant):
     assert contents(result) == [b"first", b"second"]
 
 
-def test_retry_discards_partial_output_and_replays_counted_input(native, tmp_path, monkeypatch):
+@pytest.mark.parametrize("count", (2, 3))
+def test_retry_discards_partial_output_and_replays_counted_input(native, tmp_path, monkeypatch, count, recwarn):
+    from ncu_salsa_rt4 import UnpairedScanWarning
+
     data = bytes(range(256)) * 2000
-    sample = make_archive(tmp_path / "input", [("a/one", b"1"), ("a/two", data)])
+    members = [("a/one", b"1"), ("a/two", data), ("a/last", b"bad DAT")]
+    sample = make_archive(tmp_path / "input", members[:count])
     limits = ArchiveLimits(sample.stat().st_size, len(bz2.decompress(sample.read_bytes())),
-                           len(data), 2, 2)
+                           len(data), count, count)
     dest = tmp_path / "out"
     dest.mkdir()
     sentinel = dest / "existing"
@@ -121,6 +125,9 @@ def test_retry_discards_partial_output_and_replays_counted_input(native, tmp_pat
     monkeypatch.setattr(decoder._IndexedReader, "readinto", interrupted)
     monkeypatch.setattr(decoder, "_Bzip2Reader", retry)
     result = unpack(sample, dest, limits, decoder=ArchiveDecoder())
+    warnings = [w.message for w in recwarn if w.category is UnpairedScanWarning]
+    assert [w.diagnostics for w in warnings] == ([result[1]] if count == 3 else [])
+    assert not (dest / "a/last").exists()
     assert contents(result) == [b"1", data] and calls == [1]
     assert result[1].backend == "stdlib" and "randomized" in result[1].fallback_reason
     assert sentinel.read_bytes() == b"keep"

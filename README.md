@@ -35,6 +35,21 @@ affinity. Configure lower worker or container budgets explicitly.
   the same counted bytes under the same checks. See
   `archive_diagnostics.fallback_reason`. Other failures propagate without retry.
 
+RAW DAT `RADEC` accepts exactly 60 integer seconds of right ascension
+with valid hours and minutes. SALSA carries the minute before computing
+decimal hours and `SRC_RA`, including the wrap from 23h59m60s to 00h00m00s.
+Declination and time fields retain their own validation rules.
+
+RAW pairing uses regular files in archive order. At least two scans are
+required. After validating the entire archive, SALSA drops only a final
+unpaired scan before reading any DAT, including for AUTO. It does not infer
+internal gaps. `archive_diagnostics` records `original_scan_count`,
+`retained_scan_count`, and, for an odd count, `discarded_scan_position`
+(one-based) and `discarded_scan_name` (relative to the archive root).
+Each such opening emits one `UnpairedScanWarning` with the same
+`diagnostics`, available even if a retained DAT later fails. Tsys selection
+applies separately to the retained pairs.
+
 Existing `archive_limits` apply independently of decoder choice. Expanded
 byte limits constrain decoded output and logical member sizes. Native
 block buffers can use substantially more memory. Allow headroom for
