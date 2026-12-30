@@ -23,6 +23,7 @@ from os import fspath
 
 from .scientific_contracts import RestFrequencyPolicy, RestFrequencyRecord
 from .transitions import TransitionRegistry, _bind_registry
+from .tsys import hard_rejection_reason
 
 # Historical RT4 tuning algorithm, including the disputed last entry.
 _LEGACY_REST_MHZ = (
@@ -744,9 +745,14 @@ class Scan:
         """
         self.original_tsys_k = tuple(map(float, self.tsys))
         self.tsys_substituted = tuple(value < 0 for value in self.original_tsys_k)
+        # Capture the decision before the historical mK conversion loses the sign.
+        self.tsys_hard_reasons = tuple(
+            hard_rejection_reason(k, replaced)
+            for k, replaced in zip(self.original_tsys_k, self.tsys_substituted, strict=True)
+        )
         for i in range(len(self.auto)):
             self.tsys[i] = self.tsys[i] * 1000.0
-            if self.tsys[i] < 0.0:
+            if self.tsys_substituted[i]:
                 self.tsys[i] = 1000.0 * 1000.0
 
     def perform_fourier_transform(self) -> None:

@@ -106,3 +106,49 @@ def test_g23_unusable_slot_does_not_block_others(tmp_path):
     destination = tmp_path / "valid.fits"
     write_reduced_fits(valid.product, destination, producer_release=None)
     assert FitsSpectrum(str(destination)).tsys > 0
+
+
+@pytest.mark.parametrize("member", [0, 1], ids=["first", "second"])
+@pytest.mark.parametrize("value,reason", [
+    ("-7", "nonpositive, substituted"), ("nan", "nonfinite"), ("0", "nonpositive"),
+    ("inf", "nonfinite"), ("-inf", "nonfinite, substituted"),
+])
+def test_raw_hard_rejection_precedes_override_and_plan(tmp_path, records, member, value, reason):
+    path = synthetic_archive(tmp_path / "input.tar.bz2", records, {
+        member: {15: f"TSYS {value} 20 1000 20"},
+        1 - member: {15: "TSYS 20 20 20 20"},
+    })
+    with reference_astronomy(load_manifest()):
+        raw = ScanSet(path, False, allow_nonfinite_tsys=True)
+    view = api.prepare_observation(raw)
+    scan = raw.scans[member]
+    assert scan.tsys_hard_reasons[0] == f"hard rejection ({reason})"
+    assert not scan.tsys_hard_reasons[2]
+    if value.startswith("-"):
+        assert scan.tsys[0] == scan.tsys[2] == 1_000_000
+        assert scan.tsys_substituted == (True, False, False, False)
+    recipe = plan(2, left=1)
+    for maximum in (None, 2000):
+        checks = view.check_tsys(0, 1, max_tsys_k=maximum)
+        failed = checks[member]
+        assert failed.hard_reason == failed.reason == scan.tsys_hard_reasons[0]
+        assert f"Scan {member + 1}, BBC slot 1, Tsys {value} K" in failed.summary
+        assert not checks[1 - member].reason
+        with pytest.raises(ValueError, match="hard rejection"):
+            api.reduce_observation(view, replace(recipe, lhc=replace(recipe.lhc, max_tsys_k=maximum)))
+        view.require_tsys(0, 2, max_tsys_k=maximum)
+        view.require_tsys(1, 1, max_tsys_k=maximum)
+
+    # A finite fitted row cannot resurrect an invalid pair at stack admission.
+    valid = api.reduce_scan(view, 1, recipe.lhc.scans[1]).contribution
+    with pytest.raises(ValueError, match="hard rejection"):
+        api.stack_scans(view, 1, [replace(valid, pair_index=0)], max_tsys_k=2000)
+    assert view.check_tsys(0, 3)[member].reason == "exceeds limit"
+    view.require_tsys(0, 3, max_tsys_k=2000)
+
+
+def test_second_hard_failure_takes_priority_over_first_threshold_failure():
+    first = TsysReading(0, 1, 71, False, "ch3oh_6668").check()
+    second = TsysReading(1, 1, -7, True, "ch3oh_6668").check()
+    assert not first.hard_reason
+    assert rejection_reason((first, second)) == second.summary

@@ -15,6 +15,19 @@ def maximum_override(value: float | None) -> float | None:
     return float(value) or None
 
 
+def hard_rejection_reason(measured_k: float, substituted: bool) -> str:
+    """Classify the original reading in K independently of the upper threshold."""
+    if not isfinite(measured_k):
+        invalid = "nonfinite"
+    elif measured_k <= 0:
+        invalid = "nonpositive"
+    else:
+        invalid = ""
+    if substituted:
+        invalid = f"{invalid}, substituted" if invalid else "substituted"
+    return f"hard rejection ({invalid})" if invalid else ""
+
+
 @dataclass(frozen=True, slots=True)
 class TsysReading:
     """One raw occurrence, using a zero-based scan index and one-based slot."""
@@ -26,19 +39,10 @@ class TsysReading:
     transition_id: str | None
 
     def check(self, max_tsys_k: float | None = None) -> "TsysCheck":
+        hard_reason = hard_rejection_reason(self.measured_k, self.substituted)
         override = maximum_override(max_tsys_k)
         limit = override or (70.0 if self.transition_id == "ch3oh_6668" else 300.0)
-        if not isfinite(self.measured_k):
-            reason = "nonfinite"
-        elif self.substituted:
-            reason = "substituted"
-        elif self.measured_k <= 0:
-            reason = "nonpositive"
-        elif self.measured_k > limit:
-            reason = "exceeds limit"
-        else:
-            reason = ""
-        return TsysCheck(self, limit, "manual" if override else "automatic", reason)
+        return TsysCheck(self, limit, "manual" if override else "automatic", hard_reason)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +50,13 @@ class TsysCheck:
     reading: TsysReading
     limit_k: float
     origin: str
-    reason: str
+    hard_reason: str
+
+    @property
+    def reason(self) -> str:
+        if self.hard_reason:
+            return self.hard_reason
+        return "exceeds limit" if self.reading.measured_k > self.limit_k else ""
 
     @property
     def summary(self) -> str:
@@ -59,8 +69,10 @@ class TsysCheck:
 
 
 def rejection_reason(checks: Iterable[TsysCheck]) -> str:
-    """Report each failed member. Never average, replace or clamp a measurement."""
-    return " · ".join(check.summary for check in checks if check.reason)
+    """A hard failure in either member takes precedence over both upper bounds."""
+    members = tuple(checks)
+    invalid = [check for check in members if check.hard_reason]
+    return " · ".join(check.summary for check in (invalid or members) if check.reason)
 
 
 def legacy_pair_reason(temperatures, max_tsys_k=None) -> str:
@@ -69,10 +81,11 @@ def legacy_pair_reason(temperatures, max_tsys_k=None) -> str:
     In this representation the historical 1000 K substitute is indistinguishable
     from a measurement. Real prepared scans carry the original and the flag.
     """
-    for i, value in enumerate(temperatures):
-        check = TsysReading(i, 1, value, value == 1000, None).check(max_tsys_k)
-        if check.reason == "exceeds limit":
-            return f"Raw-pair Tsys exceeds {check.limit_k:g} K"
+    checks = [TsysReading(i, 1, value, value == 1000, None).check(max_tsys_k)
+              for i, value in enumerate(temperatures)]
+    if any(check.hard_reason for check in checks):
+        return "Invalid Tsys in raw pair"
+    for check in checks:
         if check.reason:
-            return "Invalid Tsys in raw pair"
+            return f"Raw-pair Tsys exceeds {check.limit_k:g} K"
     return ""

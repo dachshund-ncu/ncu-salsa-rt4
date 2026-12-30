@@ -95,8 +95,13 @@ The existing mK and historical diagnostic arrays retain their prior meaning.
 
 Set `max_tsys_k` on each `PolarizationPlan` or pass it to `stack_scans` for
 one stack. A finite positive value overrides the maximum. `None` and zero
-restore automatic selection. Nonfinite, nonpositive and substituted readings
-always reject a RAW pair. The check neither edits the signal nor removes
+restore automatic selection. The reader records `tsys_hard_reasons` on the
+original values before mK conversion and fallback. A nonfinite, nonpositive
+or substituted member gives `check.hard_reason` precedence over both upper
+bounds. A 2000 K override can admit a genuine 1000 K measurement. It can
+never admit a negative reading displayed internally as 1000 K. For a valid
+measurement only, `check.reason` reports any upper-limit violation.
+The check neither edits the signal nor removes
 selected members silently. `reduce_scan` remains available for diagnosis.
 Call `prepared.require_tsys` before inference to avoid scoring an ineligible
 pair. Explicit plans and staged stacks validate membership independently.
