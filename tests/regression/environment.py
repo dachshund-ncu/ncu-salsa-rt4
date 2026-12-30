@@ -88,23 +88,25 @@ def reference_astronomy(manifest):
             bundled_b = iers.IERS_B.read(paths["IERS_B_bundled"])
             with patch.object(iers.IERS_B, "iers_table", bundled_b):
                 ut1 = iers.IERS_Auto.read(file=paths["IERS_A"])
-            # Astropy's table-local test clock. Replay at the first prediction
-            # in this verified snapshot, without changing any observation UTC
-            # or relaxing the live worker's predictive-age limit.
-            ut1._time_now = Time(ut1.meta["predictive_mjd"], format="mjd", scale="utc")
+            snapshot_time = Time(ut1.meta["predictive_mjd"], format="mjd", scale="utc")
             leap_seconds = iers.LeapSeconds.open(str(paths["leap_seconds"]))
             original_leap_seconds = erfa.leap_seconds.get().copy()
             try:
                 # Finish Astropy's one-time UTC initialization offline before
                 # installing the frozen leap seconds, as in the worker setup.
-                _ = ut1.time_now.tai
+                _ = snapshot_time.tai
                 # Preserve Phase 2's exact Bulletin C installation. The worker
                 # also retains earlier ERFA entries. Test its early epochs
                 # separately (see docs/barycentric-reproducibility-st2-2.md).
                 erfa.leap_seconds.set(leap_seconds)
                 with (
+                    # Astropy 7 delegates to Time.now and 8 calls it directly.
+                    # Give each age check a fresh Time without changing observation UTC.
+                    patch.object(Time, "now", snapshot_time.copy),
                     iers.earth_orientation_table.set(ut1),
                     iers.conf.set_temp("iers_degraded_accuracy", "error"),
+                    # PINT also sets this on first import. Restore the caller's setting.
+                    iers.conf.set_temp("auto_max_age", 15),
                     use_pint_polar_motion(polar_motion),
                 ):
                     yield polar_motion

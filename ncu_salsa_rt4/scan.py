@@ -509,32 +509,33 @@ class Scan:
         # 1. Batch Mean Calculation (last 240 channels)
         self.average = np.mean(auto_arr[:, 3857:], axis=1)
 
-        # 2. Extract first and second values (tau=0 and tau=1)
+        # 2. Extract the accumulation count and zero-lag sample
         self.auto0tab = auto_arr[:, 0]
         self.zero_lag_auto_raw = auto_arr[:, 1]  # Temporary raw values
 
-        # 3. Vectorized Math (Avoids 0-division using np.where)
-        self.multiple = np.where(self.average != 0,
-                                 np.round(self.auto0tab / self.average).astype(np.int64),
-                                 0)
+        # Select before dividing or converting. np.where evaluates both branches.
+        self.multiple = np.zeros(self.average.shape, dtype=np.int64)
+        valid = (self.average != 0) & np.isfinite(self.average) & np.isfinite(self.auto0tab)
+        self.multiple[valid] = np.round(self.auto0tab[valid] / self.average[valid]).astype(np.int64)
 
-        self.Nmax = np.where(self.multiple != 0,
-                             (self.auto0tab / self.multiple).astype(np.int64),
-                             0)
+        self.Nmax = np.zeros_like(self.multiple)
+        valid = self.multiple != 0
+        self.Nmax[valid] = (self.auto0tab[valid] / self.multiple[valid]).astype(np.int64)
 
-        self.bias0 = np.where(self.Nmax != 0,
-                              (self.average / self.Nmax) - 1,
-                              0.0)
+        self.bias0 = np.zeros(self.average.shape, dtype=np.float64)
+        valid = self.Nmax != 0
+        self.bias0[valid] = self.average[valid] / self.Nmax[valid] - 1
 
         # 4. Batch Bias Subtraction
         auto_arr -= self.Nmax[:, np.newaxis]
 
         # 5. Get corrected zero_lag_auto and r0
         self.zero_lag_auto = auto_arr[:, 1]
-        self.r0 = np.where(self.Nmax != 0, self.zero_lag_auto / self.Nmax, 0.0)
+        self.r0 = np.zeros_like(self.bias0)
+        np.divide(self.zero_lag_auto, self.Nmax, out=self.r0, where=valid)
 
         # 6. Normalization
-        nonzero_mask = self.zero_lag_auto != 0
+        nonzero_mask = (self.zero_lag_auto != 0) & np.isfinite(self.zero_lag_auto)
         # Create an output array of zeros
         norm_auto = np.zeros_like(auto_arr, dtype=np.float64)
         # Only divide where zero_lag_auto is non-zero
@@ -892,12 +893,8 @@ class Scan:
                 return correct_auto
 
     def __correct_acf_new(self) -> None:
-        # Ensure auto is a 2D numpy array: (4, N)
-        auto_arr = np.array(self.auto)
-
-        # Reshape scalar-per-row values to (4, 1) for 2D broadcasting
-        r0 = self.r0[:, np.newaxis]
-        r_mean = self.bias0[:, np.newaxis]
+        # Normalization already owns the input. All writes go to a fresh result.
+        auto_arr = np.asarray(self.auto)
 
         # Initialize output
         result = np.zeros_like(auto_arr)
@@ -908,7 +905,6 @@ class Scan:
         if np.any(row_mask_a):
             # Slice only the rows needed
             a_autof = auto_arr[row_mask_a]
-            a_r0 = self.r0[row_mask_a][:, np.newaxis]
             a_res = np.zeros_like(a_autof)
 
             r = np.clip(np.abs(a_autof), 0, 1.0)
@@ -954,26 +950,35 @@ class Scan:
             d = 0.01573239969731158 - 0.06572872697836053 * fac
             b_res[m_small] = (a + (b + (c + d * b_autof2) * b_autof2) * b_autof)[m_small]
 
-            # Mask 2: > 0.5
+            # Select before evaluating the two outer polynomials. The broadcast
+            # view pairs each selected sample with its own BBC's coefficient.
+            coefficients = np.broadcast_to(b_r0, b_autof.shape)
             m_pos = b_autof >= 0.5
             if np.any(m_pos):
-                b_res[m_pos] = (-1.1568973833585783 + 10.27012449073475 * b_autof - 27.537554958512125 * b_autof2
-                                + 40.54762923890069 * b_autof ** 3 - 28.758995213769058 * b_autof2 ** 2
-                                + 7.635693826008257 * b_autof ** 5
-                                + 0.218044850 * (0.53080867 - b_r0) * np.cos(3.12416 * (b_autof - 0.49721)))[m_pos]
+                x = b_autof[m_pos]
+                x2 = b_autof2[m_pos]
+                b_res[m_pos] = (
+                    -1.1568973833585783 + 10.27012449073475 * x - 27.537554958512125 * x2
+                    + 40.54762923890069 * x ** 3 - 28.758995213769058 * x2 ** 2
+                    + 7.635693826008257 * x ** 5
+                    + 0.218044850 * (0.53080867 - coefficients[m_pos]) * np.cos(3.12416 * (x - 0.49721))
+                )
 
-            # Mask 3: <= -0.5
             m_neg = b_autof <= -0.5
             if np.any(m_neg):
-                b_res[m_neg] = (-0.0007466171982634772 + b_autof * (1.2660000881004778 + b_autof2 * (
-                            -0.4237089538779861 + b_autof2 * (
-                                1.0910718879007775 + b_autof2 * (-1.452946181286572 + b_autof2 * 0.520334578982730))))
-                                + 0.22613222 * (0.53080867 - b_r0) * np.cos(3.11635 * (b_autof - 0.49595)))[m_neg]
+                x = b_autof[m_neg]
+                x2 = b_autof2[m_neg]
+                b_res[m_neg] = (
+                    -0.0007466171982634772 + x * (1.2660000881004778 + x2 * (
+                        -0.4237089538779861 + x2 * (
+                            1.0910718879007775 + x2 * (-1.452946181286572 + x2 * 0.520334578982730))))
+                    + 0.22613222 * (0.53080867 - coefficients[m_neg]) * np.cos(3.11635 * (x - 0.49595))
+                )
 
             result[row_mask_b] = b_res
 
         # Final cleanup and store
-        self.auto = np.nan_to_num(result, nan=0.0, posinf=0.0, neginf=0.0)
+        self.auto = np.nan_to_num(result, copy=False, nan=0.0, posinf=0.0, neginf=0.0)
 
     def __clip_level(
             self,

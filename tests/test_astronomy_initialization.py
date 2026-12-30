@@ -104,6 +104,35 @@ else:
 """, mode, kernel, cache=str(empty) if mode == "paths" else None)
 
 
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_reference_astronomy_restores_state(interrupt):
+    from contextlib import nullcontext
+
+    import erfa
+    import numpy as np
+    from astropy.time import Time
+    from astropy.utils import data, iers
+
+    from .regression.environment import reference_astronomy
+
+    clock = Time.now
+    leaps = erfa.leap_seconds.get().copy()
+    settings = data.conf.allow_internet, iers.conf.auto_download, iers.conf.auto_max_age
+    original = iers.IERS_B.read()
+    with iers.earth_orientation_table.set(original):
+        outcome = pytest.raises(RuntimeError, match="interrupt replay") if interrupt else nullcontext()
+        with outcome, reference_astronomy(load_manifest()):
+            table = iers.earth_orientation_table.get()
+            assert Time.now().utc.mjd == table.meta["predictive_mjd"]
+            assert iers.conf.auto_max_age == 15
+            if interrupt:
+                raise RuntimeError("interrupt replay")
+        assert iers.earth_orientation_table.get() is original
+    assert Time.now == clock
+    assert (data.conf.allow_internet, iers.conf.auto_download, iers.conf.auto_max_age) == settings
+    np.testing.assert_array_equal(erfa.leap_seconds.get(), leaps)
+
+
 def test_offline_worker_enforces_predictive_age(prepared):
     run_prepared(prepared, OFFLINE + """
 from math import isfinite
