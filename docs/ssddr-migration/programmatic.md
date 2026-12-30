@@ -82,3 +82,28 @@ calibrated, uncalibrated = example["interactive_edit"](raw, plan, 1, edited_base
 ```
 
 The example's interactive path prepares once, replaces one LHC contribution, reuses all other scan results and the RHC final row, and applies explicit table and manual factors. It then derives a new uncalibrated product from the same original unscaled final rows. [Independent observations, regressions and measurements](s6d-verification.md)
+
+## RAW system temperature admission (RT4-101)
+
+For each selected one-based BBC slot, `prepared.check_tsys(pair_index, slot)`
+returns two checks in raw scan order. Each uses that member's effective REST
+and bound registry. The inclusive maximum is 70 K for `ch3oh_6668` and
+300 K for every other or unidentified transition. Each check records the
+original reading, substitution flag, effective limit, origin and reason.
+`prepared.raw_tsys_k` shows the original kelvin values by slot and scan.
+The existing mK and historical diagnostic arrays retain their prior meaning.
+
+Set `max_tsys_k` on each `PolarizationPlan` or pass it to `stack_scans` for
+one stack. A finite positive value overrides the maximum. `None` and zero
+restore automatic selection. Nonfinite, nonpositive and substituted readings
+always reject a RAW pair. The check neither edits the signal nor removes
+selected members silently. `reduce_scan` remains available for diagnosis.
+Call `prepared.require_tsys` before inference to avoid scoring an ineligible
+pair. Explicit plans and staged stacks validate membership independently.
+
+SSDDR opts into `ScanSet(..., allow_nonfinite_tsys=True)` to retain other
+slots when a numeric temperature is nonfinite. The default parser remains
+strict. The compatibility adapter for supplied, already merged spectra
+without RAW provenance can have an entirely absent temperature column
+(all NaN). It warns when RAW admission is unavailable. A real `ScanSet`
+always carries RAW provenance, including when every reading is invalid.

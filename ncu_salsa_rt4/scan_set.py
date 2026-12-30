@@ -57,6 +57,7 @@ class ScanSet:
         decoder: ArchiveDecoder | None = None,
         rest_policy: RestFrequencyPolicy = RestFrequencyPolicy.LEGACY_BOUNDED,
         registry: TransitionRegistry | None = None,
+        allow_nonfinite_tsys: bool = False,
     ):
         """Reduce an observation, optionally releasing per-scan diagnostic buffers."""
         self._rest_policy = RestFrequencyPolicy(rest_policy)
@@ -66,6 +67,7 @@ class ScanSet:
         self.use_optimized_methods = use_optimized_methods
         self.use_multithreaded_utils = use_multithreaded_utils
         self.compact_memory = compact_memory
+        self.allow_nonfinite_tsys = allow_nonfinite_tsys
         self._decoder = decoder
         self._archive_limits = archive_limits if archive_limits is not None else DEFAULT_ARCHIVE_LIMITS
 
@@ -139,7 +141,7 @@ class ScanSet:
         load = Scan._load_compact if self.compact_memory else Scan
         return [
             load(filename, self.isOnOff, rest_policy=self.rest_policy, scan_index=i,
-                 registry=self.registry)
+                 registry=self.registry, allow_nonfinite_tsys=self.allow_nonfinite_tsys)
             for i, filename in enumerate(list_of_filenames)
         ]
 

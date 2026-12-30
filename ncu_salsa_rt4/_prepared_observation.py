@@ -16,6 +16,7 @@ from .reduced_product import ProductObservation, TuningDifference
 from .reduction import ReductionGrid, baseline_grid, grid_differences, reduction_grid
 from .scientific_contracts import RawReductionProvenance, RestFrequencyPolicy, RestFrequencyRecord
 from .transitions import TransitionRegistry, load_transition_registry
+from .tsys import TsysCheck, TsysReading, rejection_reason
 
 if TYPE_CHECKING:
     from .scan_set import ScanSet
@@ -49,6 +50,13 @@ class RawScanMetadata:
     bbcfr_mhz: tuple[float, ...] = ()
     declared_lo_mhz: tuple[float, ...] = ()
     polarizations: tuple[str, ...] = ()
+    original_tsys_k: tuple[float, ...] = ()
+    tsys_substituted: tuple[bool, ...] = ()
+
+    def transition(self, slot_index: int, registry: TransitionRegistry):
+        if self.rest_frequencies:
+            return self.rest_frequencies[slot_index].identify(registry).transition
+        return registry.identify(self.rest_mhz[slot_index] * 1e6).transition
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -109,6 +117,47 @@ class PreparedObservation:
     def registry(self) -> TransitionRegistry | None:
         return self.metadata.registry
 
+    @property
+    def raw_tsys_k(self) -> np.ndarray:
+        """Original K by slot and scan. Processed-only adapters retain their display values."""
+        return _borrow(np.asarray([s.original_tsys_k or tuple(x / 1000 for x in s.tsys_mk)
+                                   for s in self.scans]).T)
+
+    def check_tsys(self, pair_index: int, bbc_slot: int, *,
+                   max_tsys_k: float | None = None) -> tuple[TsysCheck, TsysCheck]:
+        """Evaluate both raw members against their own slot's bound REST identity."""
+        i = _bbc_index(bbc_slot)
+        registry = self.registry or load_transition_registry()
+
+        def check(scan):
+            line = scan.transition(i, registry)
+            if scan.original_tsys_k:
+                value = scan.original_tsys_k[i]
+                substituted = scan.tsys_substituted[i]
+            else:
+                # Legacy ScanSet adapters only expose processed mK.
+                value = float(scan.tsys_mk[i]) / 1000
+                substituted = value == 1000
+            return TsysReading(scan.index, i + 1, value, substituted,
+                               line.id if line else None).check(max_tsys_k)
+
+        first, second = self.pair(pair_index).members
+        return check(first), check(second)
+
+    def require_tsys(self, pair_index: int, bbc_slot: int, *, max_tsys_k: float | None = None) -> None:
+        # Pre-merged spectra supplied by legacy adapters have display metadata
+        # only (including missing FITS Tsys). They are not RAW observations.
+        # Never use this path for a ScanSet, even if a measurement is corrupt.
+        if (self.raw_provenance is None
+                and all(not s.original_tsys_k and np.isnan(s.tsys_mk[_bbc_index(bbc_slot)]) for s in self.scans)):
+            import warnings
+            warnings.warn("Supplied merged spectra lack RAW Tsys provenance. RAW admission is unavailable.",
+                          UserWarning, stacklevel=2)
+            return
+        checks = self.check_tsys(pair_index, bbc_slot, max_tsys_k=max_tsys_k)
+        if reason := rejection_reason(checks):
+            raise ValueError(f"Pair {pair_index + 1} rejected. {reason}")
+
     def tuning_diagnostics(self, bbc_slot: int,
                            accepted: Iterable[int] | None = None) -> tuple[TuningDifference, ...]:
         """Compare selected pair members with scan zero before stacking, without filtering."""
@@ -153,13 +202,8 @@ def _compare_tuning(prepared: PreparedObservation, bbc: PreparedBBC,
         return None
 
     registry = prepared.metadata.registry or load_transition_registry()
-    def transition(member):
-        if member.rest_frequencies:
-            return member.rest_frequencies[i].identify(registry).transition
-        return registry.identify(member.rest_mhz[i] * 1e6).transition
-
-    reference = transition(first)
-    current = transition(scan)
+    reference = first.transition(i, registry)
+    current = scan.transition(i, registry)
     if current != reference:
         fields.append("transition")
     compatible = True
@@ -207,6 +251,7 @@ def _scan_metadata(i, scan) -> RawScanMetadata:
         tuple(getattr(scan, "rest_frequencies", ())), tuple(getattr(scan, "freq", ())),
         tuple(getattr(scan, "freqa", ())), tuple(getattr(scan, "bbcfr", ())),
         tuple(getattr(scan, "declared_lo_mhz", ())), tuple(getattr(scan, "polnames", ())),
+        tuple(getattr(scan, "original_tsys_k", ())), tuple(getattr(scan, "tsys_substituted", ())),
     )
 
 

@@ -1,0 +1,108 @@
+"""RT4-101. Validate raw occurrences before stacking, irrespective of how a plan was obtained."""
+
+from dataclasses import replace
+from math import inf, nan, nextafter
+
+import pytest
+
+from ncu_salsa_rt4 import FitsSpectrum, ScanSet, programmatic as api
+from ncu_salsa_rt4.reduced_fits import write_reduced_fits
+from ncu_salsa_rt4.tsys import TsysReading, maximum_override, rejection_reason
+from .regression.environment import FIXTURES, load_manifest, reference_astronomy
+from . import test_rest_policy
+from .test_rest_policy import plan, synthetic_archive
+
+records = test_rest_policy.records
+
+
+@pytest.mark.parametrize("line,limit", [
+    ("ch3oh_6668", 70), ("exoh_6035", 300), ("ch3oh_12178", 300),
+    ("h2o_22235", 300), (None, 300),
+])
+def test_limits(line, limit):
+    def at(value):
+        return TsysReading(1, 4, value, False, line)
+
+    assert not at(nextafter(limit, 0)).check().reason
+    assert not at(limit).check(0).reason
+    assert at(nextafter(limit, inf)).check().reason
+    assert at(limit).check(limit - 1).origin == "manual"
+    assert at(limit).check(limit - 1).reason
+    assert not at(limit + 1).check(limit + 1).reason
+    assert at(limit + 1).check(None).origin == "automatic"
+    assert at(limit + 1).check(None).reason
+
+
+@pytest.mark.parametrize("value", [nan, inf, -inf, 0, -1])
+def test_fundamental_checks(value):
+    assert TsysReading(0, 1, value, False, None).check(1e12).reason
+    assert TsysReading(0, 1, 1000, True, None).check(1000).reason
+    assert not TsysReading(0, 1, 1000, False, None).check(1000).reason
+    if value != 0:
+        with pytest.raises(ValueError):
+            maximum_override(value)
+
+
+def prepare(path):
+    with reference_astronomy(load_manifest()):
+        return api.prepare_observation(ScanSet(path, False, allow_nonfinite_tsys=True))
+
+
+def test_per_member_registry_and_slot(tmp_path, records):
+    path = synthetic_archive(tmp_path / "mixed.tar.bz2", records, {
+        0: {8: "REST 6668.518 6035.092 12178.595 22235.080", 15: "TSYS 71 300 300 300"},
+        1: {8: "REST 6035.092 6668.518 8000 22235.080", 15: "TSYS 71 71 300 300"},
+        2: {15: "TSYS -7 0 nan 20"},
+        3: {15: "TSYS 30 30 inf 20"},
+    })
+    view = prepare(path)
+    for slot, ids, failures in (
+        (1, ["ch3oh_6668", "exoh_6035"], [True, False]),
+        (2, ["exoh_6035", "ch3oh_6668"], [False, True]),
+        (3, ["ch3oh_12178", None], [False, False]),
+        (4, ["h2o_22235"] * 2, [False, False]),
+    ):
+        checks = view.check_tsys(0, slot)
+        assert [c.reading.transition_id for c in checks] == ids
+        assert [bool(c.reason) for c in checks] == failures
+        assert not rejection_reason(view.check_tsys(0, slot, max_tsys_k=300))
+    assert view.scans[2].tsys_mk[0] == 1_000_000
+    assert view.raw_tsys_k[0, 2] == -7
+    for slot, reason in enumerate(("substituted", "nonpositive", "nonfinite"), 1):
+        with pytest.raises(ValueError, match=reason):
+            view.require_tsys(1, slot, max_tsys_k=1e10)
+    bad = view.check_tsys(1, 1)[0].reading
+    assert bad.measured_k == -7 and bad.substituted
+    view.require_tsys(1, 4)
+
+
+def test_plan_and_staged_stack(tmp_path, records):
+    path = synthetic_archive(tmp_path / "high.tar.bz2", records, {1: {15: "TSYS 71 20 20 20"}})
+    view = prepare(path)
+    recipe = plan(2, left=1)
+    with pytest.raises(ValueError, match="Scan 2, BBC slot 1, Tsys 71 K, limit 70 K"):
+        api.reduce_observation(view, recipe)
+    one = api.reduce_scan(view, 1, recipe.lhc.scans[0]).contribution
+    with pytest.raises(ValueError, match="exceeds limit"):
+        api.stack_scans(view, 1, [one])
+    assert api.stack_scans(view, 1, [one], max_tsys_k=71).accepted == (0,)
+    approved = replace(recipe, lhc=replace(recipe.lhc, max_tsys_k=71))
+    assert api.reduce_observation(view, approved).product.lhc.selection.accepted == (0, 1)
+    with pytest.raises(ValueError, match="exceeds limit"):
+        api.reduce_observation(view, recipe)
+
+
+def test_g23_unusable_slot_does_not_block_others(tmp_path):
+    view = prepare(FIXTURES / "archives/g23p207_20180120.tar.bz2")
+    series = view.raw_tsys_k[2]
+    assert [sum(series == 1e9), sum(series == 0), sum(series < 0)] == [19, 4, 7]
+    assert sum(scan.tsys_substituted[2] for scan in view.scans) == 7
+    for slot in range(1, 5):
+        usable = [not rejection_reason(view.check_tsys(i, slot)) for i in range(15)]
+        assert sum(usable) == (0 if slot == 3 else 15)
+    with pytest.raises(ValueError, match="BBC slot 3"):
+        api.reduce_observation(view, plan(15, left=3, right=4))
+    valid = api.reduce_observation(view, plan(15, left=1, right=4, allow_grid_mismatch=True))
+    destination = tmp_path / "valid.fits"
+    write_reduced_fits(valid.product, destination, producer_release=None)
+    assert FitsSpectrum(str(destination)).tsys > 0
