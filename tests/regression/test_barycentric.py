@@ -46,7 +46,7 @@ def test_frozen_ut1_prediction_and_leap_second():
 
     table = iers.earth_orientation_table.get()
     assert not data.conf.allow_internet and not iers.conf.auto_download
-    assert table.time_now.mjd == table.meta["predictive_mjd"] == 61371
+    assert Time.now().utc.mjd == table.meta["predictive_mjd"] == 61371
     epochs = Time([61097, 61369, 61741], format="mjd", scale="utc")
     _, status = table.ut1_utc(epochs, return_status=True)
     np.testing.assert_array_equal(status, [iers.FROM_IERS_B, iers.FROM_IERS_A,
