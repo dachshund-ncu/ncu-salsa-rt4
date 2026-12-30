@@ -131,15 +131,12 @@ class ScanSet:
         )
 
     def read_scans_from_filenames(self, list_of_filenames):
-        scans = []
-        for i, filename in enumerate(list_of_filenames):
-            scan = Scan(filename, self.isOnOff, rest_policy=self.rest_policy, scan_index=i,
-                        registry=self.registry)
-            if self.compact_memory:
-                # The parsed ndarray is independent of these four diagnostic lists.
-                del scan.bbc1I, scan.bbc2I, scan.bbc3I, scan.bbc4I
-            scans.append(scan)
-        return scans
+        load = Scan._load_compact if self.compact_memory else Scan
+        return [
+            load(filename, self.isOnOff, rest_policy=self.rest_policy, scan_index=i,
+                 registry=self.registry)
+            for i, filename in enumerate(list_of_filenames)
+        ]
 
     def __make_initial_settings(self):
         """
