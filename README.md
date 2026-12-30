@@ -1,7 +1,15 @@
 # NCU SALSA 💃
 **Nicolaus Copernicus University Spectroscopic Autocorrelator Library for Signal Analysis**
 
-NCU SALSA is a high-performance Python library developed for processing of the spectroscopic data from autocorrelator correlators. It provides a specialized pipeline for transforming raw autocorrelation functions (ACF) into calibrated, Doppler-corrected power spectra.
+NCU SALSA is the shared Python library for RT4 single-dish spectroscopy. It converts raw autocorrelation functions (ACF) into calibrated, Doppler-corrected spectra and measures spectral features on native FITS channel grids.
+
+## Version 1.0.0
+
+The [release notes](CHANGELOG.md#100) and [scientific qualification report](https://github.com/dachshund-ncu/rt4-docs/blob/035d8a08345d2466b20610f739ab3e7b155d942f/docs/rt4-015/qualification/README.md) cover RAW reduction, FITS export and analysis. The observations used for validation include frequency switching (FS), position switching (ON/OFF), and both effective sidebands.
+
+Use the [observing mode API](docs/observing-mode.md) before folding. Auto falls back to FS when the suggestion is indeterminate. Applications can display that decision and allow a manual override.
+
+For RAW reduction, the automatic Tsys limit is 70 K for `ch3oh_6668` and 300 K otherwise. Both scans of a pair must pass for the selected slot. Nonpositive, nonfinite or substituted readings remain excluded under a manual upper limit. The FITS writer computes the mean from the accepted scans separately for each polarization.
 
 ## RAW archive decoding
 
@@ -213,7 +221,7 @@ NCU SALSA is engineered to solve the "Python Bottleneck" in radio astronomy data
 Use Python 3.11 or later with Git available.
 
 ```bash
-git clone --branch v0.8.0 https://github.com/dachshund-ncu/ncu-salsa-rt4.git
+git clone --branch v1.0.0 https://github.com/dachshund-ncu/ncu-salsa-rt4.git
 cd ncu-salsa-rt4
 uv sync
 ```
@@ -221,7 +229,7 @@ uv sync
 To install the release directly into an existing Python environment, run
 
 ```bash
-python3 -m pip install "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@v0.8.0"
+python3 -m pip install "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@v1.0.0"
 ```
 
 The default installation includes both RAW and FITS support. NumPy 2.0 or later

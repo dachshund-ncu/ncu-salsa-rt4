@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.0.0
+
+NCU-SALSA-RT4 1.0.0 is the first stable release of the shared Python library for RT4 single-dish spectroscopy. It covers RAW autocorrelation data, spectral reduction, FITS export and analysis on native channel grids.
+
+### Changes since 0.8.0
+
+- [Observing mode](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v1.0.0/docs/observing-mode.md). Applications can detect frequency switching (FS) or position switching (ON/OFF) before folding. Auto selects FS when the evidence is inconclusive and records the fallback. An explicit operator choice takes precedence.
+- **RAW compatibility.** An odd archive with at least one complete pair now retains every complete pair in archive order. SALSA validates the entire stream and reports the last unpaired scan through `UnpairedScanWarning` and `archive_diagnostics`. It also carries exactly 60 integer seconds of right ascension into the next minute, including the wrap at 24 h, for both calculations and `SRC_RA`.
+- **System temperature.** Both members of a pair must pass the Tsys check for the selected BBC slot. Automatic limits are 70 K for the 6668 MHz methanol transition and 300 K otherwise. An upper-limit override cannot admit nonpositive, nonfinite or substituted readings. FITS records the mean over the scans contributing to each polarization.
+- **I/O and processing.** The default RAW reader uses indexed-bzip2 on supported systems with a standard-library fallback. The archive format is unchanged. The compact reader, ACF parser, Van Vleck correction and batch FITS loading reduce processing and allocation costs. Single and batched profile measurements share the same native-grid implementation.
+
+### Validation and scope
+
+The [RT4-015 qualification report](https://github.com/dachshund-ncu/rt4-docs/blob/035d8a08345d2466b20610f739ab3e7b155d942f/docs/rt4-015/qualification/README.md) covers both SSDDR applications and the FITS readers. SALSA read 306 of 307 distinct RAW inputs. One malformed ACF sample remained rejected. All 1,233 frozen arrays matched. All 280 USB and LSB tone checks placed the peak in the expected channel.
+
+Of 47 labelled observations, 39 received a determinate suggestion and eight used the FS fallback. Both confirmed ON/OFF observations were of W49N. The validation does not establish a general ON/OFF error rate. Application controls for selecting the mode are tracked separately in [RT4-075](https://github.com/dachshund-ncu/rt4-docs/issues/74).
+
+### Installation
+
+Use Python 3.11 or later with Git installed.
+
+```bash
+python3 -m pip install "ncu-salsa-rt4 @ git+https://github.com/dachshund-ncu/ncu-salsa-rt4.git@v1.0.0"
+```
+
+See the [installation and offline data requirements](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v1.0.0/README.md) before processing RAW observations.
+
+[Previous release 0.8.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/releases/tag/v0.8.0) · [Changes since 0.8.0](https://github.com/dachshund-ncu/ncu-salsa-rt4/compare/v0.8.0...v1.0.0)
+
 ## 0.8.0
 
 NCU-SALSA-RT4 0.8.0 adds an opt-in [profile uncertainty API](https://github.com/dachshund-ncu/ncu-salsa-rt4/blob/v0.8.0/docs/profile-uncertainty.md) for velocity centroid, full width at half maximum (FWHM) and peak velocity on native spectral channels.
