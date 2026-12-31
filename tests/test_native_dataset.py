@@ -130,8 +130,11 @@ def test_ragged_native_order_flags_and_duplicate_epochs(tmp_path, monkeypatch):
     assert d[0].metadata.mjd == d[1].metadata.mjd
     with pytest.raises(SpectralGridError, match="channel counts"):
         d.to_fits_cube(writable=False).get_mean_spectrum()
-    filtered = SpectralDataset.from_fits([late, early, wide, early], flag_file=tmp_path / "flagged_obs.dat",
-                                         flagged_names={"wide.fits"})
+    # RT4-113 forbids implicit unions. Supply the intended union explicitly.
+    with pytest.raises(ValueError):
+        SpectralDataset.from_fits([late, early, wide, early], flag_file=tmp_path / "flagged_obs.dat",
+                                  flagged_names={"wide.fits"})
+    filtered = SpectralDataset.from_fits([late, early, wide, early], flagged_names={"early.fits", "wide.fits"})
     assert [r.identity.filename for r in filtered] == ["late.fits"]
     assert [e.input_index for e in filtered.excluded] == [1, 2, 3]
     assert filtered.flagged_names == frozenset({"early.fits", "wide.fits"})

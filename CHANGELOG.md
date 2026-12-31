@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-- **Breaking selection change in FitsCube.** Explicit paths no longer
-  inherit a working-directory or catalog flag file. Directory loads still
-  apply the archive's optional `flagged_obs.dat`. Use `flag_file=` or
-  `flagged_names=` for explicit selection. Invalid flag sources now raise
-  an error. Review the [migration guide](docs/fits-selection.md) before
-  reprocessing historical subsets.
+- **Breaking FITS selection change.** All directory and list loads now
+  require explicit flags. `FitsCube` no longer searches the working
+  directory or archive. `SpectralDataset.from_fits` and `from_directory`
+  reject combined sources. Use either `flag_file` or `flagged_names`.
+  Anonymous streams never match display names or HTML field names.
+  Review the [migration guide](docs/fits-selection.md) before reprocessing
+  an archive or a historical subset.
 - Inspect `load_diagnostics` even for an empty selection. The
   [S7 example](examples/fits_quickstart.py) checks membership and channel
   bounds without changing numerical methods.

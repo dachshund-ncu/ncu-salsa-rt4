@@ -53,9 +53,10 @@ def test_check_data_sorting() -> None:
         last_mjd = sp.mjd
 
 def test_data_flagging() -> None:
-    # load data
+    # RT4-113 requires an explicit archive flag file.
     set_of_spec = FitsCube(
-        cat_with_source=fits_files_directory
+        cat_with_source=fits_files_directory,
+        flag_file=os.path.join(fits_files_directory, "flagged_obs.dat"),
     )
     flagged_filename = "g32p74_61097242.fits"
     filenames_loaded = [os.path.basename(sp.fits_input) for sp in set_of_spec.spectra]

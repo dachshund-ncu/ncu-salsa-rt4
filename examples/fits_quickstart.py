@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from ncu_salsa_rt4 import FitsCube, FitsLoadError
+from ncu_salsa_rt4 import FitsLoadError, SpectralDataset
 
 S7 = (
     "cepa_58739554_AVR.fits",
@@ -29,8 +29,9 @@ def validate_interval(cube, first, last):
     return last - first + 1
 
 
-def analyze(label, cube, expected):
-    info = cube.load_diagnostics
+def analyze(label, dataset, expected):
+    info = dataset.load_diagnostics
+    cube = dataset.to_fits_cube(strict=True, writable=False)
     print(label, info)
     print("Selected", [(s.fits_original_fname, float(s.mjd)) for s in cube.spectra])
     if info.loaded_count != expected:
@@ -55,9 +56,9 @@ def run(directory):
     if sum(p.name.lower().endswith(".fits") for p in directory.iterdir()) != len(S7):
         raise ValueError("Use the original sample_data directory with exactly five FITS files")
 
-    analyze("Archive", FitsCube(directory, strict=True), 5)
-    analyze("Explicit list", FitsCube(fits_files=files, strict=True), 5)
-    analyze("Explicit exclusion", FitsCube(fits_files=files, flagged_names=[S7[0]], strict=True), 4)
+    analyze("Archive", SpectralDataset.from_directory(directory), 5)
+    analyze("Explicit list", SpectralDataset.from_fits(files), 5)
+    analyze("Explicit exclusion", SpectralDataset.from_fits(files, flagged_names=[S7[0]]), 4)
 
 
 if __name__ == "__main__":

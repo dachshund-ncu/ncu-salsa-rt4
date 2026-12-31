@@ -1,6 +1,6 @@
 from collections.abc import Iterable
 from copy import copy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from functools import partial
 from operator import attrgetter
 import os
@@ -12,7 +12,7 @@ import pandas as pd
 from werkzeug.datastructures import FileStorage
 
 from ._fits_loading import ordered_decode, validate_workers
-from .dataset import ExcludedObservation
+from ._fits_selection import FitsLoadDiagnostics, select_inputs
 from .fits_spectrum import FitsSpectrum, REST_TOLERANCE_HZ, VELOCITY_TOLERANCE_KMS
 from .noise import CLIPPED_NOISE, validate_fits_estimator
 from .observation import AmplitudeUnitDiagnostics, ObservationIdentity, _AxisPool
@@ -35,62 +35,6 @@ LEGACY_REST_TOLERANCE_HZ = 100.0
 POLARIZATION_ARRAYS = ("i_tab", "v_tab", "lhc_tab", "rhc_tab")
 
 
-@dataclass(frozen=True, slots=True)
-class FitsLoadDiagnostics:
-    """Immutable selection at load time. Indices are zero-based in input order.
-
-    File names omit directories. None means unavailable or inapplicable.
-    A failed load raises the original error instead of returning a partial cube.
-    """
-
-    input_count: int
-    loaded_count: int
-    excluded: tuple[ExcludedObservation, ...]
-    flag_mode: Literal["automatic", "explicit", "disabled", "inherited"]
-    flag_file: str | None = None
-    flag_file_exists: bool | None = None
-    flags_empty: bool | None = None
-    archive_exists: bool | None = None
-    unnamed_indices: tuple[int, ...] = ()
-    loaded_indices: tuple[int, ...] = ()
-
-
-def _flag_names(names: Iterable[str]) -> set[str]:
-    if isinstance(names, (str, bytes)):
-        raise TypeError("flagged_names must be an iterable of basenames")
-    result = set()
-    for name in names:
-        if not isinstance(name, str):
-            raise TypeError("Flagged names must be strings")
-        if (not name.strip() or name in (".", "..") or not name.isprintable()
-                or "/" in name or "\\" in name):
-            raise ValueError("Expected a nonempty flag basename without directory components")
-        result.add(name)
-    return result
-
-
-def _read_flags(path, *, optional: bool) -> tuple[set[str], bool]:
-    try:
-        file = open(path, encoding="utf-8")
-    except FileNotFoundError:
-        if optional and not os.path.lexists(path):
-            return set(), False
-        raise
-    with file:
-        # Keep the original loadtxt whitespace, comments and rectangular rows.
-        names = set()
-        columns = None
-        for line_number, line in enumerate(file, 1):
-            fields = line.partition("#")[0].split()
-            if not fields:
-                continue
-            if columns is not None and len(fields) != columns:
-                raise ValueError(f"Inconsistent flag column count on line {line_number}")
-            columns = len(fields)
-            names.update(_flag_names(fields))
-        return names, True
-
-
 def _archive_files(directory) -> tuple[list[str], bool]:
     try:
         entries = os.scandir(directory)
@@ -99,42 +43,6 @@ def _archive_files(directory) -> tuple[list[str], bool]:
     with entries:
         return [entry.path for entry in entries
                 if not entry.name.startswith(".") and entry.name.lower().endswith(".fits")], True
-
-
-def _input_basename(source) -> str | None:
-    if isinstance(source, str):
-        return os.path.basename(source)
-    # A missing upload filename must never fall back to the HTML form field
-    # or the synthetic display name used by FitsSpectrum.
-    name = source.filename if hasattr(source, "filename") else getattr(source, "name", None)
-    if isinstance(name, os.PathLike):
-        name = os.fspath(name)
-    if isinstance(name, str):
-        return os.path.basename(name.replace("\\", "/")) or None
-    return None
-
-
-def _select_inputs(files, names):
-    admitted = []
-    indices = []
-    excluded = []
-    unnamed = []
-    matched_stream = {}
-    for index, item in enumerate(files):
-        source = os.fspath(item) if isinstance(item, os.PathLike) else item
-        name = _input_basename(source)
-        if name is None:
-            unnamed.append(index)
-        elif name in names:
-            stream = not isinstance(source, str)
-            if name in matched_stream and (stream or matched_stream[name]):
-                raise ValueError(f"Ambiguous flagged stream basename {name!r}")
-            matched_stream[name] = stream
-            excluded.append(ExcludedObservation(index, name, None))
-            continue
-        admitted.append(source)
-        indices.append(index)
-    return admitted, indices, tuple(excluded), tuple(unnamed)
 
 
 class FitsCube:
@@ -151,10 +59,9 @@ class FitsCube:
     ) -> None:
         """Load an archive or explicit inputs and stably sort by MJD.
 
-        Only fits_files=None discovers FITS and optional flagged_obs.dat
-        in cat_with_source. An explicit list (even []) never discovers flags.
-        Supply either flagged_names (including an empty iterable) or a UTF-8
-        flag_file to replace discovery. Missing explicit files raise OSError.
+        With fits_files=None, discover FITS in cat_with_source. No input
+        mode looks for flags. Supply flagged_names (including an empty
+        iterable) or a UTF-8 flag_file. Missing explicit files raise OSError.
         Exact basenames match all path occurrences. Streams need a unique
         name to match a flag. Anonymous streams remain in the sample.
         See load_diagnostics for selection and to_dataset for a snapshot.
@@ -166,28 +73,11 @@ class FitsCube:
         validate_fits_estimator(noise_estimator)
         self.noise_estimator = noise_estimator
 
-        if flagged_names is not None and flag_file is not None:
-            raise ValueError("Supply either flagged_names or flag_file")
-        file_exists = None
-        if flagged_names is not None:
-            mode = "explicit"
-            names = _flag_names(flagged_names)
-        elif flag_file is not None:
-            mode = "explicit"
-            names, file_exists = _read_flags(flag_file, optional=False)
-        elif fits_files is None:
-            mode = "automatic"
-            flag_file = os.path.join(cat_with_source, "flagged_obs.dat")
-            names, file_exists = _read_flags(flag_file, optional=True)
-        else:
-            mode = "disabled"
-            names = set()
-        self.flagged_obs = np.asarray(sorted(names), dtype=str)
-
         archive_exists = None
         if fits_files is None:
             fits_files, archive_exists = _archive_files(cat_with_source)
-        admitted, indices, excluded, unnamed = _select_inputs(fits_files, names)
+        admitted, indices, excluded, names, info = select_inputs(fits_files, flagged_names, flag_file)
+        self.flagged_obs = np.asarray(sorted(names), dtype=str)
         decode = partial(FitsSpectrum, noise_estimator=self.noise_estimator)
         self.spectra = list(ordered_decode(admitted, decode, self.max_workers))
         # Keep original ordinals across filtering, MJD sorting and native conversion.
@@ -197,13 +87,8 @@ class FitsCube:
             )
         self._sort_data()
         self._native_excluded = excluded
-        self.load_diagnostics = FitsLoadDiagnostics(
-            input_count=len(admitted) + len(excluded), loaded_count=len(self.spectra),
-            excluded=self._native_excluded, flag_mode=mode,
-            flag_file=os.path.basename(flag_file) if flag_file is not None else None,
-            flag_file_exists=file_exists,
-            flags_empty=not names if file_exists or flagged_names is not None else None,
-            archive_exists=archive_exists, unnamed_indices=unnamed,
+        self.load_diagnostics = replace(
+            info, archive_exists=archive_exists,
             loaded_indices=tuple(s._identity.input_index for s in self.spectra),
         )
 
@@ -248,14 +133,7 @@ class FitsCube:
         cube.flagged_obs = np.asarray(sorted(dataset.flagged_names), dtype=str)
         cube._native_excluded = dataset.excluded
         cube.spectra = [FitsSpectrum.from_record(record, writable=writable) for record in dataset]
-        cube.load_diagnostics = FitsLoadDiagnostics(
-            input_count=len(cube.spectra) + len(dataset.excluded), loaded_count=len(cube.spectra),
-            excluded=tuple(replace(entry, source_path=None,
-                                   filename=os.path.basename(entry.filename.replace("\\", "/")))
-                           for entry in dataset.excluded),
-            flag_mode="inherited", flags_empty=not dataset.flagged_names,
-            loaded_indices=tuple(record.identity.input_index for record in dataset),
-        )
+        cube.load_diagnostics = FitsLoadDiagnostics.inherited(dataset, dataset.excluded, dataset.flagged_names)
         return cube
 
     def __str__(self):

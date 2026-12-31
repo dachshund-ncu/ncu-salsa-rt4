@@ -7,12 +7,14 @@ deduplication by MJD, or implicit flag lookup from the working directory.
 from __future__ import annotations
 
 from contextlib import closing
-from dataclasses import dataclass, replace
-from os import PathLike, fspath
+from dataclasses import dataclass, field, replace
+from functools import partial
+from os import PathLike
 from pathlib import Path
 from typing import Iterable, Iterator, TYPE_CHECKING
 
 from ._fits_loading import effective_workers, ordered_decode, validate_workers
+from ._fits_selection import ExcludedObservation, FitsLoadDiagnostics, select_inputs
 from .noise import CLIPPED_NOISE, validate_fits_estimator
 from .observation import AmplitudeUnitDiagnostics, NativeSpectrum, ObservationIdentity, _AxisPool
 
@@ -27,14 +29,6 @@ _MIN_BATCH_FILES = 4
 _SHORT_BLOCK = 16
 
 
-@dataclass(frozen=True, slots=True)
-class ExcludedObservation:
-    input_index: int
-    filename: str
-    source_path: str | None
-    reason: str = "flagged"
-
-
 @dataclass(frozen=True, slots=True, eq=False, weakref_slot=True)
 class SpectralDataset:
     """Snapshot of native records, sorted by MJD and preserving equal epochs."""
@@ -43,6 +37,14 @@ class SpectralDataset:
     excluded: tuple[ExcludedObservation, ...] = ()
     flagged_names: frozenset[str] = frozenset()
     loading_workers: int = 1
+    _selection: FitsLoadDiagnostics | None = field(default=None, kw_only=True, repr=False)
+
+    @property
+    def load_diagnostics(self) -> FitsLoadDiagnostics:
+        """Selection and original input indices in the current MJD order."""
+        if self._selection is None:
+            return FitsLoadDiagnostics.inherited(self.records, self.excluded, self.flagged_names)
+        return replace(self._selection, loaded_indices=tuple(r.identity.input_index for r in self.records))
 
     def __post_init__(self):
         pool = _AxisPool()
@@ -62,12 +64,15 @@ class SpectralDataset:
         object.__setattr__(self, "flagged_names", frozenset(self.flagged_names))
 
     @classmethod
-    def from_fits(cls, sources: Iterable = (), *, flagged_names: Iterable[str] = (),
-                  flag_file: str | PathLike | None = None, max_workers: int = 1,
+    def from_fits(cls, sources: Iterable = (), *, flagged_names: Iterable[str] | None = None,
+                  flag_file: str | PathLike[str] | None = None, max_workers: int = 1,
                   process_pool: FitsIngestionPool | None = None,
                   noise_estimator: str = CLIPPED_NOISE) -> SpectralDataset:
         """Load paths or seekable streams. Flags explicitly exclude basenames.
 
+        Supply only one of flagged_names and flag_file. None means omitted,
+        [] is explicitly empty. Anonymous streams never match. A flagged
+        stream sharing its basename with another input raises ValueError.
         No implicit flags file is read. The optional flag file is whitespace
         separated, with '#' comments; a missing explicit file is an error.
         Caller-owned streams remain open at EOF; any stream input disables
@@ -90,34 +95,17 @@ class SpectralDataset:
                 raise TypeError("process_pool must be a FitsIngestionPool")
             if max_workers != 1:
                 raise ValueError("process_pool cannot be combined with threaded max_workers")
-        if isinstance(flagged_names, str):
-            raise TypeError("flagged_names must be an iterable of filenames, not a string")
-        flags = set(flagged_names)
-        if flag_file is not None:
-            with open(flag_file, encoding="utf-8") as file:
-                for line in file:
-                    flags.update(line.partition("#")[0].split())
-        if any(not isinstance(name, str) for name in flags):
-            raise TypeError("Flagged names must be strings")
-        admitted = []
-        identities = []
-        excluded = []
-        for index, item in enumerate(sources):
-            source = fspath(item) if isinstance(item, PathLike) else item
-            if isinstance(source, str):
-                source = str(Path(source).absolute())
-                filename, path = Path(source).name, source
-            else:
-                # Match legacy upload/stream filename selection without decoding.
-                filename = FitsSpectrum._get_original_filename(source)
-                path = None
-            if filename in flags:
-                excluded.append(ExcludedObservation(index, filename, path))
-                continue
-            identities.append(ObservationIdentity.create(filename, path, index))
-            admitted.append(source)
+        admitted, indices, excluded, flags, info = select_inputs(
+            sources, flagged_names, flag_file, absolute=True,
+        )
+        identities = [
+            ObservationIdentity.create(FitsSpectrum._get_original_filename(source),
+                                       source if isinstance(source, str) else None, index)
+            for source, index in zip(admitted, indices, strict=True)
+        ]
+        publish = partial(cls, _selection=info)
         if process_pool is not None:
-            parallel = process_pool._load(cls, admitted, identities, excluded, flags, noise_estimator)
+            parallel = process_pool._load(publish, admitted, identities, excluded, flags, noise_estimator)
             if parallel is not None:
                 return parallel
         workers = effective_workers(admitted, max_workers)
@@ -164,7 +152,7 @@ class SpectralDataset:
                             context.batch_utc = True
                 if pending:
                     publish_block()
-            return cls(tuple(records), tuple(excluded), frozenset(flags), workers)
+            return publish(tuple(records), excluded, flags, workers)
         finally:
             # Publication owns only the immutable record objects, never
             # the temporary sharing tables. Drop partial records even if
@@ -176,12 +164,18 @@ class SpectralDataset:
 
 
     @classmethod
-    def from_directory(cls, directory: str | PathLike, **options) -> SpectralDataset:
-        """Read local FITS paths in deterministic filename order."""
+    def from_directory(cls, directory: str | PathLike, *,
+                       flagged_names: Iterable[str] | None = None,
+                       flag_file: str | PathLike[str] | None = None, **options) -> SpectralDataset:
+        """Read FITS in filename order with the explicit flags policy of from_fits.
+
+        The directory supplies FITS only. No flag file is discovered.
+        """
         directory = Path(directory)
         if not directory.is_dir():
             raise NotADirectoryError(directory)
-        return cls.from_fits(sorted(directory.glob("*.[fF][iI][tT][sS]")), **options)
+        return cls.from_fits(sorted(directory.glob("*.[fF][iI][tT][sS]")),
+                             flagged_names=flagged_names, flag_file=flag_file, **options)
 
     def __len__(self) -> int:
         return len(self.records)

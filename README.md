@@ -269,7 +269,7 @@ The third case deliberately excludes the first file. The originals stay intact.
 
 ```python
 from pathlib import Path
-from ncu_salsa_rt4 import FitsCube
+from ncu_salsa_rt4 import SpectralDataset, FitsCube
 
 directory = Path("../rt4-online/sample_data")
 if not directory.is_dir():
@@ -278,15 +278,28 @@ files = sorted(directory.glob("*.fits"))
 if len(files) != 5:
     raise ValueError("Expected five public S7 files")
 
-archive = FitsCube(directory, strict=True)  # Optional archive flagged_obs.dat
-selected = FitsCube(fits_files=files, strict=True)  # No automatic flags
-subset = FitsCube(fits_files=files, flagged_names=[files[0].name], strict=True)
+archive = SpectralDataset.from_directory(directory)
+selected = SpectralDataset.from_fits(files)
+subset = SpectralDataset.from_fits(files, flagged_names=[files[0].name])
 print(subset.load_diagnostics)
+
+# Equivalent FitsCube selection
+cube = FitsCube(directory)
+subset_cube = FitsCube(fits_files=files, flagged_names=[files[0].name])
 ```
 
-**Migration from 1.0.0.** Explicit inputs no longer inherit flags from the
-working directory or `cat_with_source`. For an archive subset that needs
-the archive's flags, pass `flag_file=directory / "flagged_obs.dat"` explicitly.
+**Migration from 1.0.0.** All FITS loaders require explicit flags, including
+directory loads. SALSA never probes for a flag file. When the application
+has identified an archive flag file, pass it to the chosen loader.
+
+```python
+flag_file = directory / "flagged_obs.dat"
+dataset = SpectralDataset.from_directory(directory, flag_file=flag_file)
+cube = FitsCube(directory, flag_file=flag_file)
+```
+
+This last example requires an existing flag file. The public S7 sample
+does not include one. Use only one of `flag_file` and `flagged_names`.
 The [selection and migration guide](docs/fits-selection.md) covers missing
 sources, duplicate names, streams, diagnostics and the consumer audit.
 
