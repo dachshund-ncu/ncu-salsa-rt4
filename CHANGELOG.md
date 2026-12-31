@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking FITS selection change.** All directory and list loads now
+  require explicit flags. `FitsCube` no longer searches the working
+  directory or archive. `SpectralDataset.from_fits` and `from_directory`
+  reject combined sources. Use either `flag_file` or `flagged_names`.
+  Anonymous streams never match display names or HTML field names.
+  Review the [migration guide](docs/fits-selection.md) before reprocessing
+  an archive or a historical subset.
+- Inspect `load_diagnostics` even for an empty selection. The
+  [S7 example](examples/fits_quickstart.py) checks membership and channel
+  bounds without changing numerical methods.
+
 ## 1.0.0
 
 NCU-SALSA-RT4 1.0.0 is the first stable release of the shared Python library for RT4 single-dish spectroscopy. It covers RAW autocorrelation data, spectral reduction, FITS export and analysis on native channel grids.

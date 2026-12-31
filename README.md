@@ -253,6 +253,64 @@ when reproducing a scalar result, including its nonfinite classification.
 
 ## 📖 Quick start
 
+### Reduced FITS observations
+
+Run the [S7 example](examples/fits_quickstart.py) with this checkout installed
+and the five public [Cep A FITS files in rt4-online](https://github.com/dachshund-ncu/rt4-online/tree/f4fe1a939ef74738f67570be27750c7793e42928/sample_data).
+Use an unmodified copy of that directory. Adjust the argument to its location.
+
+```bash
+python examples/fits_quickstart.py ../rt4-online/sample_data
+```
+
+The example checks the directory, prints selection diagnostics and verifies
+5, 5 and 4 epochs respectively before computing each mean and integrated curve.
+The third case deliberately excludes the first file. The originals stay intact.
+
+```python
+from pathlib import Path
+from ncu_salsa_rt4 import SpectralDataset, FitsCube
+
+directory = Path("../rt4-online/sample_data")
+if not directory.is_dir():
+    raise FileNotFoundError(directory)
+files = sorted(directory.glob("*.fits"))
+if len(files) != 5:
+    raise ValueError("Expected five public S7 files")
+
+archive = SpectralDataset.from_directory(directory)
+selected = SpectralDataset.from_fits(files)
+subset = SpectralDataset.from_fits(files, flagged_names=[files[0].name])
+print(subset.load_diagnostics)
+
+# Equivalent FitsCube selection
+cube = FitsCube(directory)
+subset_cube = FitsCube(fits_files=files, flagged_names=[files[0].name])
+```
+
+**Migration from 1.0.0.** All FITS loaders require explicit flags, including
+directory loads. SALSA never probes for a flag file. When the application
+has identified an archive flag file, pass it to the chosen loader.
+
+```python
+flag_file = directory / "flagged_obs.dat"
+dataset = SpectralDataset.from_directory(directory, flag_file=flag_file)
+cube = FitsCube(directory, flag_file=flag_file)
+```
+
+This last example requires an existing flag file. The public S7 sample
+does not include one. Use only one of `flag_file` and `flagged_names`.
+The [selection and migration guide](docs/fits-selection.md) covers missing
+sources, duplicate names, streams, diagnostics and the consumer audit.
+
+Use **one-based, inclusive** channel bounds. The example checks
+`1 <= first < last <= len(s.i_tab)` for every epoch. Channels 1238–1253
+cover 16 samples and 15 trapezoids. One sample gives an undefined area.
+Mean velocities are in km/s. Amplitudes retain the native scale, which S7
+leaves undeclared. Areas use native amplitude times km/s.
+
+### RAW observations
+
 ```python
 from ncu_salsa_rt4 import ScanSet
 scan_set = ScanSet(

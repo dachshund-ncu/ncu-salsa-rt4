@@ -35,7 +35,10 @@ if TYPE_CHECKING:
         NativeVelocityAxis as NativeVelocityAxis, NativeSpectrum as NativeSpectrum,
     )
     from ._process_fits import FitsIngestionPool as FitsIngestionPool
-    from .dataset import SpectralDataset as SpectralDataset, ExcludedObservation as ExcludedObservation
+    from .dataset import SpectralDataset as SpectralDataset
+    from ._fits_selection import (
+        ExcludedObservation as ExcludedObservation, FitsLoadDiagnostics as FitsLoadDiagnostics,
+    )
     from .transitions import (
         LaboratoryReference as LaboratoryReference,
         MatchKind as MatchKind,
@@ -123,6 +126,7 @@ _EXPORTS = {
     "FitsSpectrum": "fits_spectrum",
     "FitsSpectrumBatch": "fits_spectrum",
     "FitsCube": "fits_cube",
+    "FitsLoadDiagnostics": "_fits_selection",
     "SpectralGridError": "fits_cube",
     "SpectralGridWarning": "fits_cube",
     "AmplitudeUnitWarning": "fits_cube",
@@ -136,7 +140,7 @@ _EXPORTS = {
     "NativeSpectrum": "observation",
     "SpectralDataset": "dataset",
     "FitsIngestionPool": "_process_fits",
-    "ExcludedObservation": "dataset",
+    "ExcludedObservation": "_fits_selection",
 }
 _SUBMODULES = ("scan", "scan_set", "scan_merged", "fits_spectrum", "fits_cube",
                "spectral_analysis", "scientific_exports", "time_series_analysis", "reduction",

@@ -681,7 +681,7 @@ def json_observation(value):
     return observation
 
 
-def test_cwd_controls_default_json_and_flags(tmp_path, monkeypatch):
+def test_cwd_controls_default_json_but_never_explicit_fits_flags(tmp_path, monkeypatch):
     from ncu_salsa_rt4 import FitsCube
 
     flagged = tmp_path / "flagged"
@@ -692,7 +692,9 @@ def test_cwd_controls_default_json_and_flags(tmp_path, monkeypatch):
     monkeypatch.chdir(flagged)
     json_observation(1).save_to_file_json()
     assert (flagged / "spectral_data.json").is_file()
-    assert not FitsCube(fits_files=[str(HISTORICAL)]).spectra
+    # RT4-113 requires an explicit opt-in to the old CWD sidecar.
+    assert len(FitsCube(fits_files=[str(HISTORICAL)]).spectra) == 1
+    assert not FitsCube(fits_files=[str(HISTORICAL)], flag_file="flagged_obs.dat").spectra
     assert len(FitsCube(str(independent), [str(HISTORICAL)]).spectra) == 1
     assert len(FitsCube(fits_files=[FileStorage(
         stream=BytesIO(HISTORICAL.read_bytes()), filename=HISTORICAL.name,

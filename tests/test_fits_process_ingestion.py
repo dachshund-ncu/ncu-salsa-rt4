@@ -115,6 +115,7 @@ def test_explicit_pool_api_order_flags_and_native_ownership(tmp_path):
         ds = SpectralDataset.from_fits(paths, process_pool=pool, flag_file=flagfile)
         assert ds.loading_workers == 2
         assert_same(old, ds)
+        assert ds.load_diagnostics == old.load_diagnostics
         repeat = [r for r in ds if r.identity.filename == first.name]
         assert len({id(r.metadata) for r in repeat}) == 1
         assert len({id(r.axis) for r in repeat}) == 1
