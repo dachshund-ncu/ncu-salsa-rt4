@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .fits_spectrum import FitsSpectrumBatch as FitsSpectrumBatch
     from .fits_cube import (
         FitsCube as FitsCube,
+        FitsLoadDiagnostics as FitsLoadDiagnostics,
         AmplitudeUnitWarning as AmplitudeUnitWarning,
         SpectralGridError as SpectralGridError,
         SpectralGridWarning as SpectralGridWarning,
@@ -123,6 +124,7 @@ _EXPORTS = {
     "FitsSpectrum": "fits_spectrum",
     "FitsSpectrumBatch": "fits_spectrum",
     "FitsCube": "fits_cube",
+    "FitsLoadDiagnostics": "fits_cube",
     "SpectralGridError": "fits_cube",
     "SpectralGridWarning": "fits_cube",
     "AmplitudeUnitWarning": "fits_cube",

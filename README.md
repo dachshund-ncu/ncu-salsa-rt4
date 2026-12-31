@@ -253,6 +253,51 @@ when reproducing a scalar result, including its nonfinite classification.
 
 ## 📖 Quick start
 
+### Reduced FITS observations
+
+Run the [S7 example](examples/fits_quickstart.py) with this checkout installed
+and the five public [Cep A FITS files in rt4-online](https://github.com/dachshund-ncu/rt4-online/tree/f4fe1a939ef74738f67570be27750c7793e42928/sample_data).
+Use an unmodified copy of that directory. Adjust the argument to its location.
+
+```bash
+python examples/fits_quickstart.py ../rt4-online/sample_data
+```
+
+The example checks the directory, prints selection diagnostics and verifies
+5, 5 and 4 epochs respectively before computing each mean and integrated curve.
+The third case deliberately excludes the first file. The originals stay intact.
+
+```python
+from pathlib import Path
+from ncu_salsa_rt4 import FitsCube
+
+directory = Path("../rt4-online/sample_data")
+if not directory.is_dir():
+    raise FileNotFoundError(directory)
+files = sorted(directory.glob("*.fits"))
+if len(files) != 5:
+    raise ValueError("Expected five public S7 files")
+
+archive = FitsCube(directory, strict=True)  # Optional archive flagged_obs.dat
+selected = FitsCube(fits_files=files, strict=True)  # No automatic flags
+subset = FitsCube(fits_files=files, flagged_names=[files[0].name], strict=True)
+print(subset.load_diagnostics)
+```
+
+**Migration from 1.0.0.** Explicit inputs no longer inherit flags from the
+working directory or `cat_with_source`. For an archive subset that needs
+the archive's flags, pass `flag_file=directory / "flagged_obs.dat"` explicitly.
+The [selection and migration guide](docs/fits-selection.md) covers missing
+sources, duplicate names, streams, diagnostics and the consumer audit.
+
+Use **one-based, inclusive** channel bounds. The example checks
+`1 <= first < last <= len(s.i_tab)` for every epoch. Channels 1238–1253
+cover 16 samples and 15 trapezoids. One sample gives an undefined area.
+Mean velocities are in km/s. Amplitudes retain the native scale, which S7
+leaves undeclared. Areas use native amplitude times km/s.
+
+### RAW observations
+
 ```python
 from ncu_salsa_rt4 import ScanSet
 scan_set = ScanSet(

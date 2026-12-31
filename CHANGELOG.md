@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking selection change in FitsCube.** Explicit paths no longer
+  inherit a working-directory or catalog flag file. Directory loads still
+  apply the archive's optional `flagged_obs.dat`. Use `flag_file=` or
+  `flagged_names=` for explicit selection. Invalid flag sources now raise
+  an error. Review the [migration guide](docs/fits-selection.md) before
+  reprocessing historical subsets.
+- Inspect `load_diagnostics` even for an empty selection. The
+  [S7 example](examples/fits_quickstart.py) checks membership and channel
+  bounds without changing numerical methods.
+
 ## 1.0.0
 
 NCU-SALSA-RT4 1.0.0 is the first stable release of the shared Python library for RT4 single-dish spectroscopy. It covers RAW autocorrelation data, spectral reduction, FITS export and analysis on native channel grids.
